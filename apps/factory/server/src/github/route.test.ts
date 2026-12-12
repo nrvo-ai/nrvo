@@ -44,6 +44,7 @@ function context(over: Partial<RouteContext> & { lead?: LeadRef } = {}): RouteCo
     prForHeadSha: (repoId, sha) => (repoId === REPO && sha === 'aaaaaaa1111111' ? 7 : null),
     openLeadPrs: (repoId) => (repoId === REPO ? [7] : []),
     pullHeadRepo: () => null,
+    openCard: () => null,
     ...over,
   };
 }
@@ -76,6 +77,10 @@ describe('mentionsAgent and isTrusted', () => {
     expect(mentionsAgent('@agents')).toBe(false);
     expect(mentionsAgent('me@agent.com')).toBe(false);
     expect(mentionsAgent('@@agent')).toBe(false);
+    expect(mentionsAgent('@agent-x')).toBe(false);
+    expect(mentionsAgent('@agent_x')).toBe(false);
+    expect(mentionsAgent('thanks @agent,')).toBe(true);
+    expect(mentionsAgent('over to @agent.')).toBe(true);
   });
   it('trusts owners, members and collaborators only', () => {
     for (const a of ['OWNER', 'MEMBER', 'COLLABORATOR']) expect(isTrusted(a)).toBe(true);
@@ -207,6 +212,49 @@ describe('routeEvent', () => {
       title: 'Add dark mode',
       mention: { githubId: '2002', number: 13 },
     });
+  });
+
+  it('@agent on an issue or PR that has a card already tells the orchestrator on that card', () => {
+    const mention = (n: number) =>
+      src({
+        number: n,
+        githubId: '3001',
+        url: 'https://github.com/nrvo-ai/web/issues/12#issuecomment-3001',
+        authorLogin: 'alice',
+        authorAssociation: 'MEMBER',
+        body: '@agent please fix this',
+      });
+    const open = context({
+      openCard: (repoId, on, n) =>
+        repoId === REPO && ((on === 'issue' && n === 12) || (on === 'pr' && n === 9))
+          ? { cardId: 'card_9', held: false }
+          : null,
+    });
+    const toCard = (n: number) => ({
+      do: 'message',
+      to: { orchestrator: { teamId: TEAM, cardId: 'card_9' } },
+      kind: 'mention',
+      held: false,
+      source: mention(n),
+    });
+    expect(route('issue_comment', fx('issue_comment'), open)).toEqual([toCard(12)]);
+    const onPr9 = fx('issue_comment', (p) => {
+      onPr(p);
+      p.issue.number = 9;
+    });
+    expect(route('issue_comment', onPr9, open)).toEqual([toCard(9)]);
+    // A member speaking up on an outsider's held card approves it; another outsider does not.
+    const held = context({ openCard: () => ({ cardId: 'card_9', held: true }) });
+    expect(route('issue_comment', fx('issue_comment'), held)).toEqual([
+      { do: 'release', cardId: 'card_9' },
+      toCard(12),
+    ]);
+    const outsider = fx('issue_comment', (p) => {
+      p.comment.author_association = 'NONE';
+    });
+    expect(route('issue_comment', outsider, held)).toMatchObject([
+      { do: 'message', kind: 'mention', held: true },
+    ]);
   });
 
   it('a plain comment on an issue with no lead goes nowhere', () => {

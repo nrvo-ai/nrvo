@@ -26,8 +26,8 @@ function fx(name: string, edit: (p: Payload) => void = () => {}): Payload {
 let seq = 0;
 const job = (kind: JobRow['kind'], payload: unknown) =>
   ({ id: `job_${++seq}`, kind, payload }) as unknown as JobRow;
-const event = (name: string, body: Payload) =>
-  runGitHubEvent(job('github_event', { event: name, deliveryId: `d${++seq}`, body }));
+const event = (name: string, body: Payload, deliveryId = `d${++seq}`) =>
+  runGitHubEvent(job('github_event', { event: name, deliveryId, body }));
 
 let gh: FakeGitHub;
 let teamId: string;
@@ -187,6 +187,63 @@ describe('applying routed events', () => {
     expect(await call(person, 'cards.get', { cardId: card!.id })).toMatchObject({ held: true });
   });
 
+  it('two @agent comments on one issue make one card', async () => {
+    await setup(false);
+    await event('issue_comment', fx('issue_comment'));
+    await event(
+      'issue_comment',
+      fx('issue_comment', (p) => {
+        p.comment.id = 3002;
+        p.comment.body = '@agent also check Firefox';
+      }),
+    );
+    const all = await db.select().from(cards);
+    expect(all).toHaveLength(1);
+    const sent = await db.select().from(messages).orderBy(messages.createdAt);
+    expect(sent.map((m) => [m.kind, m.target, m.cardId])).toEqual([
+      ['new_request', 'orchestrator', all[0]!.id],
+      ['mention', 'orchestrator', all[0]!.id],
+    ]);
+  });
+
+  it('a member’s @agent on an outsider’s held card approves it', async () => {
+    await setup(false);
+    await event(
+      'issues',
+      fx('issues', (p) => {
+        p.issue.author_association = 'NONE';
+      }),
+    );
+    const heard: unknown[] = [];
+    const stop = subscribe(scopeTopic('orchestrator', teamId), (m) => heard.push(m));
+    await event(
+      'issue_comment',
+      fx('issue_comment', (p) => {
+        p.issue.number = 13;
+        p.comment.body = '@agent go ahead';
+      }),
+    );
+    stop();
+    const all = await db.select().from(cards);
+    expect(all).toMatchObject([{ held: false, lane: 'requested' }]);
+    const sent = await db.select().from(messages).orderBy(messages.createdAt);
+    expect(sent.map((m) => [m.kind, m.state])).toEqual([
+      ['new_request', 'pending'],
+      ['mention', 'pending'],
+    ]);
+    expect(heard).toHaveLength(2);
+    const logged = await db.select().from(changes).where(eq(changes.entityId, all[0]!.id));
+    expect(logged.map((c) => c.kind)).toEqual(['create', 'update']);
+  });
+
+  it('the same pull_request delivery run twice sends one merged message', async () => {
+    await setup();
+    await event('pull_request', fx('pull_request'), 'd-merged');
+    await event('pull_request', fx('pull_request'), 'd-merged');
+    const sent = await db.select().from(messages);
+    expect(sent).toMatchObject([{ kind: 'merged' }]);
+  });
+
   it('merged PR moves the card to merged', async () => {
     const lead = (await setup())!;
     await event('pull_request', fx('pull_request'));
@@ -332,6 +389,24 @@ describe('applying routed events', () => {
       .from(pulls)
       .where(and(eq(pulls.repoId, REPO), eq(pulls.number, 7)));
     expect(pull!.mergeable).toBe(false);
+  });
+
+  it('two pr_checks at once send one conflict', async () => {
+    await setup();
+    gh.pulls.set('nrvo-ai/web#7', {
+      number: 7,
+      state: 'open',
+      draft: true,
+      merged: false,
+      mergeable: false,
+      headSha: 'aaaaaaa1111111',
+      headRepoFullName: 'nrvo-ai/web',
+      headRef: 'lead/login',
+      labels: ['lead:login'],
+    });
+    const check = () => runPrCheck(job('pr_check', { repoId: REPO, number: 7 }));
+    await Promise.all([check(), check(), check()]);
+    expect(await db.select().from(messages)).toMatchObject([{ kind: 'conflict' }]);
   });
 
   it('an unclaimed installation is skipped, but its installation events are kept', async () => {

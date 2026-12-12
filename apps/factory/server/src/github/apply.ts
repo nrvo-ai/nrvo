@@ -15,7 +15,7 @@ import {
   snapshot,
   type Topic,
 } from '@nrvo/kernel';
-import { and, eq, inArray, ne, notExists, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, notExists, notInArray, or, sql } from 'drizzle-orm';
 import { type Db, db, type Tx } from '../db.ts';
 import { env } from '../env.ts';
 import { cards, installations, issueLinks, leads, messages, pulls, repos } from '../schema.ts';
@@ -41,6 +41,8 @@ interface Writer {
   clientName: string;
   groupId: string;
   outbox: [Topic, BusMessage][];
+  /** The webhook delivery being applied: keys the messages GitHub gives no id of their own. */
+  deliveryId: string | null;
 }
 
 /** ctx.record for writes no person made: `via: 'system'`, no actor. */
@@ -193,6 +195,57 @@ async function newCard(w: Writer, a: Extract<Action, { do: 'card' }>): Promise<v
   });
   // Another worker stored the same request meanwhile: roll back this card; the retry skips it.
   if (!sent) throw new Error('The same request was routed twice at once; retrying.');
+}
+
+/** A trusted person asked for a held card on GitHub: the card and its request reach the agents. */
+async function release(w: Writer, cardId: string): Promise<void> {
+  const [before] = await w.tx.select().from(cards).where(eq(cards.id, cardId));
+  if (!before?.held) return;
+  const [after] = await w.tx
+    .update(cards)
+    .set({ held: false, updatedAt: new Date() })
+    .where(eq(cards.id, cardId))
+    .returning();
+  await record(w, {
+    entity: 'card',
+    entityId: cardId,
+    kind: 'update',
+    summary: `Card ${after!.title} approved by a member's @agent on GitHub`,
+    showId: null,
+    teamId: after!.teamId,
+    before: snapshot(before),
+    after: snapshot(after),
+  });
+  invalidate(w, scopeTopic('team', after!.teamId), 'card', cardId);
+  const held = await w.tx
+    .select()
+    .from(messages)
+    .where(
+      and(
+        eq(messages.cardId, cardId),
+        eq(messages.kind, 'new_request'),
+        eq(messages.state, 'held'),
+      ),
+    );
+  for (const m of held) {
+    const [freed] = await w.tx
+      .update(messages)
+      .set({ state: 'pending' })
+      .where(eq(messages.id, m.id))
+      .returning();
+    await record(w, {
+      entity: 'message',
+      entityId: m.id,
+      kind: 'update',
+      summary: `Released the held request on ${m.repoFullName}#${m.number}`,
+      showId: null,
+      teamId: m.teamId,
+      before: snapshot(m),
+      after: snapshot(freed),
+    });
+    invalidate(w, scopeTopic('team', m.teamId), 'message', m.id);
+    invalidate(w, scopeTopic('orchestrator', m.teamId), 'message', m.id);
+  }
 }
 
 async function mirrorPull(w: Writer, a: Extract<Action, { do: 'mirrorPull' }>): Promise<void> {
@@ -354,62 +407,21 @@ async function queuePullCheck(w: Writer, a: Extract<Action, { do: 'pullCheck' }>
   });
 }
 
-/** Write `actions` in one transaction, then send the realtime messages. */
-export async function applyActions(
-  db: Db,
-  actions: Action[],
-  ctx: { installationId: string; op?: string },
-): Promise<void> {
-  if (!actions.length) return;
+type WriteCtx = { installationId: string; op?: string; deliveryId?: string };
+
+/** Run `fn` in one transaction with a system Writer, then send its realtime messages. */
+async function withWriter(db: Db, ctx: WriteCtx, fn: (w: Writer) => Promise<void>): Promise<void> {
   const outbox: [Topic, BusMessage][] = [];
-  await db.transaction(async (tx) => {
-    const w: Writer = {
+  await db.transaction(async (tx) =>
+    fn({
       tx,
       op: ctx.op ?? 'github.event',
       clientName: `GitHub installation ${ctx.installationId}`,
       groupId: newId('grp'),
       outbox,
-    };
-    for (const a of actions) {
-      switch (a.do) {
-        case 'message': {
-          const lead = 'lead' in a.to ? a.to.lead : null;
-          const orchestrator = 'orchestrator' in a.to ? a.to.orchestrator : null;
-          await insertMessage(w, {
-            teamId: lead?.teamId ?? orchestrator!.teamId,
-            target: lead ? 'lead' : 'orchestrator',
-            leadId: lead?.leadId ?? null,
-            cardId: lead?.cardId ?? orchestrator?.cardId ?? null,
-            kind: a.kind,
-            held: a.held,
-            source: a.source,
-          });
-          break;
-        }
-        case 'card':
-          await newCard(w, a);
-          break;
-        case 'mirrorPull':
-          await mirrorPull(w, a);
-          break;
-        case 'lane':
-          await moveCard(w, a);
-          break;
-        case 'lead':
-          await setLead(w, a);
-          break;
-        case 'link':
-          await link(w, a);
-          break;
-        case 'installation':
-          await installation(w, a);
-          break;
-        case 'pullCheck':
-          await queuePullCheck(w, a);
-          break;
-      }
-    }
-  });
+      deliveryId: ctx.deliveryId ?? null,
+    }),
+  );
   const sent = new Set<string>();
   for (const [topic, message] of outbox) {
     const key = `${topic} ${JSON.stringify(message)}`;
@@ -417,6 +429,62 @@ export async function applyActions(
     sent.add(key);
     publish(topic, message);
   }
+}
+
+async function applyAll(w: Writer, actions: Action[]): Promise<void> {
+  for (const a of actions) {
+    switch (a.do) {
+      case 'message': {
+        const lead = 'lead' in a.to ? a.to.lead : null;
+        const orchestrator = 'orchestrator' in a.to ? a.to.orchestrator : null;
+        const target = lead ? 'lead' : 'orchestrator';
+        // Events without an id of their own (merged, closed, ...) are keyed by their delivery, so
+        // a job run again after it committed sends nothing twice.
+        const githubId =
+          a.source.githubId ?? (w.deliveryId ? `${w.deliveryId}:${a.kind}:${target}` : null);
+        await insertMessage(w, {
+          teamId: lead?.teamId ?? orchestrator!.teamId,
+          target,
+          leadId: lead?.leadId ?? null,
+          cardId: lead?.cardId ?? orchestrator?.cardId ?? null,
+          kind: a.kind,
+          held: a.held,
+          source: { ...a.source, githubId },
+        });
+        break;
+      }
+      case 'card':
+        await newCard(w, a);
+        break;
+      case 'release':
+        await release(w, a.cardId);
+        break;
+      case 'mirrorPull':
+        await mirrorPull(w, a);
+        break;
+      case 'lane':
+        await moveCard(w, a);
+        break;
+      case 'lead':
+        await setLead(w, a);
+        break;
+      case 'link':
+        await link(w, a);
+        break;
+      case 'installation':
+        await installation(w, a);
+        break;
+      case 'pullCheck':
+        await queuePullCheck(w, a);
+        break;
+    }
+  }
+}
+
+/** Write `actions` in one transaction, then send the realtime messages. */
+export async function applyActions(db: Db, actions: Action[], ctx: WriteCtx): Promise<void> {
+  if (!actions.length) return;
+  await withWriter(db, ctx, (w) => applyAll(w, actions));
 }
 
 const appBotLogin = () => `${env.github.appSlug ?? 'factory'}[bot]`;
@@ -429,6 +497,7 @@ const NO_CONTEXT: RouteContext = {
   prForHeadSha: () => null,
   openLeadPrs: () => [],
   pullHeadRepo: () => null,
+  openCard: () => null,
 };
 
 /** The lookups route.ts makes, loaded for one event on one repo of one team. */
@@ -477,14 +546,43 @@ async function loadContext(
     if (p) headShaPr = { sha, number: p.number };
   }
 
+  // The cards (not merged or closed) the event's issue or PR already has.
+  const n = Number(body.issue?.number ?? body.pull_request?.number);
+  const open = Number.isInteger(n)
+    ? await db
+        .select({
+          cardId: cards.id,
+          held: cards.held,
+          source: cards.source,
+          sourceNumber: cards.sourceNumber,
+          issueNumber: cards.issueNumber,
+        })
+        .from(cards)
+        .where(
+          and(
+            eq(cards.teamId, teamId),
+            eq(cards.repoId, repo.id),
+            notInArray(cards.lane, ['merged', 'closed']),
+            or(eq(cards.issueNumber, n), and(eq(cards.source, 'pr'), eq(cards.sourceNumber, n))),
+          ),
+        )
+        .orderBy(cards.createdAt)
+    : [];
+  const openCard = (on: 'issue' | 'pr', number: number) => {
+    const c = open.find((c) =>
+      on === 'issue' ? c.issueNumber === number : c.source === 'pr' && c.sourceNumber === number,
+    );
+    return c ? { cardId: c.cardId, held: c.held } : null;
+  };
+
   // Adopting a PR from a comment: only the PR itself says whether its branch is in a fork.
   let headRepo: { number: number; fullName: string } | null = null;
-  const n = Number(body.issue?.number);
   if (
     event === 'issue_comment' &&
     body.action === 'created' &&
     body.issue?.pull_request &&
     !byPr.has(n) &&
+    !openCard('pr', n) &&
     mentionsAgent(String(body.comment?.body ?? ''))
   ) {
     const pull = await github().getPull(installationId, repo.fullName, n);
@@ -512,12 +610,17 @@ async function loadContext(
       repoId === repo.id ? active.flatMap((r) => (r.prNumber == null ? [] : [r.prNumber])) : [],
     pullHeadRepo: (repoId, number) =>
       repoId === repo.id && headRepo?.number === number ? headRepo.fullName : null,
+    openCard: (repoId, on, number) => (repoId === repo.id ? openCard(on, number) : null),
   };
 }
 
 /** The github_event job: one webhook delivery, routed and written. */
 export async function runGitHubEvent(job: JobRow): Promise<string> {
-  const { event, body } = (job.payload ?? {}) as { event?: string; body?: Json };
+  const { event, body, deliveryId } = (job.payload ?? {}) as {
+    event?: string;
+    body?: Json;
+    deliveryId?: string;
+  };
   if (!event || !body) throw new PermanentError('The job carries no GitHub event.');
   const installationId = body.installation?.id == null ? '' : String(body.installation.id);
   if (!installationId) return `skipped: ${event} names no installation`;
@@ -542,7 +645,7 @@ export async function runGitHubEvent(job: JobRow): Promise<string> {
       });
   const ctx = await loadContext(inst.teamId, installationId, repo, event, body);
   const actions = routeEvent(event, body, inst.teamId, ctx);
-  await applyActions(db, actions, { installationId });
+  await applyActions(db, actions, { installationId, deliveryId });
   return `${event}${body.action ? `.${body.action}` : ''}: ${actions.map((a) => a.do).join(', ') || 'nothing to do'}`;
 }
 
@@ -562,34 +665,56 @@ export async function runPrCheck(job: JobRow): Promise<string> {
   // GitHub works mergeability out after a push: ask again later (the job is retried).
   if (pull.state === 'open' && pull.mergeable === null)
     throw new Error(`GitHub has not worked out whether #${number} merges yet.`);
-  const [prev] = await db
-    .select({ mergeable: pulls.mergeable })
-    .from(pulls)
-    .where(and(eq(pulls.repoId, repoId), eq(pulls.number, number)));
   const [lead] = await db
     .select({ leadId: leads.id, cardId: leads.cardId, teamId: leads.teamId })
     .from(leads)
     .innerJoin(cards, eq(cards.id, leads.cardId))
     .where(and(eq(cards.repoId, repoId), eq(leads.prNumber, number), eq(leads.state, 'active')));
-  const actions: Action[] = [{ do: 'mirrorPull', repoId, pull }];
-  const conflicts =
-    lead && pull.state === 'open' && pull.mergeable === false && prev?.mergeable !== false;
-  if (conflicts)
-    actions.push({
-      do: 'message',
-      to: { lead: { ...lead, state: 'active' } },
-      kind: 'conflict',
-      held: false,
-      source: {
-        repoFullName: repo.fullName,
+  let conflicts = false;
+  await withWriter(db, { installationId: inst.id, op: 'github.pr_check' }, async (w) => {
+    // Decide under the mirror row's lock, so two checks of one PR cannot both tell the lead.
+    const created = await w.tx
+      .insert(pulls)
+      .values({
+        repoId,
         number,
-        githubId: null,
-        url: `https://github.com/${repo.fullName}/pull/${number}`,
-        authorLogin: '',
-        authorAssociation: '',
-        body: `Pull request #${number} conflicts with its base branch.`,
-      },
-    });
-  await applyActions(db, actions, { installationId: inst.id, op: 'github.pr_check' });
+        state: pull.state,
+        draft: pull.draft,
+        merged: pull.merged,
+        mergeable: pull.mergeable,
+        headSha: pull.headSha,
+        labels: pull.labels,
+      })
+      .onConflictDoNothing()
+      .returning({ number: pulls.number });
+    const [prev] = created.length
+      ? [undefined]
+      : await w.tx
+          .select({ mergeable: pulls.mergeable })
+          .from(pulls)
+          .where(and(eq(pulls.repoId, repoId), eq(pulls.number, number)))
+          .for('update');
+    const actions: Action[] = [{ do: 'mirrorPull', repoId, pull }];
+    conflicts = Boolean(
+      lead && pull.state === 'open' && pull.mergeable === false && prev?.mergeable !== false,
+    );
+    if (conflicts)
+      actions.push({
+        do: 'message',
+        to: { lead: { ...lead!, state: 'active' } },
+        kind: 'conflict',
+        held: false,
+        source: {
+          repoFullName: repo.fullName,
+          number,
+          githubId: `${repoId}#${number}@${pull.headSha}`,
+          url: `https://github.com/${repo.fullName}/pull/${number}`,
+          authorLogin: '',
+          authorAssociation: '',
+          body: `Pull request #${number} conflicts with its base branch.`,
+        },
+      });
+    await applyAll(w, actions);
+  });
   return `#${number}: mergeable ${pull.mergeable}${conflicts ? ', told the lead' : ''}`;
 }

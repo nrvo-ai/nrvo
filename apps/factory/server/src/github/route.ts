@@ -28,7 +28,11 @@ export interface RouteContext {
   openLeadPrs(repoId: string): number[];
   /** The `owner/name` a PR's head branch lives in, when it was looked up (null: unknown). */
   pullHeadRepo(repoId: string, number: number): string | null;
+  /** The card (not merged or closed) an issue or adopted PR already has. */
+  openCard(repoId: string, on: 'issue' | 'pr', number: number): OpenCard | null;
 }
+
+export type OpenCard = { cardId: string; held: boolean };
 
 export type MessageSource = {
   repoFullName: string;
@@ -68,6 +72,8 @@ export type Action =
   | { do: 'lane'; cardId: string; lane: 'merged' | 'blocked' | 'building'; reason?: string }
   | { do: 'lead'; leadId: string; state: 'parked' | 'active' }
   | { do: 'link'; leadId: string; repoId: string; issueNumber: number }
+  /** A trusted person spoke up on a held card: the card and its held request go to the agents. */
+  | { do: 'release'; cardId: string }
   | {
       do: 'installation';
       installationId: string;
@@ -104,7 +110,8 @@ export function mentionsAgent(markdown: string): boolean {
     .split('\n')
     .filter((line) => !/^\s*>/.test(line))
     .join('\n');
-  return /(^|[^\w@])@agent\b/i.test(prose);
+  // Ends where a GitHub login could not go on (logins may contain hyphens: @agent-smith).
+  return /(^|[^\w@])@agent(?![\w-])/i.test(prose);
 }
 
 /** The issue and PR numbers `#<n>` in `text` (also GitHub's `closes #<n>` form). */
@@ -171,16 +178,35 @@ function installationAction(event: string, p: Json): Action[] {
 }
 
 /**
+ * `@agent` where a card exists already (no lead yet): the orchestrator hears it on that card. A
+ * trusted person speaking up on a held card approves it.
+ */
+function toCard(teamId: string, card: OpenCard, mention: MessageSource): Action[] {
+  const release: Action[] =
+    card.held && isTrusted(mention.authorAssociation)
+      ? [{ do: 'release', cardId: card.cardId }]
+      : [];
+  return [
+    ...release,
+    message({ orchestrator: { teamId, cardId: card.cardId } }, 'mention', mention),
+  ];
+}
+
+/**
  * `@agent` on a PR no lead works: a card that adopts it, unless its branch lives in a fork
  * (Factory cannot push there): then the orchestrator is told, to answer that it cannot adopt.
  */
 function adopt(
   teamId: string,
   repoId: string,
-  pr: { number: number; title: string; body: string; headRepo: string | null },
+  pr: { number: number; title: string; body: string; headRepo: () => string | null },
   mention: MessageSource,
+  ctx: RouteContext,
 ): Action[] {
-  if (pr.headRepo && pr.headRepo !== mention.repoFullName)
+  const card = ctx.openCard(repoId, 'pr', pr.number);
+  if (card) return toCard(teamId, card, mention);
+  const headRepo = pr.headRepo();
+  if (headRepo && headRepo !== mention.repoFullName)
     return [
       message({ orchestrator: { teamId } }, 'new_request', {
         ...mention,
@@ -241,15 +267,18 @@ export function routeEvent(
             number: issue.number,
             title: str(issue.title),
             body: str(issue.body),
-            headRepo: ctx.pullHeadRepo(repoId, issue.number),
+            headRepo: () => ctx.pullHeadRepo(repoId, issue.number),
           },
           source,
+          ctx,
         );
       }
       if (!mentionsAgent(source.body)) return [];
       const labels = (issue.labels ?? []).map((l: Json) => str(l.name));
       const lead = ctx.leadForIssue(repoId, issue.number, labels, str(issue.body));
       if (lead) return [message({ lead }, 'mention', source)];
+      const card = ctx.openCard(repoId, 'issue', issue.number);
+      if (card) return toCard(teamId, card, source);
       return [
         {
           do: 'card',
@@ -331,9 +360,10 @@ export function routeEvent(
           number: pr.number,
           title: str(pr.title),
           body: str(pr.body),
-          headRepo: pr.head?.repo?.full_name ?? ctx.pullHeadRepo(repoId, pr.number),
+          headRepo: () => pr.head?.repo?.full_name ?? ctx.pullHeadRepo(repoId, pr.number),
         },
         source,
+        ctx,
       );
     }
 
