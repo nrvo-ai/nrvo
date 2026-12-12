@@ -10,8 +10,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { COMPOSE_FILE } from './lib/containers.mjs';
 import { assertNoUserContainers, fakeDocker, fakeS3, stackContainer } from './lib/docker-stub.mjs';
 import { isAlive, killTree } from './lib/processes.mjs';
 import { portsOf, projectName } from './lib/resources.mjs';
@@ -808,7 +809,12 @@ test('prune --yes removes the projects of gone worktrees and dead fixture builds
     [P(LOST)],
   );
   const json = JSON.parse(out.join(''));
-  assert.match(json.warnings.join('\n'), new RegExp(`docker compose -p ${P(LOST)} down -v`));
+  assert.match(
+    json.warnings.join('\n'),
+    new RegExp(
+      `docker compose -p ${P(LOST)} -f \\S+/stack\\.compose\\.yaml --project-directory \\S+ --env-file /dev/null down -v`,
+    ),
+  );
   assert.equal(existsSync(wt), false);
   assert.deepEqual(readSettings(mainFile).data.allocations ?? {}, {});
 });
@@ -840,14 +846,14 @@ test('prune --yes lists the projects of another repo (or of no repo), and remove
       worktree: 'agent-f',
       path: theirs,
       repo: other,
-      command: `docker compose -p ${P(theirs)} down -v`,
+      command: `docker compose -p ${P(theirs)} -f ${COMPOSE_FILE} --project-directory ${dirname(COMPOSE_FILE)} --env-file /dev/null down -v`,
     },
     {
       project: P(unlabelled),
       worktree: 'agent-u',
       path: unlabelled,
       repo: null,
-      command: `docker compose -p ${P(unlabelled)} down -v`,
+      command: `docker compose -p ${P(unlabelled)} -f ${COMPOSE_FILE} --project-directory ${dirname(COMPOSE_FILE)} --env-file /dev/null down -v`,
     },
   ]);
   for (const f of json.foreign)

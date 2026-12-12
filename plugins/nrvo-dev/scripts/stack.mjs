@@ -41,10 +41,11 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   byService,
+  COMPOSE_FILE,
   composeDown,
   composeLogs,
   composeUp,
@@ -945,7 +946,8 @@ async function prune(o, here, d) {
         doomed.set(p.project, 'worktree gone');
         continue;
       }
-      const command = `docker compose -p ${p.project} down -v`;
+      // the full form: a bare `docker compose -p` run from an app folder loads that app's compose file
+      const command = `docker compose -p ${p.project} -f ${COMPOSE_FILE} --project-directory ${dirname(COMPOSE_FILE)} --env-file /dev/null down -v`;
       foreign.push({
         project: p.project,
         worktree: p.worktree,
