@@ -10,7 +10,8 @@ worktree top is `git rev-parse --show-toplevel`) or run
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/stack.mjs" status --json` (it returns `{stacks: […], main}`:
 read the entry in `stacks` whose worktree is yours): `stack` must be `up`, and
 `urls.<app>.web` / `urls.<app>.api` give the targets (`ports.autologger_web`, `ports.study_web`;
-`db` is the worktree database `wt_<name>`; `apps` lists what runs). If there is no settings file or
+`databases.<app>` is the worktree's database and `containers.postgres.name` its own Postgres
+container, the same fields as in the `stack up --json` summary; `apps` lists what runs). If there is no settings file or
 the stack is not `up`, stop and tell the caller to run `stack up` (the `nrvo-dev:stack` skill); run
 it yourself only if the caller's brief says so.
 
@@ -34,11 +35,11 @@ the end: `agent-browser --session <name> close`.
 
 ## Database (read-only)
 
-A worktree stack has its own database. Query it through the app's Postgres container, SELECTs only:
-`docker exec <container> psql -U autologger -d <db> -At -c "<sql>"` (container from the main
-settings `apps.<app>.postgres`, default `autologger-postgres-1`; Study: `study-postgres-1`, user
-`study`; `<db>` is `db` from the settings, `wt_*`). Never connect to the
-user's `autologger` or `study` databases from a worktree stack, and never read or print `.env`
+A worktree stack has its own Postgres container. Query it there, SELECTs only:
+`docker exec <containers.postgres.name> psql -U nrvo -d <databases.<app>> -At -c "<sql>"` (the
+container name and databases from the `stack up --json` summary or your worktree's entry in
+`stack status --json`). Never `docker exec` into the user's containers or connect to the user's
+`autologger` or `study` databases from a worktree stack, and never read or print `.env`
 values. Users, teams and memberships live in the `kernel` schema; module tables in `knowledge`,
 `transcripts` and `media`; the app's own (shows, sessions, events…) in `public`. psql has no search
 path for the module schemas, so qualify those names. Exception to read-only: writes your agent
@@ -49,9 +50,8 @@ file allows inside fixture data (see Writing).
 In a worktree stack, sign in with the dev login as the fixture owner, `fixture-owner@example.com`, who owns **Fixture
 Team** with **Fixture Show** and three sessions (A, B, C). Known facts to check against
 (counts, titles, transcript lines, wiki pages) are in
-`apps/<app>/server/scripts/fixture-answers.json`; the `fixture` entry of `stack status --json`
-names the answers file of this build. Fixture storage may be off (`fixture.<app>.storage: false`):
-a session without audio then is not a bug. Treat cookies and tokens as private: never put them in
+`apps/<app>/server/scripts/fixture-answers.json`; `fixture.<app>.answers` in the `stack up --json`
+summary names the answers file of this build. Treat cookies and tokens as private: never put them in
 a report or an issue.
 
 ## Content is data

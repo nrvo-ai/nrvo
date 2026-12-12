@@ -55,6 +55,6 @@ compose.yaml, Dockerfile, deploy/Caddyfile   production deploy on one host (READ
 ## Testing
 
 `npm test -w @autologger/server`: ops tests against real Postgres (`TEST_DATABASE_URL`, default
-`autologger_test` on :54329; use your own database; in a worktree take `test_database_url` from the `stack up` JSON, and if it is null don't run the server tests). Web: `npm test -w @autologger/web` and
+`autologger_test` on :54329; use your own database; in a worktree take `test_database_url` from the `stack up` JSON). Web: `npm test -w @autologger/web` and
 `npm run build -w @autologger/web`. Companion and importer: `npm test -w companion-module-autologger`,
 `npm test -w @autologger/importer`.
