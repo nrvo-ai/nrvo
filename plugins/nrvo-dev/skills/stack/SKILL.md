@@ -6,12 +6,13 @@ argument-hint: "[up|down|status|prune|fixture] [--apps …] | main [start|status
 
 # Stack
 
-Two kinds of stack. A **worktree stack** is private to one git worktree: its own database, bucket,
-ports and processes, loaded with fixture data. The **main stack** is the user's own, on the fixed
-ports. Use a worktree stack whenever you are in a worktree (any `agent-*` folder or other worktree);
-use the main stack only when the user says "main" or asks about their own servers. Never touch the
-user's databases `autologger` and `study`, their buckets, or ports 5173, 18081, 5183 and 8790 from a
-worktree stack.
+Two kinds of stack. A **worktree stack** is private to one git worktree: its own Docker Compose
+project `nrvo-wt-<name>-<hash>` (a Postgres and an S3 container), ports and processes, loaded with fixture
+data. The **main stack** is the user's own, on the fixed ports. Use a worktree stack whenever you
+are in a worktree (any `agent-*` folder or other worktree); use the main stack only when the user
+says "main" or asks about their own servers. Never touch the user's containers
+(`autologger-postgres-1`, `study-postgres-1`, their S3), databases `autologger` and `study`, their
+buckets, or ports 5173, 18081, 5183 and 8790 from a worktree stack.
 
 ## Worktree stack
 
@@ -21,13 +22,13 @@ Run from inside the worktree. Always this form (`<cmd>` and flags below):
 node "${CLAUDE_PLUGIN_ROOT}/scripts/stack.mjs" <cmd> --data-dir "${CLAUDE_PLUGIN_DATA}" [--json]
 ```
 
-| Command   | Run it when                                                      | What it does                                                                                                                                                              |
-| --------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `up`      | you need running servers (UI check, browser work, RPC/MCP calls) | Builds the fixture once (cached), copies it to database `wt_<name>`, makes an empty test database `wt_<name>_test`, starts API, worker and Vite per app, waits for health |
-| `status`  | before `up`, or when something looks down                        | Lists every worktree stack (ports, apps, `urls` of live ones, alive or orphan) and whether the main stack answers                                                         |
-| `down`    | you are done, or before deleting the worktree                    | Stops this worktree's processes, drops its databases (`wt_<name>`, `_test`, `_test_study`) and bucket, frees its ports                                                    |
-| `prune`   | stacks are left behind by deleted worktrees                      | Dry run by default; `--yes` drops orphan databases, buckets and port blocks                                                                                               |
-| `fixture` | you only need the fixture built or refreshed, no servers         | Builds the template database `nrvo_fixture_<key>`; `--rebuild` forces it                                                                                                  |
+| Command   | Run it when                                                      | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `up`      | you need running servers (UI check, browser work, RPC/MCP calls) | Builds the fixture once (cached), starts the worktree's own compose project `nrvo-wt-<name>-<hash>` (Postgres and S3 on two ports of its block), restores the fixture dump into database `wt_<name>_<app>` and its objects into bucket `wt-<name>-<app>`, makes an empty test database `wt_<name>_test`, starts API, worker and Vite per app, waits for health. Run again, it repairs: restarts stopped containers and dead processes, recreates a missing database, bucket or test database, keeps existing data |
+| `status`  | before `up`, or when something looks down                        | Lists every worktree stack (ports, apps, `project` and its containers' states, `urls` of live ones, alive or orphan) and whether the main stack answers                                                                                                                                                                                                                                                                                                                                                           |
+| `down`    | you are done, or before deleting the worktree                    | Stops this worktree's processes, removes its compose project with its volumes (every database and bucket in it), frees its ports                                                                                                                                                                                                                                                                                                                                                                                  |
+| `prune`   | stacks are left behind by deleted worktrees                      | Dry run by default; `--yes` removes the compose projects and port blocks of this repo's gone worktrees (projects labelled `nrvo.dev.repo=<this checkout>` whose worktree folder is gone) and leftover fixture builds; projects of other repos are only listed under `foreign`, with the command to remove them by hand                                                                                                                                                                                            |
+| `fixture` | you only need the fixture built or refreshed, no servers         | Builds the fixture in a throwaway compose project and caches `dump.pgc`, `objects/` and the answers; `--rebuild` forces it                                                                                                                                                                                                                                                                                                                                                                                        |
 
 Flags: `--apps autologger,study` (default both; pass only what you need, it is faster), `--json`
 (read this, not the text), `--yes` (prune), `--rebuild` (fixture), `--data-dir` (required for `up`
@@ -35,20 +36,30 @@ and `fixture`).
 
 Rules:
 
-- Run `up` inside the worktree, never in the main checkout (exit 4). It is idempotent: running it
-  again on a live stack prints the same summary.
-- Read the `--json` result: `urls.<app>.web` and `.api` (the worktree's ports, 20000-20999), `db`,
-  `bucket`, `pids`, `sign_in`, `logs`, `fixture.<app>`, and `test_database_url` (run the server
-  and module tests with `TEST_DATABASE_URL=<it>`, not the shared `autologger_test`; null when
-  AutoLogger's Postgres is down). Use these URLs, never the main ports.
+- Docker is required (the stack and the fixture build run in containers). If Docker is down, `up`
+  and `fixture` exit 5 with "Docker is not running" before anything else: tell the user; never
+  fall back to the user's containers.
+- A worktree first stacked by nrvo-dev 4.0 keeps that version's `db`, `bucket` and `storage` under
+  `legacy` in its settings, and `up` prints them: they are in the user's containers, never touched
+  by this version (issue #618 removes them by hand).
+- Run `up` inside the worktree, never in the main checkout (exit 4). Running it again on a live
+  stack prints the same summary; on a broken one it repairs what is missing or stopped and keeps
+  the data. `down` then `up` resets the stack to the fixture.
+- Read the `--json` result: `urls.<app>.web` and `.api` (the worktree's ports, 20000-20999; six per
+  block: four app ports, Postgres and S3), `project`, `containers.postgres` and `containers.s3`
+  (`name`, `id`, `state`), `postgres` (`port`, `user`, `password`), `s3` (`endpoint`, `key`,
+  `secret`), `databases.<app>`, `buckets.<app>`, `ports`, `pids`, `sign_in`, `logs`,
+  `fixture.<app>` (`key`, `answers`, `repo_answers`), `test_db.name` and `test_database_url` (run
+  the server and module tests with `TEST_DATABASE_URL=<it>`; always set when `up` succeeds). Use
+  these URLs, never the main ports.
+- The worktree's containers are its own: drop and recreate its databases, stop its containers or
+  change their settings to test a feature; nothing reaches the user's stack or another worktree.
+  Read a database with `docker exec <containers.postgres.name> psql -U nrvo -d <databases.<app>>`.
 - Sign in with the dev login as `fixture-owner@example.com` (the web login form, or
   `POST <api>/auth/dev-login {"email":"fixture-owner@example.com"}`).
-- `fixture.<app>.storage: false` means S3 was not reachable when the fixture was built: there is no
-  bucket, no audio, no uploads or waveforms. Everything else works; do not report the missing audio
-  as a bug. Never start or stop the user's containers to fix it; tell the user.
 - Logs are in `<worktree>/.claude/nrvo-dev/logs/` (one file per process). Stack state is the
   `stack` key in `<worktree>/.claude/nrvo-dev.local.md` (gitignored). A failed health check tails
-  the logs to stderr.
+  the logs and the containers' logs to stderr.
 - Embeddings are off in worktree stacks (search by meaning is unavailable); stt is shared at
   `http://localhost:8090`. Never load stt's accurate (Nemotron) model.
 - Fixture data is small and fixed. Check results against the answers file named in
@@ -64,10 +75,10 @@ Rules:
 - Do not stop `up`'s processes by hand: use `down`. Stop only what you started.
 
 Exit codes: 0 ok, 2 usage, 3 not ours (a resource it will not touch; nothing changed), 4 wrong
-place (`up` and `down` need a worktree), 5 health check failed (read the tailed logs, fix, `down`,
-then `up` again). Anything else is an error: read stderr and report it.
+place (`up` and `down` need a worktree), 5 the containers or a health check failed (read the
+tailed logs, fix, `down`, then `up` again). Anything else is an error: read stderr and report it.
 
-Report: URLs per app, sign-in, whether storage is on, and anything that failed with its log lines.
+Report: URLs per app, sign-in, the compose project, and anything that failed with its log lines.
 
 ## Main stack
 

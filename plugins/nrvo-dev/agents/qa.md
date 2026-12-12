@@ -21,7 +21,7 @@ mode you run at the top of your report.
 Read `${CLAUDE_PLUGIN_ROOT}/references/qa-sandbox.md` and follow it: the target is this worktree's
 stack from its settings (if no stack is up, tell the caller to run `stack up` and stop), you sign
 in as `fixture-owner@example.com`, you check results against `fixture-answers.json`, the database is
-the worktree's `wt_*` one (SELECTs only), and the main stack is used only if the caller says so,
+the worktree's own, in its own Postgres container (SELECTs only; never the user's containers), and the main stack is used only if the caller says so,
 read-only. Your prefix is `smoke` / `Smoke`, `visual` / `Visual` or `bughunt` / `Bughunt` by mode.
 Prefer `snapshot -i` and `wait --text` over screenshots; take a screenshot only as evidence of a
 failure or for a visual check. The scenarios, routes and tips below are AutoLogger's; for Study see
@@ -41,8 +41,8 @@ and consistency with AutoLogger's screens. Facts to check come from
 Fixture Beta), 5 approved documents ("Fixture guide to retries" and others), 1 recording ("Fixture
 talk", 30 transcript lines, line at 120 s "Anchor compass window jungle garden meadow alpha
 orbit."), 11 wiki pages (hub, 2 concepts, theme "Fixture theme: reliable calls", skill "Fixture
-skill: reliable calls", practices, patterns, risks), 9 claims. Recording audio exists only when
-`fixture.study.storage` is true.
+skill: reliable calls", practices, patterns, risks), 9 claims. Recording audio is in the
+worktree's own bucket (`buckets.study`).
 
 - **smoke:** (1) sign in, open the FIXTURE space overview; (2) open a document and see its
   sections; (3) open a wiki page with claims (a practice) and one `[[link]]`; (4) open the
@@ -153,8 +153,7 @@ only Members) — at **1440×900, 1024×768 and 390×844**:
 2. Run quick DOM checks with `eval`:
    - horizontal overflow: `document.documentElement.scrollWidth > innerWidth`;
    - elements wider than the viewport or overflowing their parent with visible clipping;
-   - images that failed (`[...document.images].filter(i => i.complete && !i.naturalWidth)`) —
-     missing audio or media because fixture storage is off is not a defect;
+   - images that failed (`[...document.images].filter(i => i.complete && !i.naturalWidth)`);
    - text cut off without a tooltip (`scrollWidth > clientWidth` on elements with
      `text-overflow: ellipsis` and no tooltip).
 3. Tab through the page with the keyboard: every focused control shows a visible focus ring, and

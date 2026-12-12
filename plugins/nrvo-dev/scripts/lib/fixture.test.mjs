@@ -12,7 +12,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { defaultRun, ensureFixture, envFileS3, fixtureKey, withLock } from './fixture.mjs';
+import { assertNoUserContainers, fakeDocker, fakeS3 } from './docker-stub.mjs';
+import { defaultRun, ensureFixture, fixtureKey, withLock } from './fixture.mjs';
 import { signRequest } from './s3.mjs';
 import { writeSettings } from './settings.mjs';
 
@@ -67,91 +68,165 @@ test('study key follows the documents package migrations', () => {
   assert.notEqual(fixtureKey(root, 'study', 'HEAD'), before);
 });
 
-// A command runner that records calls and answers the few queries ensureFixture makes.
-function stubRun({ templateExists = false } = {}) {
-  const calls = [];
-  const run = async (cmd, args, opts = {}) => {
-    calls.push({ cmd, args, opts });
-    if (opts.stdoutFile) writeFileSync(opts.stdoutFile, 'stub');
-    if (cmd === 'docker' && args.includes('psql')) return { stdout: templateExists ? '1\n' : '' };
-    return { stdout: '' };
-  };
-  return { run, calls };
-}
-
-const noS3 = {
-  reachable: async () => false,
-  createBucket: async () => assert.fail('no bucket without storage'),
-  deleteBucket: async () => {},
-  list: async () => [],
-  get: async () => Buffer.alloc(0),
-};
-
-test('ensureFixture skips the build when done exists', async () => {
-  const { root } = tempRepo();
-  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
-  const key = fixtureKey(root, 'autologger', 'HEAD');
-  const dir = join(dataDir, 'fixture', 'autologger', key);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'done'), '');
-  const { run, calls } = stubRun({ templateExists: true });
-  const out = await ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run, s3: noS3 });
-  assert.deepEqual(out, { key, template: `nrvo_fixture_${key}`, dir });
-  assert.equal(calls.filter((c) => c.cmd === 'npm').length, 0);
-  assert.equal(calls.filter((c) => c.args.includes('pg_restore')).length, 0);
-  assert.equal(calls.filter((c) => c.args.includes('createdb')).length, 0);
-});
-
-test('ensureFixture restores the template when done exists but the template is gone', async () => {
-  const { root } = tempRepo();
-  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
+// A cached fixture: done, dump and meta (storage as given).
+function cached(root, dataDir, { storage = true } = {}) {
   const key = fixtureKey(root, 'autologger', 'HEAD');
   const dir = join(dataDir, 'fixture', 'autologger', key);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'done'), '');
   writeFileSync(join(dir, 'dump.pgc'), 'x');
-  const { run, calls } = stubRun({ templateExists: false });
-  await ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run, s3: noS3 });
-  assert.equal(calls.filter((c) => c.cmd === 'npm').length, 0);
-  assert.equal(calls.filter((c) => c.args.includes('createdb')).length, 1);
-  const restore = calls.find((c) => c.args.includes('pg_restore'));
-  assert.ok(restore.args.includes(`nrvo_fixture_${key}_tmp`));
-  const rename = calls.find((c) => c.args.some((a) => /rename to/.test(a)));
-  assert.ok(rename.args.some((a) => a.endsWith(`to nrvo_fixture_${key}`)));
-  assert.equal(restore.opts.stdinFile, join(dir, 'dump.pgc'));
-});
+  writeFileSync(join(dir, 'meta.json'), JSON.stringify({ key, storage }));
+  return { key, dir };
+}
 
-test('build without reachable storage seeds without S3 and records storage: false', async () => {
+const seedCall = (calls) =>
+  calls.find((c) => c.cmd === 'npm' && c.args[0] === 'run' && !c.args.includes('--answers'));
+const allCalls = [];
+
+test('ensureFixture skips the build when the cache is complete, without Docker', async () => {
   const { root } = tempRepo();
   const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
-  const { run, calls } = stubRun();
-  const out = await ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run, s3: noS3 });
-  const seed = calls.find(
-    (c) => c.cmd === 'npm' && c.args[0] === 'run' && !c.args.includes('--answers'),
+  const { key, dir } = cached(root, dataDir);
+  const { run, calls } = fakeDocker();
+  const out = await ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run });
+  assert.deepEqual(out, { key, dir });
+  assert.equal(calls.length, 0);
+});
+
+test('a cache built without storage is rebuilt once', async () => {
+  const { root } = tempRepo();
+  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
+  const { dir } = cached(root, dataDir, { storage: false });
+  const { run, calls } = fakeDocker();
+  allCalls.push(calls);
+  await ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run, s3For: () => fakeS3() });
+  assert.ok(seedCall(calls), 'rebuilt');
+  assert.equal(JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8')).storage, true);
+  const again = fakeDocker();
+  await ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run: again.run });
+  assert.equal(again.calls.length, 0, 'once');
+});
+
+test('the build runs in its own compose project and removes it', async () => {
+  const { root } = tempRepo();
+  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
+  const key = fixtureKey(root, 'autologger', 'HEAD');
+  const docker = fakeDocker();
+  allCalls.push(docker.calls);
+  const s3 = fakeS3({ buckets: { [`nrvo-fixture-${key}`]: { 'shows/a.txt': Buffer.from('hi') } } });
+  const endpoints = [];
+  const out = await ensureFixture(root, 'autologger', {
+    dataDir,
+    ref: 'HEAD',
+    run: docker.run,
+    s3For: (e) => {
+      endpoints.push(e);
+      return s3;
+    },
+  });
+  const compose = docker.calls.filter((c) => c.cmd === 'docker' && c.args[0] === 'compose');
+  assert.ok(compose.every((c) => c.args[2] === 'nrvo-fixture-build-autologger'));
+  const subs = compose.map((c) => c.args[c.args.indexOf('/dev/null') + 1]);
+  assert.equal(subs[0], 'down', 'a dead build left behind is removed first');
+  assert.equal(subs[1], 'up');
+  assert.equal(subs.at(-1), 'down', 'the build project is removed at the end');
+  assert.ok(compose.at(-1).args.includes('-v'), 'with its volumes');
+  assert.equal(docker.state.containers.length, 0);
+  const env = docker.compose('up')[0].opts.env;
+  assert.equal(env.NRVO_OWNER_LABEL, 'nrvo.dev.fixture-build=autologger');
+  assert.equal(env.NRVO_DETAIL_LABEL, `nrvo.dev.pid=${process.pid}`);
+  assert.equal(env.NRVO_PG_PORT, '', 'ephemeral ports');
+  assert.deepEqual(endpoints, ['http://127.0.0.1:32769']);
+  // the only database it creates is the build's own; no template database any more
+  const created = docker.exec('createdb').map((c) => c.args.at(-1));
+  assert.deepEqual(created, [`nrvo_fixture_build_${key}`]);
+  assert.equal(
+    docker.calls.filter((c) => c.args.some((a) => a === `nrvo_fixture_${key}`)).length,
+    0,
   );
-  assert.ok(seed, 'the fixture CLI ran');
+  assert.deepEqual(s3.ops.filter((o) => o[1] !== 'nrvo-ready')[0], [
+    'create',
+    `nrvo-fixture-${key}`,
+  ]);
+  const seed = seedCall(docker.calls);
   assert.deepEqual(seed.args.slice(0, 4), ['run', '-s', 'fixture', '-w']);
-  assert.match(seed.opts.env.DATABASE_URL, /\/nrvo_fixture_build_[0-9a-f]{16}$/);
-  assert.equal(seed.opts.env.S3_BUCKET, undefined);
-  assert.equal(seed.opts.env.S3_ENDPOINT, undefined);
+  assert.equal(
+    seed.opts.env.DATABASE_URL,
+    `postgres://nrvo:nrvo@127.0.0.1:32768/nrvo_fixture_build_${key}`,
+  );
+  assert.equal(seed.opts.env.S3_ENDPOINT, 'http://127.0.0.1:32769');
+  assert.equal(seed.opts.env.S3_BUCKET, `nrvo-fixture-${key}`);
+  assert.equal(seed.opts.env.S3_ACCESS_KEY_ID, 'nrvo');
+  const dump = docker.exec('pg_dump')[0];
+  assert.equal(dump.opts.stdoutFile, join(out.dir, 'dump.pgc'));
+  assert.equal(readFileSync(join(out.dir, 'objects', 'shows', 'a.txt'), 'utf8'), 'hi');
   const meta = JSON.parse(readFileSync(join(out.dir, 'meta.json'), 'utf8'));
-  assert.equal(meta.storage, false);
-  assert.equal(meta.app, 'autologger');
-  assert.equal(meta.key, out.key);
+  assert.deepEqual([meta.app, meta.key, meta.storage], ['autologger', out.key, true]);
   assert.ok(existsSync(join(out.dir, 'done')));
   assert.ok(existsSync(join(out.dir, 'answers.json')));
   // the build worktree is added, then removed and pruned once the build succeeded
-  const wtCalls = calls.filter((c) => c.cmd === 'git' && c.args.includes('worktree'));
+  const wtCalls = docker.calls.filter((c) => c.cmd === 'git' && c.args.includes('worktree'));
   const verbs = wtCalls.map((c) => c.args[c.args.indexOf('worktree') + 1]);
   assert.deepEqual(verbs, ['prune', 'add', 'remove', 'prune']);
   assert.ok(wtCalls[2].args.includes('--force'));
-  // every database it creates or drops is a nrvo_fixture_ one
-  for (const c of calls.filter((x) => x.args.some((a) => /^(createdb|dropdb)$/.test(a)))) {
-    assert.ok(
-      c.args.some((a) => a.startsWith('nrvo_fixture_')),
-      c.args.join(' '),
-    );
-  }
+});
+
+test('a build checks Docker first: with Docker down it fails before any git or docker work', async () => {
+  const { root } = tempRepo();
+  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
+  const docker = fakeDocker({
+    fail: (cmd) => cmd === 'docker' && new Error('Cannot connect to the Docker daemon\nat unix'),
+  });
+  allCalls.push(docker.calls);
+  await assert.rejects(
+    ensureFixture(root, 'study', { dataDir, ref: 'HEAD', run: docker.run, s3For: () => fakeS3() }),
+    /^Error: Docker is not running: Cannot connect to the Docker daemon$/,
+  );
+  assert.deepEqual(
+    docker.calls.map((c) => `${c.cmd} ${c.args[0]}`),
+    ['docker info'],
+  );
+});
+
+test('a failing seed still removes the build project and leaves no done', async () => {
+  const { root } = tempRepo();
+  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
+  const docker = fakeDocker({
+    fail: (cmd, args) => cmd === 'npm' && args[0] === 'run' && new Error('seed boom'),
+  });
+  allCalls.push(docker.calls);
+  await assert.rejects(
+    ensureFixture(root, 'study', { dataDir, ref: 'HEAD', run: docker.run, s3For: () => fakeS3() }),
+    /seed boom/,
+  );
+  const last = docker.calls.filter((c) => c.cmd === 'docker').at(-1);
+  assert.equal(last.args[last.args.indexOf('/dev/null') + 1], 'down');
+  assert.equal(last.args[2], 'nrvo-fixture-build-study');
+  assert.equal(docker.state.containers.length, 0);
+  const key = fixtureKey(root, 'study', 'HEAD');
+  assert.equal(existsSync(join(dataDir, 'fixture', 'study', key, 'done')), false);
+  assert.equal(existsSync(join(dataDir, 'fixture', 'study', '.lock')), false, 'lock released');
+});
+
+test('a build project of a live builder is left alone', async () => {
+  const { root } = tempRepo();
+  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
+  const busy = {
+    id: 'b',
+    name: 'nrvo-fixture-build-autologger-postgres-1',
+    state: 'running',
+    service: 'postgres',
+    project: 'nrvo-fixture-build-autologger',
+    role: 'fixture-build',
+    fixture_build: 'autologger',
+    pid: String(process.ppid),
+  };
+  const docker = fakeDocker({ containers: [busy] });
+  await assert.rejects(
+    ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run: docker.run }),
+    /another fixture build/,
+  );
+  assert.equal(docker.compose('down').length, 0);
 });
 
 test('signRequest produces an AWS4 authorization with signed host and date', () => {
@@ -171,97 +246,35 @@ test('signRequest produces an AWS4 authorization with signed host and date', () 
   );
 });
 
-test('a failing pg_restore leaves no final template', async () => {
+test('two concurrent calls build once', async () => {
   const { root } = tempRepo();
   const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
-  const key = fixtureKey(root, 'autologger', 'HEAD');
-  const dir = join(dataDir, 'fixture', 'autologger', key);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'done'), '');
-  const { run, calls } = stubRun();
-  const failing = async (cmd, args, opts) => {
-    if (args.includes('pg_restore')) throw new Error('boom');
-    return run(cmd, args, opts);
-  };
-  await assert.rejects(
-    ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run: failing, s3: noS3 }),
-    /boom/,
-  );
-  assert.equal(calls.filter((c) => c.args.some((a) => /rename to/.test(a))).length, 0);
-  const last = calls.at(-1);
-  assert.ok(last.args.includes('dropdb') && last.args.includes(`nrvo_fixture_${key}_tmp`));
-  assert.equal(existsSync(join(dir, '..', '.lock')), false, 'lock released');
-});
-
-test('two concurrent calls build once and share the template', async () => {
-  const { root } = tempRepo();
-  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
-  const created = new Set();
-  const calls = [];
-  const run = async (cmd, args, opts = {}) => {
-    calls.push({ cmd, args });
+  const docker = fakeDocker();
+  const run = async (cmd, args, opts) => {
     await new Promise((r) => setTimeout(r, 5));
-    if (opts.stdoutFile) writeFileSync(opts.stdoutFile, 'stub');
-    const rename = args.find((a) => /rename to/.test(a));
-    if (rename) created.add(rename.split(' to ')[1]);
-    if (args.includes('psql')) {
-      const m = /datname = '(\w+)'/.exec(args.join(' '));
-      return { stdout: m && created.has(m[1]) ? '1\n' : '' };
-    }
-    return { stdout: '' };
+    return docker.run(cmd, args, opts);
   };
+  const opts = { dataDir, ref: 'HEAD', run, s3For: () => fakeS3() };
   const [a, b] = await Promise.all([
-    ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run, s3: noS3 }),
-    ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run, s3: noS3 }),
+    ensureFixture(root, 'autologger', opts),
+    ensureFixture(root, 'autologger', opts),
   ]);
   assert.deepEqual(a, b);
   assert.equal(
-    calls.filter((c) => c.cmd === 'npm' && c.args[0] === 'run' && !c.args.includes('--answers'))
-      .length,
+    docker.calls.filter(
+      (c) => c.cmd === 'npm' && c.args[0] === 'run' && !c.args.includes('--answers'),
+    ).length,
     1,
   );
-  assert.equal(calls.filter((c) => c.args.includes('pg_restore')).length, 1);
 });
 
 test('a dead owner leaves a stale lock that is taken over', async () => {
   const { root } = tempRepo();
   const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
+  cached(root, dataDir);
   mkdirSync(join(dataDir, 'fixture', 'autologger', '.lock'), { recursive: true });
   writeFileSync(join(dataDir, 'fixture', 'autologger', '.lock', 'owner'), '2147483646:abc');
-  const { run } = stubRun({ templateExists: true });
-  await ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run, s3: noS3 });
-});
-
-test('S3 credentials: settings, then the env file, then defaults', async () => {
-  const { root } = tempRepo();
-  const env = mkdtempSync(join(tmpdir(), 'nrvo-env-'));
-  writeFileSync(
-    join(env, '.env.study'),
-    'OTHER=1\nS3_ACCESS_KEY_ID=envkey\nS3_SECRET_ACCESS_KEY="envsecret"\n',
-  );
-  assert.deepEqual(envFileS3(join(env, '.env.study')), {
-    S3_ACCESS_KEY_ID: 'envkey',
-    S3_SECRET_ACCESS_KEY: 'envsecret',
-  });
-  assert.deepEqual(envFileS3(join(env, 'missing')), {});
-  const seen = [];
-  const mkS3 = (label) => ({ ...noS3, reachable: async () => false, label });
-  void mkS3;
-  // Credentials reach the S3 client only through appConfig; check via a seed env when reachable.
-  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
-  const s3 = {
-    ...noS3,
-    reachable: async () => true,
-    createBucket: async () => {},
-    deleteBucket: async () => {},
-  };
-  const { run, calls } = stubRun();
-  await ensureFixture(root, 'study', { dataDir, ref: 'HEAD', run, s3, envRoot: env });
-  const seed = calls.find(
-    (c) => c.cmd === 'npm' && c.args[0] === 'run' && !c.args.includes('--answers'),
-  );
-  seen.push(seed.opts.env.S3_ACCESS_KEY_ID, seed.opts.env.S3_SECRET_ACCESS_KEY);
-  assert.deepEqual(seen, ['envkey', 'envsecret']);
+  await ensureFixture(root, 'autologger', { dataDir, ref: 'HEAD', run: fakeDocker().run });
 });
 
 test('refs starting with a dash are refused', () => {
@@ -300,56 +313,6 @@ test('two waiters on a dead-pid lock never hold it together', async () => {
   assert.equal(runs, 3);
   assert.equal(maxHolders, 1);
   assert.equal(existsSync(lock), false);
-});
-
-test('settings credentials beat the env file; the env file is read from the main checkout', async () => {
-  const { root } = tempRepo();
-  mkdirSync(join(root, '.claude'), { recursive: true });
-  writeFileSync(
-    join(root, '.claude', 'nrvo-dev.local.md'),
-    '---\napps:\n  study: { s3_key: setkey, s3_secret: setsecret }\n---\n',
-  );
-  writeFileSync(
-    join(root, '.env.study'),
-    'S3_ACCESS_KEY_ID=envkey\nS3_SECRET_ACCESS_KEY=envsecret\n',
-  );
-  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
-  const s3 = {
-    ...noS3,
-    reachable: async () => true,
-    createBucket: async () => {},
-    deleteBucket: async () => {},
-  };
-  const { run, calls } = stubRun();
-  await ensureFixture(root, 'study', { dataDir, ref: 'HEAD', run, s3 });
-  const seed = calls.find(
-    (c) => c.cmd === 'npm' && c.args[0] === 'run' && !c.args.includes('--answers'),
-  );
-  assert.equal(seed.opts.env.S3_ACCESS_KEY_ID, 'setkey');
-  assert.equal(seed.opts.env.S3_SECRET_ACCESS_KEY, 'setsecret');
-});
-
-test('with no settings credentials the main checkout env file is found from a worktree', async (t) => {
-  const { root } = tempRepo();
-  writeFileSync(
-    join(root, '.env.study'),
-    'S3_ACCESS_KEY_ID=envkey\nS3_SECRET_ACCESS_KEY=envsecret\n',
-  );
-  git(root, 'worktree', 'add', '--detach', `${root}-wt`, 'HEAD');
-  t.after(() => rmSync(`${root}-wt`, { recursive: true, force: true }));
-  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
-  const s3 = {
-    ...noS3,
-    reachable: async () => true,
-    createBucket: async () => {},
-    deleteBucket: async () => {},
-  };
-  const { run, calls } = stubRun();
-  await ensureFixture(`${root}-wt`, 'study', { dataDir, ref: 'HEAD', run, s3 });
-  const seed = calls.find(
-    (c) => c.cmd === 'npm' && c.args[0] === 'run' && !c.args.includes('--answers'),
-  );
-  assert.equal(seed.opts.env.S3_ACCESS_KEY_ID, 'envkey');
 });
 
 const tempLock = () => join(mkdtempSync(join(tmpdir(), 'nrvo-lock-')), '.lock');
@@ -410,18 +373,23 @@ test('ensureFixture from a worktree uses the main settings and leaves the worktr
   git(root, 'worktree', 'add', '-q', '--detach', wt, 'HEAD');
   writeSettings(join(root, '.claude', 'nrvo-dev.local.md'), {
     fixture_ref: 'HEAD', // the default origin/main does not exist here: only main's value works
-    apps: { autologger: { postgres: 'main-pg-override', pg_port: 1 } },
+    // an old settings block naming the user's containers is ignored
+    apps: { autologger: { postgres: 'autologger-postgres-1', pg_port: 54329 } },
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
-  const key = fixtureKey(root, 'autologger', 'HEAD');
-  const dir = join(dataDir, 'fixture', 'autologger', key);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'done'), '');
-  const { run, calls } = stubRun({ templateExists: true });
-  const out = await ensureFixture(wt, 'autologger', { dataDir, run, s3: noS3 });
-  assert.equal(out.key, key);
-  assert.ok(calls.length > 0);
-  for (const c of calls.filter((x) => x.cmd === 'docker'))
-    assert.equal(c.args[1], 'main-pg-override', c.args.join(' '));
+  const docker = fakeDocker();
+  allCalls.push(docker.calls);
+  const out = await ensureFixture(wt, 'autologger', {
+    dataDir,
+    run: docker.run,
+    s3For: () => fakeS3(),
+  });
+  assert.equal(out.key, fixtureKey(root, 'autologger', 'HEAD'));
+  assert.ok(docker.compose('up').length === 1);
   assert.equal(existsSync(join(wt, '.claude', 'nrvo-dev.local.md')), false);
+});
+
+test('no fixture command names a user container or port, or runs docker exec', () => {
+  assert.ok(allCalls.length >= 4);
+  for (const calls of allCalls) assertNoUserContainers(calls);
 });

@@ -1,5 +1,5 @@
-// A small dependency-free S3 client (SigV4, path-style): just what the fixture build needs to
-// create a scratch bucket, copy its objects out and remove it again.
+// A small dependency-free S3 client (SigV4, path-style): just what the fixture build and the
+// worktree stacks need (create a bucket, check it exists, copy objects in and out, remove it).
 
 import { createHash, createHmac } from 'node:crypto';
 
@@ -90,6 +90,10 @@ export function makeS3({ endpoint, key, secret, region = 'us-east-1' }) {
       } catch {
         return false;
       }
+    },
+    // HEAD bucket: true on 200, false on 404 (anything else throws).
+    async exists(bucket) {
+      return (await call('HEAD', bucket, undefined, { ok: [200, 404] })).status === 200;
     },
     async createBucket(bucket) {
       await call('PUT', bucket, undefined, { ok: [200, 409] });

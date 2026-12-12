@@ -67,7 +67,7 @@ test('mainSettings creates defaults', () => {
   assert.equal(s.port_range, '20000-20999');
   assert.equal(s.max_parallel_features, 3);
   assert.equal(s.review.max_fix_rounds, 2);
-  assert.equal(s.apps.study.postgres, 'study-postgres-1');
+  assert.equal(s.apps, undefined, 'no user container settings');
   assert.ok(existsSync(join(root, '.claude', 'nrvo-dev.local.md')));
   assert.deepEqual(mainSettings(root), s);
 });
