@@ -12,23 +12,21 @@ import {
 } from '@nrvo/kernel';
 import { and, eq } from 'drizzle-orm';
 import { db, sqlClient } from './db.ts';
+import { runGitHubEvent, runPrCheck } from './github/apply.ts';
 import { JOB_KINDS, type JobKind } from './kernel.ts';
 import { runMigrations } from './migrate.ts';
 
 type Handler = (job: JobRow) => Promise<string>;
 
-const notYet: Handler = async () => {
-  throw new PermanentError('not implemented yet');
-};
-
 const handlers: Record<JobKind, Handler> = {
-  github_event: notYet,
-  pr_check: notYet,
+  github_event: runGitHubEvent,
+  pr_check: runPrCheck,
 };
 
 /** How often a running job's lockedAt is refreshed, so recoverStuckJobs leaves it alone. */
 export const HEARTBEAT_MS = 60_000;
-const CONCURRENCY = 3;
+/** Jobs run at once (FACTORY_WORKER_CONCURRENCY, default 2). */
+const CONCURRENCY = Math.max(1, Number(process.env.FACTORY_WORKER_CONCURRENCY) || 2);
 
 /** Run one job to completion, recording success or failure (retried unless permanent). */
 export async function runJob(
