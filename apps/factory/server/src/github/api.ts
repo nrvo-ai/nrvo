@@ -4,7 +4,7 @@
 
 import { readFileSync } from 'node:fs';
 import { appJwt } from '@nrvo/host';
-import { unavailable } from '@nrvo/kernel';
+import { badRequest, unavailable } from '@nrvo/kernel';
 import { env, githubConfigured } from '../env.ts';
 
 export interface PullSnapshot {
@@ -305,7 +305,10 @@ export function createGitHubApi(
         console.error(
           `github: code exchange failed (${res.status}${json?.error ? `, ${json.error}` : ''})`,
         );
-        throw unavailable('GitHub did not accept the sign-in code.');
+        // A refused code is the caller's (bad_request); an outage or rate limit is ours to retry.
+        if (json?.error || (res.status >= 400 && res.status < 500 && res.status !== 429))
+          throw badRequest('GitHub did not accept the sign-in code.');
+        throw unavailable('GitHub could not exchange the sign-in code.');
       }
       return json.access_token;
     },

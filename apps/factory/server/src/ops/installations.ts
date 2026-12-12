@@ -1,7 +1,7 @@
 // Installations and repos, the web half: an admin starts the GitHub App install for a team (the
 // claim itself completes in github/setup.ts) and the team's members see what is connected.
 
-import { defineOp, newSecret } from '@nrvo/kernel';
+import { defineOp, newSecret, unavailable } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
 import { env } from '../env.ts';
 import { installations, installStates, repos } from '../schema.ts';
@@ -17,6 +17,8 @@ defineOp({
   surfaces: ['web'],
   async run(ctx, { teamId }) {
     await requireTeam(ctx, teamId, 'manage');
+    if (!env.github.appSlug)
+      throw unavailable('This server has no GitHub App configured (GITHUB_APP_SLUG).');
     const state = newSecret('fis');
     await ctx.db.insert(installStates).values({
       state,
@@ -24,7 +26,7 @@ defineOp({
       userId: ctx.actor.user.id,
       expiresAt: new Date(Date.now() + STATE_TTL_MS),
     });
-    const slug = encodeURIComponent(env.github.appSlug ?? 'factory');
+    const slug = encodeURIComponent(env.github.appSlug);
     return { installUrl: `https://github.com/apps/${slug}/installations/new?state=${state}` };
   },
 });
