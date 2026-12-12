@@ -3,6 +3,7 @@ import '../db.ts'; // configures the kernel (op input schemas) before any op reg
 import './account.ts';
 import './orchestrators.ts';
 import './cards.ts';
+import './inbox.ts';
 import { registerChangeEntity } from '@nrvo/kernel';
 import { cards, installations, leads, messages } from '../schema.ts';
 

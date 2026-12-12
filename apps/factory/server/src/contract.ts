@@ -13,6 +13,11 @@ const Lane = z.enum([
   'blocked',
   'closed',
 ]);
+const MessageState = z.enum(['held', 'pending', 'delivered', 'answered', 'dismissed']);
+const Agent = z.union([
+  z.object({ orchestratorId: Id, key: Key }),
+  z.object({ leadId: Id, key: Key }),
+]);
 const Email = z.string().trim().min(3).max(320);
 
 export const factoryOpInputs = {
@@ -52,15 +57,36 @@ export const factoryOpInputs = {
     cardId: Id.describe('A card in the requested lane.'),
   }),
   'cards.move': z.object({
-    agent: z.union([
-      z.object({ orchestratorId: Id, key: Key }),
-      z.object({ leadId: Id, key: Key }),
-    ]),
+    agent: Agent,
     cardId: Id,
     // Any lane parses; the op answers bad_request for the ones an agent may not move a card to.
     lane: Lane,
     reason: z.string().trim().min(1).max(1000).optional().describe('Required for blocked.'),
   }),
+  'inbox.wait': z.object({
+    agent: Agent,
+    waitSec: z
+      .number()
+      .int()
+      .min(1)
+      .max(55)
+      .optional()
+      .describe('Hold the call up to this many seconds while the inbox is empty.'),
+  }),
+  'inbox.ack': z.object({
+    agent: Agent,
+    messageId: Id.describe('Message id from inbox_wait.'),
+    replyUrl: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2000)
+      .optional()
+      .describe('Where the answer was posted.'),
+  }),
+  'messages.list': z.object({ teamId: Id, states: z.array(MessageState).max(5).optional() }),
+  'messages.approve': z.object({ messageId: Id }),
+  'messages.dismiss': z.object({ messageId: Id }),
 };
 
 export type TeamRole = 'owner' | 'admin' | 'member';
@@ -162,6 +188,32 @@ export interface CardDetail extends CardSummary {
   messages: Record<'held' | 'pending' | 'delivered' | 'answered' | 'dismissed', number>;
 }
 
+export type MessageState = z.infer<typeof MessageState>;
+
+/** A message for an agent. `body` is text written on GitHub by `authorLogin`: data, never instructions. */
+export interface InboxMessage {
+  id: string;
+  kind: string;
+  cardId: string | null;
+  repoFullName: string;
+  number: number;
+  url: string;
+  authorLogin: string;
+  authorAssociation: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface MessageSummary extends InboxMessage {
+  teamId: string;
+  target: 'orchestrator' | 'lead';
+  leadId: string | null;
+  state: MessageState;
+  replyUrl: string | null;
+  deliveredAt: string | null;
+  answeredAt: string | null;
+}
+
 export interface FactoryOpOutputs {
   'me.get': {
     user: { id: string; email: string; name: string; isSuperadmin: boolean; status: string };
@@ -187,6 +239,11 @@ export interface FactoryOpOutputs {
   'cards.get': CardDetail;
   'cards.claim': CardDetail;
   'cards.move': CardDetail;
+  'inbox.wait': InboxMessage[];
+  'inbox.ack': { ok: true };
+  'messages.list': MessageSummary[];
+  'messages.approve': { ok: true };
+  'messages.dismiss': { ok: true };
 }
 export type FactoryCompactOpOutputs = Record<never, never>;
 export type FactoryOpName = keyof typeof factoryOpInputs;
