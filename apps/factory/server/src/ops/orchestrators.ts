@@ -9,6 +9,7 @@ import {
   scopeTopic,
   snapshot,
 } from '@nrvo/kernel';
+import { desc } from 'drizzle-orm';
 import { activeOrchestrators, newAgentKey, requireOrchestrator } from '../agents.ts';
 import { orchestrators } from '../schema.ts';
 import { requireTeam } from '../scopes.ts';
@@ -82,5 +83,27 @@ defineOp({
   async run(ctx, { orchestratorId, key }) {
     await requireOrchestrator(ctx, orchestratorId, key);
     return { ok: true as const };
+  },
+});
+
+defineOp({
+  name: 'orchestrator.status',
+  description:
+    'Web: the team’s active orchestrator (its host and last call), or null when none is registered.',
+  kind: 'read',
+  surfaces: ['web'],
+  async run(ctx, { teamId }) {
+    await requireTeam(ctx, teamId, 'read');
+    const [row] = await ctx.db
+      .select({
+        orchestratorId: orchestrators.id,
+        host: orchestrators.host,
+        lastSeenAt: orchestrators.lastSeenAt,
+      })
+      .from(orchestrators)
+      .where(activeOrchestrators(teamId))
+      .orderBy(desc(orchestrators.createdAt))
+      .limit(1);
+    return row ? { ...row, lastSeenAt: row.lastSeenAt?.toISOString() ?? null } : null;
   },
 });

@@ -12,6 +12,10 @@ server/   @nrvo/factory-server — API, worker, migrations (Node type stripping)
   src/contract.ts  op inputs/outputs (web-safe)
   src/ops/         Factory's ops; index.ts registers all
   drizzle/         Factory's own migration set (kernel + factory)
+web/      @nrvo/factory-web — Vite + React on @nrvo/ui: the board, the hold queue, setup
+  src/api.ts       typed rpc, query keys, hooks; no socket: live screens poll (LIVE, 5 s)
+  src/shell.tsx    top bar, team switcher (the chosen team is remembered), useTeam
+  src/screens/     Board, Held, Setup
 ```
 
 Ports: API 8791, web 5184. Env: `.env.factory`, variables prefixed `FACTORY_`. Never import

@@ -11,9 +11,9 @@ import {
   scopeTopic,
   snapshot,
 } from '@nrvo/kernel';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { preparing, requireLead, requireOrchestrator } from '../agents.ts';
-import type { CardDetail, CardLane, CardSummary } from '../contract.ts';
+import type { BoardCard, CardDetail, CardLane, CardSummary } from '../contract.ts';
 import { github } from '../github/api.ts';
 import { cards, issueLinks, leads, messages, pulls, repos } from '../schema.ts';
 import { type CardRow, requireCard, requireTeam, teamOfRepo } from '../scopes.ts';
@@ -122,15 +122,33 @@ async function recordMove(ctx: Ctx, before: CardRow, after: CardRow, text: strin
 defineOp({
   name: 'cards.list',
   description:
-    'A team’s cards (teamId from teams_list), newest change first; `lanes` narrows to those lanes (requested, starting, building, in_review, merged, blocked, closed).',
+    'A team’s cards (teamId from teams_list), newest change first, each with its lead label, pull request and when its oldest unanswered message arrived; `lanes` narrows to those lanes (requested, starting, building, in_review, merged, blocked, closed).',
   kind: 'read',
   surfaces: ['web', 'mcp'],
   async run(ctx, { teamId, lanes }) {
     await requireTeam(ctx, teamId, 'read');
+    const waiting = ctx.db
+      .select({
+        cardId: messages.cardId,
+        since: sql<Date>`min(${messages.createdAt})`.as('since'),
+      })
+      .from(messages)
+      .where(and(eq(messages.teamId, teamId), inArray(messages.state, ['pending', 'delivered'])))
+      .groupBy(messages.cardId)
+      .as('waiting');
     const rows = await ctx.db
-      .select({ card: cards, repoFullName: repos.fullName })
+      .select({
+        card: cards,
+        repoFullName: repos.fullName,
+        leadLabel: leads.label,
+        leadLastSeenAt: leads.lastSeenAt,
+        leadPr: leads.prNumber,
+        waitingSince: waiting.since,
+      })
       .from(cards)
       .innerJoin(repos, eq(repos.id, cards.repoId))
+      .leftJoin(leads, eq(leads.id, cards.leadId))
+      .leftJoin(waiting, eq(waiting.cardId, cards.id))
       .where(
         and(
           eq(cards.teamId, teamId),
@@ -139,7 +157,16 @@ defineOp({
         ),
       )
       .orderBy(cards.updatedAt);
-    return rows.reverse().map((r) => summary(r.card, r.repoFullName));
+    return rows.reverse().map(
+      (r): BoardCard => ({
+        ...summary(r.card, r.repoFullName),
+        leadLabel: r.leadLabel,
+        leadLastSeenAt: iso(r.leadLastSeenAt),
+        prNumber: r.leadPr ?? (r.card.source === 'pr' ? r.card.sourceNumber : null),
+        // A raw aggregate may come back as text from the driver.
+        waitingSince: r.waitingSince ? new Date(r.waitingSince).toISOString() : null,
+      }),
+    );
   },
 });
 

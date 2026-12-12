@@ -49,6 +49,7 @@ export const factoryOpInputs = {
       .describe('Name of the machine the orchestrator runs on.'),
   }),
   'orchestrator.heartbeat': z.object({ orchestratorId: Id, key: Key }),
+  'orchestrator.status': z.object({ teamId: Id }),
   'cards.list': z.object({ teamId: Id, lanes: z.array(Lane).max(7).optional() }),
   'cards.get': z.object({ cardId: Id }),
   'cards.claim': z.object({
@@ -197,6 +198,18 @@ export interface CardSummary {
   updatedAt: string;
 }
 
+/** A card as the board lists it: its lead, its pull request and what waits on an agent. */
+export interface BoardCard extends CardSummary {
+  /** The lead's label (`lead:<feature>`), or null before a lead registers. */
+  leadLabel: string | null;
+  /** The lead's last call to the service. */
+  leadLastSeenAt: string | null;
+  /** The lead's pull request, or the adopted one a pull request card was made from. */
+  prNumber: number | null;
+  /** When the oldest message still waiting on an agent (pending or delivered) arrived. */
+  waitingSince: string | null;
+}
+
 export interface CardDetail extends CardSummary {
   body: string;
   lead: {
@@ -266,6 +279,13 @@ export interface RepoSummary {
   fullName: string;
 }
 
+/** The team's active orchestrator, for the board's offline banner. */
+export interface OrchestratorStatus {
+  orchestratorId: string;
+  host: string;
+  lastSeenAt: string | null;
+}
+
 export interface FactoryOpOutputs {
   'me.get': {
     user: { id: string; email: string; name: string; isSuperadmin: boolean; status: string };
@@ -287,7 +307,8 @@ export interface FactoryOpOutputs {
   'changes.revert': { changeId: string };
   'orchestrator.register': { orchestratorId: string; key: string };
   'orchestrator.heartbeat': { ok: true };
-  'cards.list': CardSummary[];
+  'orchestrator.status': OrchestratorStatus | null;
+  'cards.list': BoardCard[];
   'cards.get': CardDetail;
   'cards.claim': CardDetail;
   'cards.move': CardDetail;
