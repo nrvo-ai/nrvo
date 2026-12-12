@@ -9,13 +9,20 @@ import {
   AlertTitle,
   Badge,
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   Input,
   NativeSelect,
   NativeSelectOption,
   Textarea,
 } from '@nrvo/ui';
-import { Dialog } from '@nrvo/ui/patterns';
-import { CircleAlert, ExternalLink, Plus, PowerOff } from 'lucide-react';
+import { Dialog, useConfirm, useTextPrompt } from '@nrvo/ui/patterns';
+import { CircleAlert, Ellipsis, ExternalLink, Plus, PowerOff } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { Link } from 'wouter';
 import { LIVE, qk, useOp, useWrite } from '../api.ts';
@@ -31,7 +38,7 @@ import {
   useDocumentTitle,
   useNow,
 } from '../parts.tsx';
-import { ScreenHeader, useTeam } from '../shell.tsx';
+import { canManage, ScreenHeader, useTeam } from '../shell.tsx';
 
 /** The board's lanes, left to right; closed cards are not shown. */
 const LANES: { lane: CardLane; label: string }[] = [
@@ -150,7 +157,9 @@ function warnings(c: BoardCard, now: number): string[] {
 }
 
 function CardItem({ card: c, now }: { card: BoardCard; now: number }) {
+  const { team } = useTeam();
   const warn = warnings(c, now);
+  const [actionError, setActionError] = useState<unknown>(null);
   const prUrl = c.prNumber ? `https://github.com/${c.repoFullName}/pull/${c.prNumber}` : null;
   return (
     <article
@@ -160,7 +169,10 @@ function CardItem({ card: c, now }: { card: BoardCard; now: number }) {
           : 'flex flex-col gap-1.5 rounded-ctl border border-si-line bg-si-bg p-2.5'
       }
     >
-      <p className="truncate text-xs text-si-muted">{c.repoFullName}</p>
+      <div className="flex items-start gap-1">
+        <p className="min-w-0 flex-1 truncate text-xs text-si-muted">{c.repoFullName}</p>
+        {canManage(team) && <CardMenu card={c} onResult={setActionError} />}
+      </div>
       <h3 className="text-sm font-medium break-words">{c.title}</h3>
       <div className="flex flex-wrap items-center gap-1.5">
         {c.held && <Badge variant="secondary">Held</Badge>}
@@ -193,7 +205,114 @@ function CardItem({ card: c, now }: { card: BoardCard; now: number }) {
           {w}
         </p>
       ))}
+      <ErrorText error={actionError} />
     </article>
+  );
+}
+
+/** Where an owner or admin may move a card from the board (cards.setLane). */
+const MOVE_TO: { lane: Exclude<CardLane, 'starting' | 'merged'>; label: string }[] = [
+  { lane: 'requested', label: 'Requested' },
+  { lane: 'building', label: 'Building' },
+  { lane: 'in_review', label: 'In review' },
+  { lane: 'blocked', label: 'Blocked…' },
+  { lane: 'closed', label: 'Closed' },
+];
+
+/** An owner's or admin's actions on a card: move it to another lane, retire its lead. */
+function CardMenu({
+  card: c,
+  onResult,
+}: {
+  card: BoardCard;
+  /** The last action's error, or null once one succeeds. */
+  onResult: (error: unknown) => void;
+}) {
+  const { team } = useTeam();
+  const setLane = useWrite('cards.setLane', () => [qk.cards(team.id)]);
+  const retire = useWrite('leads.remove', () => [qk.cards(team.id), qk.messages(team.id)]);
+  const { confirm, confirmElement } = useConfirm();
+  const { requestText, promptElement } = useTextPrompt();
+  // A card a lead works goes back to requested only by retiring the lead.
+  const targets = MOVE_TO.filter((t) => t.lane !== c.lane && !(t.lane === 'requested' && c.leadId));
+  const move = async (lane: (typeof MOVE_TO)[number]['lane']) => {
+    let reason: string | undefined;
+    if (lane === 'blocked') {
+      const text = await requestText({
+        title: 'Block this card',
+        label: 'Why is it blocked?',
+        submitLabel: 'Block',
+      });
+      if (text === null) return;
+      reason = text.trim() || undefined;
+    }
+    onResult(null);
+    setLane.mutate(
+      { cardId: c.id, lane, ...(reason ? { reason } : {}) },
+      { onError: (e) => onResult(e) },
+    );
+  };
+  const retireLead = async (moveCardTo: 'requested' | 'closed') => {
+    if (!c.leadId) return;
+    const ok = await confirm({
+      title: `Retire ${c.leadLabel ?? 'the lead'}?`,
+      message:
+        moveCardTo === 'requested'
+          ? 'The lead is told to stop and the card goes back to Requested for a new lead.'
+          : 'The lead is told to stop and the card is closed.',
+      confirmLabel: 'Retire lead',
+      danger: true,
+    });
+    if (!ok) return;
+    onResult(null);
+    retire.mutate({ leadId: c.leadId, moveCardTo }, { onError: (e) => onResult(e) });
+  };
+  const canRequeue = c.lane !== 'merged' && c.lane !== 'closed';
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-my-1 size-7 shrink-0"
+              aria-label={`Actions for ${c.title}`}
+            />
+          }
+        >
+          <Ellipsis aria-hidden />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Move to</DropdownMenuLabel>
+            {targets.map((t) => (
+              <DropdownMenuItem key={t.lane} onClick={() => void move(t.lane)}>
+                {t.label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+          {c.leadId && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Lead</DropdownMenuLabel>
+                {canRequeue && (
+                  <DropdownMenuItem onClick={() => void retireLead('requested')}>
+                    Retire lead and requeue
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={() => void retireLead('closed')}>
+                  Retire lead and close
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {confirmElement}
+      {promptElement}
+    </>
   );
 }
 

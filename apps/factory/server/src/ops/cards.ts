@@ -258,6 +258,84 @@ defineOp({
   },
 });
 
+defineOp({
+  name: 'cards.setLane',
+  description:
+    'A team owner or admin moves a card to another lane from the board (out of blocked, back to requested, closed). Requeueing a card a lead still works needs the lead retired first.',
+  kind: 'write',
+  surfaces: ['web'],
+  async run(ctx, { cardId, lane, reason }) {
+    const card = await requireCard(ctx, cardId, 'manage');
+    if (lane === 'requested' && card.leadId)
+      throw badRequest('Retire the card’s lead before sending it back to requested.');
+    if (card.lane === lane) return cardDetail(ctx.db, card);
+    const [after] = await ctx.db
+      .update(cards)
+      .set(
+        lane === 'blocked'
+          ? {
+              lane,
+              prevLane: card.lane,
+              blockedReason: reason ?? 'Blocked by a person',
+              updatedAt: new Date(),
+            }
+          : {
+              lane,
+              prevLane: null,
+              blockedReason: null,
+              ...(lane === 'requested' ? { orchestratorId: null } : {}),
+              updatedAt: new Date(),
+            },
+      )
+      .where(and(eq(cards.id, cardId), eq(cards.lane, card.lane)))
+      .returning();
+    if (!after) throw conflict('The card moved meanwhile; read it again.');
+    await recordMove(
+      ctx,
+      card,
+      after,
+      `Moved card ${after.title} to ${lane}${reason ? ` (${reason})` : ''}`,
+    );
+    if (lane === 'requested' && !after.held) {
+      // So a waiting orchestrator notices the requeued card.
+      const [repo] = await ctx.db.select().from(repos).where(eq(repos.id, after.repoId));
+      const [msg] = await ctx.db
+        .insert(messages)
+        .values({
+          id: newId('msg'),
+          teamId: after.teamId,
+          target: 'orchestrator',
+          cardId: after.id,
+          kind: 'new_request',
+          state: 'pending',
+          repoFullName: repo?.fullName ?? '',
+          number: after.sourceNumber ?? after.issueNumber ?? 0,
+          url: '',
+          authorLogin: ctx.actor.user.name,
+          authorAssociation: 'MEMBER',
+          body: `${after.title}\n\n${after.body}`.trim(),
+        })
+        .returning();
+      await ctx.record({
+        entity: 'message',
+        entityId: msg!.id,
+        kind: 'create',
+        summary: `Requeued request: ${after.title}`,
+        showId: after.teamId,
+        teamId: after.teamId,
+        before: null,
+        after: snapshot(msg),
+      });
+      ctx.publish(scopeTopic('orchestrator', after.teamId), {
+        type: 'invalidate',
+        entity: 'message',
+        id: msg!.id,
+      });
+    }
+    return cardDetail(ctx.db, after);
+  },
+});
+
 const BOARD_FOOTER = '\n\n— opened from the Factory board';
 
 /** The repo a team may open issues in: it belongs to an installation the team claimed. */

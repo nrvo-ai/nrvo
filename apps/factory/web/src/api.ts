@@ -69,6 +69,7 @@ export const qk = {
   capabilities: ['capabilities'] as const,
   me: ['me'] as const,
   teams: ['teams'] as const,
+  team: (teamId: string) => ['team', teamId] as const,
   cards: (teamId: string) => ['cards', teamId] as const,
   messages: (teamId: string) => ['messages', teamId] as const,
   orchestrator: (teamId: string) => ['orchestrator', teamId] as const,

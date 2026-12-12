@@ -1,8 +1,8 @@
 // What the web board reads: each card's lead, pull request and waiting messages, and the team's
 // orchestrator status, against real Postgres.
 
-import { newId, sha256 } from '@nrvo/kernel';
-import { eq } from 'drizzle-orm';
+import { changes, newId, sha256 } from '@nrvo/kernel';
+import { and, desc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';
 import './app.ts'; // configures the host (sign-up hooks)
@@ -140,5 +140,83 @@ describe('the board', () => {
     expect(await codeOf(call(agent, 'orchestrator.status', { teamId: s.teamId }, 'mcp'))).not.toBe(
       'ok',
     );
+  });
+
+  it('cards.setLane: an owner or admin moves a card, on the web only, recorded as them', async () => {
+    const s = await setup('setlane@example.com');
+    const member = await signUp('setlane-member@example.com');
+    await call(s.actor, 'teams.invite', {
+      teamId: s.teamId,
+      email: member.user.email,
+      role: 'member',
+    });
+    const cardId = newId('card');
+    await db.insert(cards).values({
+      id: cardId,
+      teamId: s.teamId,
+      repoId: s.repoId,
+      title: 'stuck',
+      source: 'web',
+      lane: 'blocked',
+      prevLane: 'building',
+      blockedReason: 'CI is down',
+    });
+    const input = { cardId, lane: 'building' as const };
+    expect(await codeOf(call(member, 'cards.setLane', input))).toBe('forbidden');
+    expect(await codeOf(call(s.actor, 'cards.setLane', input, 'mcp'))).toBe('not_found');
+    const outsider = await signUp('setlane-out@example.com');
+    expect(await codeOf(call(outsider, 'cards.setLane', input))).toBe('not_found');
+
+    const out = await call(s.actor, 'cards.setLane', input);
+    expect(out).toMatchObject({ lane: 'building', prevLane: null, blockedReason: null });
+    const [logged] = await db
+      .select()
+      .from(changes)
+      .where(and(eq(changes.entity, 'card'), eq(changes.entityId, cardId)))
+      .orderBy(desc(changes.at));
+    expect(logged).toMatchObject({
+      op: 'cards.setLane',
+      actorId: s.actor.user.id,
+      via: 'web',
+      kind: 'update',
+    });
+
+    expect(
+      await call(s.actor, 'cards.setLane', {
+        cardId,
+        lane: 'blocked',
+        reason: 'waiting on design',
+      }),
+    ).toMatchObject({ lane: 'blocked', prevLane: 'building', blockedReason: 'waiting on design' });
+    // Back to requested: the orchestrator hears of it again.
+    expect(await call(s.actor, 'cards.setLane', { cardId, lane: 'requested' })).toMatchObject({
+      lane: 'requested',
+      orchestratorId: null,
+    });
+    const requests = await db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.cardId, cardId), eq(messages.kind, 'new_request')));
+    expect(requests).toMatchObject([{ target: 'orchestrator', state: 'pending' }]);
+  });
+
+  it('cards.setLane will not requeue a card a lead still works', async () => {
+    const s = await setup('setlane-lead@example.com');
+    const cardId = newId('card');
+    await db.insert(cards).values({
+      id: cardId,
+      teamId: s.teamId,
+      repoId: s.repoId,
+      title: 'x',
+      source: 'web',
+      lane: 'building',
+      leadId: 'lead_x',
+    });
+    expect(await codeOf(call(s.actor, 'cards.setLane', { cardId, lane: 'requested' }))).toBe(
+      'bad_request',
+    );
+    expect(await call(s.actor, 'cards.setLane', { cardId, lane: 'in_review' })).toMatchObject({
+      lane: 'in_review',
+    });
   });
 });

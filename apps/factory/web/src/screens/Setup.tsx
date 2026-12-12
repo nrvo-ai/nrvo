@@ -1,8 +1,18 @@
 // Setup: connect the GitHub App to the team (the install returns here with ?installed= or
 // ?error=), see the installations and their repositories, the orchestrator's status and how to
-// start one, and personal access tokens for agents.
+// start one, the team's members and invites, and personal access tokens for agents.
 
-import { Alert, AlertDescription, AlertTitle, Badge, Button, Input } from '@nrvo/ui';
+import type { TeamDetail } from '@nrvo/factory-server/contract';
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  Input,
+  NativeSelect,
+  NativeSelectOption,
+} from '@nrvo/ui';
 import { useConfirm } from '@nrvo/ui/patterns';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
@@ -66,6 +76,7 @@ export function Setup() {
       )}
       <GitHubSection />
       <OrchestratorSection />
+      <MembersSection />
       <TokensSection />
     </div>
   );
@@ -179,6 +190,169 @@ function OrchestratorSection() {
       <pre className="overflow-x-auto rounded-ctl border border-si-line bg-si-panel p-3 text-[0.8125rem]">
         <code>claude # with the agent-factory plugin installed</code>
       </pre>
+    </Section>
+  );
+}
+
+type InviteRole = 'admin' | 'member';
+
+/** The team's members and pending invites; owners and admins invite, change roles and remove. */
+function MembersSection() {
+  const { team } = useTeam();
+  const detail = useOp(qk.team(team.id), 'teams.get', { teamId: team.id });
+  const me = useOp(qk.me, 'me.get', {});
+  const after = () => [qk.team(team.id)];
+  const invite = useWrite('teams.invite', after);
+  const revokeInvite = useWrite('teams.revokeInvite', after);
+  const setRole = useWrite('teams.setRole', after);
+  const remove = useWrite('teams.removeMember', after);
+  const { confirm, confirmElement } = useConfirm();
+  const [email, setEmail] = useState('');
+  const [role, setRoleChoice] = useState<InviteRole>('member');
+  const manager = canManage(team);
+  const selfId = me.data?.user.id;
+
+  if (team.personal)
+    return (
+      <Section title="Members">
+        <Muted>
+          This is your personal team. Create a team from the team menu to work with others.
+        </Muted>
+      </Section>
+    );
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!email.trim()) return;
+    invite.mutate({ teamId: team.id, email, role }, { onSuccess: () => setEmail('') });
+  };
+  const askRemove = async (m: TeamDetail['members'][number]) => {
+    const ok = await confirm({
+      title: `Remove ${m.name} from ${team.name}?`,
+      message: 'They lose access to the team’s board at once.',
+      confirmLabel: 'Remove',
+      danger: true,
+    });
+    if (ok) remove.mutate({ teamId: team.id, userId: m.userId });
+  };
+  const rowError = revokeInvite.error ?? setRole.error ?? remove.error;
+
+  return (
+    <Section title="Members">
+      {manager ? (
+        <form className="flex flex-wrap items-end gap-2" onSubmit={submit}>
+          <LabeledField
+            id="invite-email"
+            label="Invite by email"
+            className="min-w-0 flex-1 basis-60"
+          >
+            <Input
+              id="invite-email"
+              type="email"
+              placeholder="name@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </LabeledField>
+          <LabeledField id="invite-role" label="Role">
+            <NativeSelect
+              id="invite-role"
+              value={role}
+              onChange={(e) => setRoleChoice(e.target.value as InviteRole)}
+            >
+              <NativeSelectOption value="member">Member</NativeSelectOption>
+              <NativeSelectOption value="admin">Admin</NativeSelectOption>
+            </NativeSelect>
+          </LabeledField>
+          <Button type="submit" disabled={invite.isPending || !email.trim()}>
+            {invite.isPending ? 'Inviting…' : 'Invite'}
+          </Button>
+        </form>
+      ) : (
+        <Muted>Owners and admins invite people and change roles.</Muted>
+      )}
+      <ErrorText error={invite.error} />
+      {detail.error ? (
+        <LoadError what="the members" query={detail} />
+      ) : !detail.data ? (
+        <Loading />
+      ) : (
+        <ul className="flex flex-col gap-2 text-sm" aria-label={`${team.name} members`}>
+          {detail.data.members.map((m) => {
+            // An admin changes or removes members; only the owner changes or removes admins.
+            const editable =
+              manager &&
+              m.role !== 'owner' &&
+              (team.role === 'owner' || m.role === 'member' || m.userId === selfId);
+            return (
+              <li
+                key={m.userId}
+                className="flex flex-wrap items-center gap-3 border-b border-si-line pb-2"
+              >
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="break-words font-medium">
+                    {m.name}
+                    {m.userId === selfId && <span className="text-si-muted"> (you)</span>}
+                  </span>
+                  {m.email && <span className="break-all text-si-muted">{m.email}</span>}
+                </span>
+                {editable ? (
+                  <NativeSelect
+                    aria-label={`Role of ${m.name}`}
+                    value={m.role}
+                    disabled={setRole.isPending}
+                    onChange={(e) =>
+                      setRole.mutate({
+                        teamId: team.id,
+                        userId: m.userId,
+                        role: e.target.value as InviteRole,
+                      })
+                    }
+                  >
+                    <NativeSelectOption value="member">Member</NativeSelectOption>
+                    <NativeSelectOption value="admin">Admin</NativeSelectOption>
+                  </NativeSelect>
+                ) : (
+                  <Badge variant="outline">{m.role}</Badge>
+                )}
+                {editable && m.userId !== selfId && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={remove.isPending}
+                    aria-label={`Remove ${m.name}`}
+                    onClick={() => askRemove(m)}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+          {detail.data.invites.map((i) => (
+            <li
+              key={i.email}
+              className="flex flex-wrap items-center gap-3 border-b border-si-line pb-2"
+            >
+              <span className="min-w-0 flex-1 break-all">{i.email}</span>
+              <Badge variant="secondary">invited · {i.role}</Badge>
+              {manager && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={revokeInvite.isPending}
+                  aria-label={`Cancel the invite for ${i.email}`}
+                  onClick={() => revokeInvite.mutate({ teamId: team.id, email: i.email })}
+                >
+                  Cancel invite
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ErrorText error={rowError} />
+      {confirmElement}
     </Section>
   );
 }

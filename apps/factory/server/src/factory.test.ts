@@ -46,6 +46,7 @@ describe('MCP', () => {
       'messages_dismiss',
       'cards_create',
       'leads_remove',
+      'cards_setLane',
       'installations_start',
     ])
       expect(names).not.toContain(n);

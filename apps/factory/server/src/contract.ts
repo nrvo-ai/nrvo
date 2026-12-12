@@ -64,6 +64,11 @@ export const factoryOpInputs = {
     lane: Lane,
     reason: z.string().trim().min(1).max(1000).optional().describe('Required for blocked.'),
   }),
+  'cards.setLane': z.object({
+    cardId: Id,
+    lane: z.enum(['requested', 'building', 'in_review', 'blocked', 'closed']),
+    reason: z.string().trim().min(1).max(1000).optional().describe('Why, for blocked.'),
+  }),
   'inbox.wait': z.object({
     agent: Agent,
     waitSec: z
@@ -312,6 +317,7 @@ export interface FactoryOpOutputs {
   'cards.get': CardDetail;
   'cards.claim': CardDetail;
   'cards.move': CardDetail;
+  'cards.setLane': CardDetail;
   'inbox.wait': InboxMessage[];
   'inbox.ack': { ok: true };
   'messages.list': MessageSummary[];
