@@ -1,6 +1,6 @@
 // The long-poll inbox and the hold queue against real Postgres.
 
-import { newId, sha256, teamMembers } from '@nrvo/kernel';
+import { changes, newId, sha256, teamMembers } from '@nrvo/kernel';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';
@@ -257,6 +257,25 @@ describe('hold queue', () => {
     expect(cardA).toMatchObject({ held: false, lane: 'requested' });
     const [msgA] = await db.select().from(messages).where(eq(messages.id, a!.id));
     expect(msgA!.state).toBe('pending');
+    // The change log credits the approver, on the web, for the card and the message.
+    for (const [entity, id] of [
+      ['card', a!.cardId!],
+      ['message', a!.id],
+    ] as const) {
+      const rows = await db
+        .select()
+        .from(changes)
+        .where(
+          and(eq(changes.entity, entity), eq(changes.entityId, id), eq(changes.kind, 'update')),
+        );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        actorId: s.actor.user.id,
+        via: 'web',
+        op: 'messages.approve',
+      });
+      expect(rows[0]!.summary).not.toContain('GitHub');
+    }
     expect(await call(s.actor, 'messages.dismiss', { messageId: b!.id })).toEqual({ ok: true });
     const [cardB] = await db.select().from(cards).where(eq(cards.id, b!.cardId!));
     expect(cardB).toMatchObject({ lane: 'closed' });
@@ -268,6 +287,20 @@ describe('hold queue', () => {
 });
 
 describe('agents and held cards', () => {
+  it('an agent key cannot move or claim a held card, whatever the surface', async () => {
+    const s = await setup('h@example.com');
+    const card = await s.addCard({ held: true, lane: 'requested' });
+    const o = await call(s.actor, 'orchestrator.register', { teamId: s.teamId, host: 'box' });
+    expect(
+      await codeOf(
+        call(s.actor, 'cards.move', { agent: o, cardId: card, lane: 'blocked', reason: 'x' }),
+      ),
+    ).toBe('not_found');
+    expect(await codeOf(call(s.actor, 'cards.claim', { ...o, cardId: card }))).toBe('conflict');
+    const [row] = await db.select().from(cards).where(eq(cards.id, card));
+    expect(row).toMatchObject({ lane: 'requested', held: true });
+  });
+
   it('cards.move refuses a held card for an agent', async () => {
     const s = await setup('g@example.com');
     const card = await s.addCard({ held: true });

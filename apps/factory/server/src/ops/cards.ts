@@ -202,7 +202,8 @@ defineOp({
       card = await requireCard(ctx, cardId, 'write');
       if (card.teamId !== orchestrator.teamId) throw notFound('Card');
     }
-    if (hiddenFromAgents(ctx, card)) throw notFound('Card');
+    // Always an agent's call (it holds a key), however it arrived: a held card is not its to move.
+    if (card.held) throw notFound('Card');
     if (!allowedTargets(card).includes(lane))
       throw badRequest(`A card in ${card.lane} cannot be moved to ${lane} by an agent.`);
     if (lane === 'blocked' && !reason) throw badRequest('Say why the card is blocked (reason).');

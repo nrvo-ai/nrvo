@@ -15,8 +15,8 @@ import {
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { requireLead, requireOrchestrator } from '../agents.ts';
 import type { InboxMessage, MessageSummary } from '../contract.ts';
-import { db } from '../db.ts';
-import { applyActions } from '../github/apply.ts';
+import { db, type Tx } from '../db.ts';
+import { releaseCard } from '../github/apply.ts';
 import { cards, messages, orchestrators } from '../schema.ts';
 import { requireTeam } from '../scopes.ts';
 
@@ -224,11 +224,13 @@ defineOp({
   async run(ctx, { messageId }) {
     const before = await heldMessage(ctx, messageId);
     if (before.kind === 'new_request' && before.cardId) {
-      // The router's own release: the card stops being held and its held requests go through.
-      await applyActions(db, [{ do: 'release', cardId: before.cardId }], {
-        installationId: 'web',
-        op: 'messages.approve',
-      });
+      // The router's own release, written in this op and attributed to the approver.
+      await releaseCard(
+        ctx.db as unknown as Tx,
+        before.cardId,
+        ctx,
+        `${ctx.actor.user.name} on the web`,
+      );
     }
     const [after] = await ctx.db
       .update(messages)

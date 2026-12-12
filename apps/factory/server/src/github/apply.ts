@@ -197,27 +197,43 @@ async function newCard(w: Writer, a: Extract<Action, { do: 'card' }>): Promise<v
   if (!sent) throw new Error('The same request was routed twice at once; retrying.');
 }
 
-/** A trusted person asked for a held card on GitHub: the card and its request reach the agents. */
-async function release(w: Writer, cardId: string): Promise<void> {
-  const [before] = await w.tx.select().from(cards).where(eq(cards.id, cardId));
+/** Where releaseCard writes its change log rows and realtime messages. */
+export interface ReleaseSink {
+  record(c: RecordChange): Promise<unknown>;
+  publish(topic: Topic, message: BusMessage): void;
+}
+
+/**
+ * A held card is let through: it stops being held and its held new_request messages go to the
+ * orchestrator. `who` completes the change summaries ("approved by ...").
+ */
+export async function releaseCard(
+  db: Db | Tx,
+  cardId: string,
+  sink: ReleaseSink,
+  who: string,
+): Promise<void> {
+  const [before] = await db.select().from(cards).where(eq(cards.id, cardId));
   if (!before?.held) return;
-  const [after] = await w.tx
+  const [after] = await db
     .update(cards)
     .set({ held: false, updatedAt: new Date() })
     .where(eq(cards.id, cardId))
     .returning();
-  await record(w, {
+  await sink.record({
     entity: 'card',
     entityId: cardId,
     kind: 'update',
-    summary: `Card ${after!.title} approved by a member's @agent on GitHub`,
+    summary: `Card ${after!.title} approved by ${who}`,
     showId: null,
     teamId: after!.teamId,
     before: snapshot(before),
     after: snapshot(after),
   });
-  invalidate(w, scopeTopic('team', after!.teamId), 'card', cardId);
-  const held = await w.tx
+  const note = (topic: Topic, entity: string, id: string) =>
+    sink.publish(topic, { type: 'invalidate', entity, id });
+  note(scopeTopic('team', after!.teamId), 'card', cardId);
+  const held = await db
     .select()
     .from(messages)
     .where(
@@ -228,25 +244,35 @@ async function release(w: Writer, cardId: string): Promise<void> {
       ),
     );
   for (const m of held) {
-    const [freed] = await w.tx
+    const [freed] = await db
       .update(messages)
       .set({ state: 'pending' })
-      .where(eq(messages.id, m.id))
+      .where(and(eq(messages.id, m.id), eq(messages.state, 'held')))
       .returning();
-    await record(w, {
+    if (!freed) continue;
+    await sink.record({
       entity: 'message',
       entityId: m.id,
       kind: 'update',
-      summary: `Released the held request on ${m.repoFullName}#${m.number}`,
+      summary: `Released the held request on ${m.repoFullName}#${m.number} (${who})`,
       showId: null,
       teamId: m.teamId,
       before: snapshot(m),
       after: snapshot(freed),
     });
-    invalidate(w, scopeTopic('team', m.teamId), 'message', m.id);
-    invalidate(w, scopeTopic('orchestrator', m.teamId), 'message', m.id);
+    note(scopeTopic('team', m.teamId), 'message', m.id);
+    note(scopeTopic('orchestrator', m.teamId), 'message', m.id);
   }
 }
+
+/** A trusted person asked for a held card on GitHub: the card and its request reach the agents. */
+const release = (w: Writer, cardId: string) =>
+  releaseCard(
+    w.tx,
+    cardId,
+    { record: (c) => record(w, c), publish: (t, m) => w.outbox.push([t, m]) },
+    "a member's @agent on GitHub",
+  );
 
 async function mirrorPull(w: Writer, a: Extract<Action, { do: 'mirrorPull' }>): Promise<void> {
   const { pull } = a;
