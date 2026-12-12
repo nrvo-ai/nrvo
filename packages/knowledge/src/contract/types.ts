@@ -136,6 +136,7 @@ export interface WikiLint {
     links: number;
     unresolvedLinks: number;
     orphans: number;
+    /** Citations on the pages, repeats counted: recording ones, plus document ones (Study). */
     citations: number;
     badCitations: number;
     strayBrackets: number;
@@ -266,7 +267,10 @@ export interface WikiSavedReview {
 
 /** What wiki.upsert / wiki.patch report about the saved page's citations (wiki.lint's checks). */
 export interface WikiSavedCitations extends WikiSavedReview {
-  /** Citations in the saved body, repeats counted. */
+  /**
+   * Citations in the saved body (recording citations, and document citations where the variant
+   * has them), repeats counted.
+   */
   citationCount: number;
   /** The saved page's citations that wiki.lint flags, in body order. */
   badCitations: (WikiCitation & { problem: WikiCitationProblem })[];

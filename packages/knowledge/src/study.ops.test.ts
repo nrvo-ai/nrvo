@@ -250,6 +250,21 @@ describe('document citations and claims', () => {
       ),
     ).toContain('invalid_value');
   });
+
+  it('citationCount and lint counts.citations include document citations', async () => {
+    const { agent, page } = await setup();
+    expect(page.citationCount).toBe(2);
+    const patched = await call(
+      agent,
+      'wiki.patch',
+      { pageId: page.id, append: 'Also [errors](@doc:doc_retry#"529 overloaded errors").' },
+      'mcp',
+    );
+    expect(patched.citationCount).toBe(3);
+    const r = await call(agent, 'wiki.lint', { showId: COURSE });
+    expect(r.study.counts.docCitations).toBe(3);
+    expect(r.counts.citations).toBe(3);
+  });
 });
 
 describe('wiki.search by meaning', () => {

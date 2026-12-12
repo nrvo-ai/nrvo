@@ -26,6 +26,7 @@ import {
 import {
   claimItems,
   claimTargets,
+  docCitations,
   doubleBracketCitations,
   layoutIssues,
   plainText,
@@ -491,8 +492,10 @@ async function savedCitations(
     if (problem) badCitations.push({ ...c, problem });
   }
   const brokenCitations = doubleBracketCitations(bodyMd);
+  // Document citations count too where the variant has them (Study); AutoLogger: recordings only.
+  const docCount = knowledgeExtensions()?.docCitations ? docCitations(bodyMd).length : 0;
   return {
-    citationCount: cites.length,
+    citationCount: cites.length + docCount,
     badCitations,
     clampedCitations,
     relabeledCitations,
@@ -973,7 +976,11 @@ defineOp({
       },
     };
     // Study extensions (off for AutoLogger: the result keeps its exact shape).
-    if (knowledgeExtensions()) result.study = await studyLint(ctx.db, layer.showId, bodies, byName);
+    if (knowledgeExtensions()) {
+      result.study = await studyLint(ctx.db, layer.showId, bodies, byName);
+      // counts.citations covers document citations too (study.counts.docCitations is that part).
+      result.counts.citations += result.study.counts.docCitations;
+    }
     // Narrowing: item lists only (counts stay those of the whole wiki).
     let keepPage: ((id: string) => boolean) | null = null;
     if (pageIds || updatedSince) {
