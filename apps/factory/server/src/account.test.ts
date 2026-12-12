@@ -1,7 +1,9 @@
 // Factory's account ops against real Postgres: personal teams, tenancy and web-only membership.
 
+import { users } from '@nrvo/kernel';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { sqlClient } from './db.ts';
+import { db, sqlClient } from './db.ts';
 import './app.ts'; // configures the host (sign-up hooks)
 import './ops/index.ts';
 import { call, codeOf, resetDb, signUp } from './test/helpers.ts';
@@ -39,5 +41,28 @@ describe('accounts and teams', () => {
     expect(await codeOf(call(ana, 'teams.invite', input, 'mcp'))).toBe('not_found');
     expect(await codeOf(call(ana, 'teams.invite', input, 'web'))).toBe('ok');
     expect(await codeOf(call(ana, 'teams.list', {}, 'mcp'))).toBe('ok');
+  });
+
+  it('an invite lets a pending account in only when a superadmin sends it', async () => {
+    const ana = await signUp('ana4@example.com');
+    const [team] = await call(ana, 'teams.list', {});
+    const waiting = async (email: string) => {
+      const u = await signUp(email);
+      await db.update(users).set({ status: 'pending' }).where(eq(users.id, u.user.id));
+      return u.user.id;
+    };
+    const statusOf = async (id: string) =>
+      (await db.select({ s: users.status }).from(users).where(eq(users.id, id)))[0]!.s;
+
+    const dee = await waiting('dee@example.com');
+    await call(ana, 'teams.invite', { teamId: team.id, email: 'dee@example.com', role: 'member' });
+    expect(await statusOf(dee)).toBe('pending');
+
+    const root = await signUp('root@example.com');
+    await db.update(users).set({ isSuperadmin: true }).where(eq(users.id, root.user.id));
+    const su = { ...root, user: { ...root.user, isSuperadmin: true } };
+    const eve = await waiting('eve@example.com');
+    await call(su, 'teams.invite', { teamId: team.id, email: 'eve@example.com', role: 'member' });
+    expect(await statusOf(eve)).toBe('active');
   });
 });

@@ -23,7 +23,7 @@ import {
 } from '../agents.ts';
 import { DEFAULT_PERMISSIONS, github } from '../github/api.ts';
 import { cards, issueLinks, leads, messages, repos } from '../schema.ts';
-import { type CardRow, requireCard, requireTeam } from '../scopes.ts';
+import { type CardRow, repoIsLive, requireCard, requireTeam } from '../scopes.ts';
 
 const FEATURE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 type Scope = Pick<Ctx, 'actor' | 'db'>;
@@ -39,6 +39,13 @@ const publicLead = (row: LeadRow) => {
 async function activeLead(ctx: Scope, agent: LeadAgent) {
   const found = await requireLead(ctx as Ctx, agent.leadId, agent.key);
   if (found.lead.state !== 'active' || found.card.held) throw notFound('Lead');
+  return found;
+}
+
+/** An active lead whose repo its team still holds through a live installation (token, PR). */
+async function workingLead(ctx: Scope, agent: LeadAgent) {
+  const found = await activeLead(ctx, agent);
+  if (!(await repoIsLive(ctx.db, found.repo.id, found.lead.teamId))) throw notFound('Lead');
   return found;
 }
 
@@ -104,7 +111,7 @@ async function registerContext(
   if (input.prNumber != null && (card.source !== 'pr' || card.sourceNumber !== input.prNumber))
     throw badRequest('Adopting a pull request needs the card that is that pull request.');
   const [repo] = await ctx.db.select().from(repos).where(eq(repos.id, card.repoId));
-  if (!repo) throw notFound('Repository');
+  if (!repo || !(await repoIsLive(ctx.db, repo.id, card.teamId))) throw notFound('Repository');
   return { orchestrator, card, repo };
 }
 
@@ -188,7 +195,7 @@ defineOp({
 });
 
 async function attachContext(ctx: Scope, lead: LeadAgent) {
-  const found = await activeLead(ctx, lead);
+  const found = await workingLead(ctx, lead);
   if (found.card.lane !== 'starting')
     throw badRequest('A pull request attaches while the card is starting.');
   return found;
@@ -274,6 +281,8 @@ defineOp({
       throw e.code === 'forbidden' ? notFound('Lead') : e;
     });
     const { lead, card, repo } = row;
+    if (moveCardTo === 'requested' && (card.lane === 'merged' || card.lane === 'closed'))
+      throw badRequest(`A ${card.lane} card cannot go back to requested; close it instead.`);
     const [after] = await ctx.db
       .update(leads)
       .set({ state: 'retired' })
@@ -377,11 +386,11 @@ defineOp({
   kind: 'read',
   surfaces: ['mcp'],
   async prepare(actor, { lead }) {
-    const { repo } = await activeLead(preparing(actor), lead);
+    const { repo } = await workingLead(preparing(actor), lead);
     return tokenFor(repo);
   },
   async run(ctx, { lead }, prepared) {
-    const { repo } = await activeLead(ctx, lead);
+    const { repo } = await workingLead(ctx, lead);
     if (repo.fullName !== prepared.repoFullName) throw notFound('Lead');
     return prepared;
   },

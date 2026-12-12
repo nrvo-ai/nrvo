@@ -6,11 +6,25 @@ import './cards.ts';
 import './inbox.ts';
 import './installations.ts';
 import './leads.ts';
-import { registerChangeEntity } from '@nrvo/kernel';
+import { conflict, registerChangeEntity } from '@nrvo/kernel';
 import { cards, installations, leads, messages } from '../schema.ts';
 
-// Agent writes are plain table restores: undo puts the row's snapshot back.
+// Cards and messages are plain table restores: undo puts the row's snapshot back.
 registerChangeEntity('card', { table: cards } as never);
-registerChangeEntity('lead', { table: leads } as never);
 registerChangeEntity('message', { table: messages } as never);
-registerChangeEntity('installation', { table: installations } as never);
+// A lead's row holds its key and its card points at it: removing or reviving it from a snapshot
+// would leave a dangling card or bring a dead key back. People retire leads from the board instead.
+registerChangeEntity('lead', {
+  table: leads,
+  revert: async () => {
+    throw conflict('A lead change cannot be undone; retire the lead from its card instead.');
+  },
+} as never);
+// Removing an installation would cascade to its repos, cards and messages, and unclaiming it is a
+// GitHub-side act: never undone here.
+registerChangeEntity('installation', {
+  table: installations,
+  revert: async () => {
+    throw conflict('An installation change cannot be undone; manage the App on GitHub.');
+  },
+} as never);

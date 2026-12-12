@@ -49,6 +49,20 @@ async function setup(email: string) {
     await call(actor, 'cards.claim', { ...orchestrator, cardId: id });
     return id;
   };
+  /** A card in starting claimed by the orchestrator, written directly (no checks). */
+  const claimedRaw = async () => {
+    const id = newId('card');
+    await db.insert(cards).values({
+      id,
+      teamId,
+      repoId,
+      title: 't',
+      source: 'web',
+      lane: 'starting',
+      orchestratorId: orchestrator.orchestratorId,
+    });
+    return id;
+  };
   const register = (cardId: string, extra = {}) =>
     call(actor, 'leads.register', {
       orchestrator,
@@ -59,7 +73,18 @@ async function setup(email: string) {
       tmuxSession: 'lead-1',
       ...extra,
     }) as Promise<{ leadId: string; key: string; label: string }>;
-  return { actor, mcp, teamId, repoId, installationId, fullName, orchestrator, claimed, register };
+  return {
+    actor,
+    mcp,
+    teamId,
+    repoId,
+    installationId,
+    fullName,
+    orchestrator,
+    claimed,
+    claimedRaw,
+    register,
+  };
 }
 
 const removal = (leadId: string, moveCardTo: 'requested' | 'closed') => ({ leadId, moveCardTo });
@@ -278,5 +303,47 @@ describe('leads', () => {
     await s.register(cardId, { prNumber: 4 });
     const [card] = await db.select().from(cards).where(eq(cards.id, cardId));
     expect(card!.lane).toBe('building');
+  });
+
+  it('a repo moved to another team’s installation, or a suspended one, gives no token', async () => {
+    const s = await setup('cross@example.com');
+    const other = await setup('cross2@example.com');
+    const lead = await s.register(await s.claimed());
+    const agent = { leadId: lead.leadId, key: lead.key };
+    const token = () => codeOf(call(s.mcp, 'github.token', { lead: agent }, 'mcp'));
+    expect(await token()).toBe('ok');
+    // The App was reinstalled and the repo now belongs to another team's installation.
+    await db
+      .update(repos)
+      .set({ installationId: other.installationId })
+      .where(eq(repos.id, s.repoId));
+    expect(await token()).toBe('not_found');
+    expect(await codeOf(call(s.actor, 'leads.attachPr', { lead: agent, prNumber: 3 }))).toBe(
+      'not_found',
+    );
+    expect(await codeOf(s.register(await s.claimedRaw(), { feature: 'other' }))).toBe('not_found');
+    await db.update(repos).set({ installationId: s.installationId }).where(eq(repos.id, s.repoId));
+    expect(await token()).toBe('ok');
+    await db
+      .update(installations)
+      .set({ suspended: true })
+      .where(eq(installations.id, s.installationId));
+    expect(await token()).toBe('not_found');
+    expect(gh.calls.filter((c) => c.method === 'installationToken')).toHaveLength(2);
+  });
+
+  it('a merged or closed card cannot be requeued by retiring its lead', async () => {
+    const s = await setup('requeue@example.com');
+    for (const lane of ['merged', 'closed'] as const) {
+      const cardId = await s.claimed();
+      const lead = await s.register(cardId, { feature: `f-${lane}` });
+      await db.update(cards).set({ lane }).where(eq(cards.id, cardId));
+      expect(await codeOf(call(s.actor, 'leads.remove', removal(lead.leadId, 'requested')))).toBe(
+        'bad_request',
+      );
+      expect(await call(s.actor, 'leads.remove', removal(lead.leadId, 'closed'))).toEqual({
+        ok: true,
+      });
+    }
   });
 });

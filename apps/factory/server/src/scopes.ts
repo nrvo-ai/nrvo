@@ -95,3 +95,16 @@ export async function teamOfRepo(db: Db | Ctx['db'], repoId: string): Promise<st
     .where(eq(repos.id, repoId));
   return row?.teamId ?? null;
 }
+
+/**
+ * Whether a repo still belongs to an installation `teamId` claimed and GitHub has not suspended.
+ * A reinstall can move a repo to another team's installation: what was granted on it stops.
+ */
+export async function repoIsLive(db: Db | Ctx['db'], repoId: string, teamId: string) {
+  const [row] = await (db as Db)
+    .select({ teamId: installations.teamId, suspended: installations.suspended })
+    .from(repos)
+    .innerJoin(installations, eq(installations.id, repos.installationId))
+    .where(eq(repos.id, repoId));
+  return Boolean(row && row.teamId === teamId && !row.suspended);
+}

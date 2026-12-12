@@ -174,7 +174,8 @@ defineOp({
         .insert(teamMembers)
         .values({ teamId, userId: existing.id, role })
         .onConflictDoNothing();
-      if (existing.status === 'pending')
+      // A pending account waits for a superadmin: an invite must not let it in.
+      if (existing.status === 'pending' && ctx.actor.user.isSuperadmin)
         await ctx.db.update(users).set({ status: 'active' }).where(eq(users.id, existing.id));
     } else {
       await ctx.db
@@ -365,13 +366,15 @@ defineOp({
 defineOp({
   name: 'changes.revert',
   description:
-    'Undo one change of a team (changeId from changes_list): restores what it changed. Only the latest change of an item can be undone (conflict otherwise). The undo is itself a change.',
+    'Undo one change of a team (changeId from changes_list): restores what it changed. Only the latest change of an item can be undone (conflict otherwise); changes GitHub or the service made need an owner or admin, and lead, installation and orchestrator changes cannot be undone. The undo is itself a change.',
   kind: 'write',
   surfaces: ['web'],
   async run(ctx, input) {
     const [c] = await ctx.db.select().from(changes).where(eq(changes.id, input.changeId));
     if (!c?.teamId) throw notFound('Change');
-    await requireTeam(ctx, c.teamId, 'write');
+    // What GitHub or the service did (no person behind it) is an owner's or admin's to undo.
+    const bySystem = c.actorId === null || c.via === 'system';
+    await requireTeam(ctx, c.teamId, bySystem ? 'manage' : 'write');
     if (c.revertedAt) throw conflict('This change was already undone.');
     const [latest] = await ctx.db
       .select({ id: changes.id })
