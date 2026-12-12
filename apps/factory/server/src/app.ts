@@ -15,6 +15,7 @@ import {
 import { newId, teamMembers, teams } from '@nrvo/kernel';
 import { Hono } from 'hono';
 import { env, githubConfigured, isProd } from './env.ts';
+import { GITHUB_WEBHOOK_ROUTE, handleGitHubWebhook } from './github/webhook.ts';
 import './mcp.ts';
 import { personalTeams } from './schema.ts';
 
@@ -50,6 +51,8 @@ export function createApp(): Hono<HostEnv> {
   app.route('/', oauthRoutes);
   app.route('/', mcpRoutes);
   app.get('/healthz', (c) => c.json({ ok: true }));
+  // GitHub's signed deliveries: verified and queued for the worker, nothing more.
+  app.post(GITHUB_WEBHOOK_ROUTE, (c) => handleGitHubWebhook(c.req.raw));
   app.get('/api/capabilities', (c) =>
     c.json({
       ok: true,
