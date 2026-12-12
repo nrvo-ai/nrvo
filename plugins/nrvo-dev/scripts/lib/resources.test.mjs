@@ -21,11 +21,30 @@ const liveWorktree = (repo, name) =>
 
 test('names', () => {
   assert.deepEqual(resourceNames('agent-AbC.9'), {
-    db: 'wt_agent_abc_9',
-    bucket: 'wt-agent-abc-9',
+    project: 'nrvo-wt-agent-abc-9',
+    dbs: { autologger: 'wt_agent_abc_9_autologger', study: 'wt_agent_abc_9_study' },
+    buckets: { autologger: 'wt-agent-abc-9-autologger', study: 'wt-agent-abc-9-study' },
+    testDbs: ['wt_agent_abc_9_test', 'wt_agent_abc_9_test_study'],
   });
-  assert.ok(resourceNames('x'.repeat(100)).db.length <= 48);
-  assert.ok(resourceNames('x'.repeat(100)).bucket.length <= 48);
+  const long = resourceNames('x'.repeat(100));
+  assert.ok(long.project.length <= 48 && /^[a-z]/.test(long.project));
+  for (const n of [...Object.values(long.dbs), ...long.testDbs]) assert.ok(n.length <= 63, n);
+  for (const n of Object.values(long.buckets)) assert.ok(n.length <= 63, n);
+  assert.equal(resourceNames('agent_x').project, 'nrvo-wt-agent-x');
+});
+
+test('assertOurs accepts only the worktree project, databases and buckets', () => {
+  const wt = { name: 'agent-x' };
+  assert.doesNotThrow(() => assertOurs('project', 'nrvo-wt-agent-x', wt));
+  for (const p of ['autologger', 'study', 'nrvo-wt-agent-y', 'nrvo-fixture-build-study'])
+    assert.throws(() => assertOurs('project', p, wt), NotOursError, p);
+  assert.doesNotThrow(() => assertOurs('db', 'wt_agent_x_autologger', wt));
+  assert.doesNotThrow(() => assertOurs('db', 'wt_agent_x_study', wt));
+  assert.doesNotThrow(() => assertOurs('bucket', 'wt-agent-x-study', wt));
+  assert.throws(() => assertOurs('db', 'wt_agent_x', wt), NotOursError);
+  assert.throws(() => assertOurs('db', 'wt_agent_y_study', wt), NotOursError);
+  assert.throws(() => assertOurs('bucket', 'wt-agent-y-study', wt), NotOursError);
+  assert.throws(() => assertOurs('project', 'nrvo-wt-', {}), NotOursError);
 });
 
 test('assertOurs accepts only the worktree test databases', () => {
@@ -40,9 +59,8 @@ test('assertOurs refuses the user databases and buckets', () => {
   assert.throws(() => assertOurs('db', 'study', { name: 'agent-x' }), NotOursError);
   assert.throws(() => assertOurs('db', 'wt_agent_y', { name: 'agent-x' }), NotOursError);
   assert.throws(() => assertOurs('bucket', 'autologger', { name: 'agent-x' }), NotOursError);
+  assert.throws(() => assertOurs('bucket', 'study', { name: 'agent-x' }), NotOursError);
   assert.throws(() => assertOurs('db', 'wt_', {}), NotOursError);
-  assert.doesNotThrow(() => assertOurs('db', 'wt_agent_x', { name: 'agent-x' }));
-  assert.doesNotThrow(() => assertOurs('bucket', 'wt-agent-x', { name: 'agent-x' }));
   assert.equal(new NotOursError('x').exitCode, 3);
   assert.equal(new NotOursError('x').name, 'NotOursError');
 });
@@ -72,6 +90,8 @@ test('allocateBlock starts at the range start', async () => {
     autologger_web: 20001,
     study_api: 20002,
     study_web: 20003,
+    pg: 20004,
+    s3: 20005,
   });
   assert.equal(mainSettings(repo).allocations['agent-a'], 20000);
 });
@@ -80,6 +100,13 @@ test('skips a busy block', async () => {
   const repo = fakeRepo();
   const b = await allocateBlock(repo, 'agent-a', async (p) => p !== 20002);
   assert.equal(b.autologger_api, 20010);
+});
+
+test('skips a block whose pg or s3 port is busy', async () => {
+  const pgBusy = await allocateBlock(fakeRepo(), 'agent-a', async (p) => p !== 20004);
+  assert.equal(pgBusy.pg, 20014);
+  const s3Busy = await allocateBlock(fakeRepo(), 'agent-a', async (p) => p !== 20005);
+  assert.equal(s3Busy.s3, 20015);
 });
 
 test('concurrent allocations differ and settings still parse', async () => {
@@ -166,6 +193,11 @@ test('port_range is validated and reserved ports are skipped', async () => {
   await assert.rejects(allocateBlock(cfg('8790-8799'), 'agent-a', allFree), /no free port block/);
   const c = await allocateBlock(cfg('18080-18099'), 'agent-a', allFree);
   assert.equal(c.autologger_api, 18090);
+  // the user's Postgres and S3 ports too (54329, 54339, 9000, 9010)
+  const e = await allocateBlock(cfg('54320-54349'), 'agent-a', allFree);
+  assert.equal(e.autologger_api, 54340);
+  const f = await allocateBlock(cfg('9000-9029'), 'agent-a', allFree);
+  assert.equal(f.autologger_api, 9020);
 });
 
 test('liveness comes from the worktree list, wherever the worktree is', async () => {

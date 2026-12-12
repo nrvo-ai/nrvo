@@ -12,23 +12,13 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 const FILE = 'nrvo-dev.local.md';
 
+// An `apps:` block in older settings files (the user's container names and S3 credentials) is
+// ignored: worktree stacks run their own containers.
 const DEFAULTS = {
   port_range: '20000-20999',
   fixture_ref: 'origin/main',
   max_parallel_features: 3,
   review: { plan: true, end: true, max_fix_rounds: 2 },
-  apps: {
-    autologger: {
-      postgres: 'autologger-postgres-1',
-      pg_port: 54329,
-      s3: 'http://localhost:9000',
-    },
-    study: {
-      postgres: 'study-postgres-1',
-      pg_port: 54339,
-      s3: 'http://localhost:9010',
-    },
-  },
   stt: 'http://localhost:8090',
   embed: 'http://localhost:11434/v1',
 };

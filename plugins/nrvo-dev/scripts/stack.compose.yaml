@@ -1,0 +1,55 @@
+# A worktree stack's own Postgres and S3 (SeaweedFS), or a throwaway fixture build's. Run only by
+# lib/containers.mjs as `docker compose -p <nrvo-wt-<name> | nrvo-fixture-build-<app>> -f <this>
+# --project-directory <this folder> --env-file /dev/null ...`, never with a repo .env. Variables
+# (from the command's environment):
+#   NRVO_PG_PORT, NRVO_S3_PORT   host ports on 127.0.0.1 (empty: an ephemeral port)
+#   NRVO_ROLE                    stack | fixture-build (label nrvo.dev.role)
+#   NRVO_OWNER_LABEL             nrvo.dev.worktree=<name> | nrvo.dev.fixture-build=<app>
+#   NRVO_DETAIL_LABEL            nrvo.dev.path=<worktree path> | nrvo.dev.pid=<builder pid>
+# Credentials are fixed dev values (localhost only): Postgres nrvo/nrvo, S3 nrvo/nrvo-secret.
+# Data lives on the project's labelled named volumes: it survives a container stop or restart
+# (re-running `stack up` repairs) and `down -v` removes it.
+
+x-labels: &labels
+  - "nrvo.dev.role=${NRVO_ROLE:-stack}"
+  - "${NRVO_OWNER_LABEL:-nrvo.dev.unlabelled-owner=1}"
+  - "${NRVO_DETAIL_LABEL:-nrvo.dev.unlabelled-detail=1}"
+
+services:
+  postgres:
+    # postgres:17 with pgvector, the image the apps' compose files build from deploy/postgres
+    image: nrvo-postgres:17-pgvector
+    environment:
+      POSTGRES_USER: nrvo
+      POSTGRES_PASSWORD: nrvo
+      POSTGRES_DB: postgres
+    ports: ["127.0.0.1:${NRVO_PG_PORT:-}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    labels: *labels
+    healthcheck:
+      # over TCP: during initdb the entrypoint's temporary server listens only on the socket
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "nrvo", "-d", "postgres"]
+      interval: 1s
+      timeout: 5s
+      retries: 120
+
+  s3:
+    image: chrislusf/seaweedfs:latest
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        printf '{"identities":[{"name":"nrvo","credentials":[{"accessKey":"nrvo","secretKey":"nrvo-secret"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' > /tmp/s3.json
+        && exec /entrypoint.sh server -s3 -s3.config=/tmp/s3.json -dir=/data
+    ports: ["127.0.0.1:${NRVO_S3_PORT:-}:8333"]
+    volumes: [s3data:/data]
+    labels: *labels
+
+volumes:
+  pgdata:
+    labels: *labels
+  s3data:
+    labels: *labels
+
+networks:
+  default:
+    labels: *labels

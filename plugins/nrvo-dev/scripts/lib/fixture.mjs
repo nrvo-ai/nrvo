@@ -1,13 +1,15 @@
-// Builds each app's fixture (the seeded database and bucket objects) once into the plugin data
-// folder and restores it as a Postgres template database, `nrvo_fixture_<key>`, that worktree
-// stacks copy with `createdb -T`.
+// Builds each app's fixture (the seeded database dump and bucket objects) once into the plugin
+// data folder; worktree stacks restore the dump into their own Postgres on each `stack up`.
 //
-//   <dataDir>/build/<app>              git worktree the fixture CLI runs in (reused)
+//   <dataDir>/build/<app>              git worktree the fixture CLI runs in (removed after a build)
 //   <dataDir>/fixture/<app>/<key>/     dump.pgc, objects/, answers.json, meta.json, build.log, done
 //
+// A build runs in a throwaway compose project, `nrvo-fixture-build-<app>` (Postgres and S3 on
+// ephemeral localhost ports, labelled nrvo.dev.fixture-build / nrvo.dev.pid), which is removed
+// with its volumes when the build ends, failed or not. It never touches the user's containers.
 // Every external command runs through `run` (execFile, argument arrays, no shell); tests inject a
-// stub. Only databases named `nrvo_fixture_*` and buckets named `nrvo-fixture-*` are created or
-// dropped here, never the user's own.
+// stub. Inside the build project only the database `nrvo_fixture_build_<key>` and the bucket
+// `nrvo-fixture-<key>` are created (the fixture CLI refuses other targets).
 
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -24,68 +26,36 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
+import {
+  composeDown,
+  composePort,
+  composeUp,
+  ensureImage,
+  FIXTURE_PROJECT,
+  fixtureVars,
+  PG,
+  pgExec,
+  projectContainers,
+  S3,
+  waitForS3,
+} from './containers.mjs';
 import { makeS3 } from './s3.mjs';
 import { mainSettings, repoRootOf, dataDir as resolveDataDir } from './settings.mjs';
 
-const APPS = {
+export const APPS = {
   autologger: {
     workspace: '@autologger/server',
     scripts: 'apps/autologger/server/scripts',
     migrations: ['apps/autologger/server/drizzle'],
     dbEnv: 'DATABASE_URL',
-    user: 'autologger',
-    password: 'autologger',
-    container: 'autologger-postgres-1',
-    pgPort: 54329,
-    s3: 'http://localhost:9000',
-    s3Key: 'autologger',
-    s3Secret: 'autologger-secret',
   },
   study: {
     workspace: '@nrvo/study-server',
     scripts: 'apps/study/server/scripts',
     migrations: ['apps/study/server/drizzle', 'packages/documents/drizzle'],
     dbEnv: 'STUDY_DATABASE_URL',
-    user: 'study',
-    password: 'study',
-    container: 'study-postgres-1',
-    pgPort: 54339,
-    s3: 'http://localhost:9010',
-    s3Key: 'study',
-    s3Secret: 'study-secret',
   },
 };
-
-// Reads only the two S3 credential keys from an env file (never anything else).
-export function envFileS3(file) {
-  if (!existsSync(file)) return {};
-  const out = {};
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
-    const m = /^\s*(?:export\s+)?(S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY)\s*=\s*(.*?)\s*$/.exec(
-      line,
-    );
-    if (m) out[m[1]] = m[2].replace(/^(["'])(.*)\1$/, '$2');
-  }
-  return out;
-}
-
-// S3 credentials: main settings, then the main checkout's env file, then the compose defaults.
-export function appConfig(repoRoot, app, envRoot = repoRoot) {
-  const base = APPS[app];
-  if (!base) throw new Error(`unknown app: ${app}`);
-  const settings = mainSettings(repoRoot);
-  const o = settings.apps?.[app] ?? {};
-  const env = envFileS3(join(envRoot, app === 'study' ? '.env.study' : '.env'));
-  return {
-    ...base,
-    container: o.postgres ?? base.container,
-    pgPort: o.pg_port ?? base.pgPort,
-    s3: o.s3 ?? base.s3,
-    s3Key: o.s3_key ?? env.S3_ACCESS_KEY_ID ?? base.s3Key,
-    s3Secret: o.s3_secret ?? env.S3_SECRET_ACCESS_KEY ?? base.s3Secret,
-    fixtureRef: settings.fixture_ref ?? 'origin/main',
-  };
-}
 
 export function assertRef(ref) {
   if (typeof ref !== 'string' || ref === '' || ref.startsWith('-'))
@@ -124,7 +94,7 @@ export function defaultRun(cmd, args, opts = {}) {
       env: opts.env ?? process.env,
       stdio: [opts.stdinFile ? 'pipe' : 'ignore', stdoutFd ?? 'pipe', 'pipe'],
     });
-    // note: killing `docker exec` does not stop the process inside the container
+    // note: killing `docker compose exec` does not stop the process inside the container
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       reject(new Error(`${cmd} timed out after ${timeoutMs} ms`));
@@ -135,7 +105,7 @@ export function defaultRun(cmd, args, opts = {}) {
         child.kill();
         reject(e);
       });
-      // an early-exiting reader (docker exec failing) closes the pipe: EPIPE is its failure, not ours
+      // an early-exiting reader (a failing exec) closes the pipe: EPIPE is its failure, not ours
       child.stdin.on('error', (e) => {
         input.destroy();
         reject(e);
@@ -172,8 +142,8 @@ export function defaultRun(cmd, args, opts = {}) {
   });
 }
 
-const FIXTURE_DB = /^nrvo_fixture_[0-9a-z_]+$/;
-const FIXTURE_BUCKET = /^nrvo-fixture-[0-9a-z-]+$/;
+const FIXTURE_DB = /^nrvo_fixture_build_[0-9a-f]+$/;
+const FIXTURE_BUCKET = /^nrvo-fixture-[0-9a-f]+$/;
 function assertDb(name) {
   if (!FIXTURE_DB.test(name)) throw new Error(`refusing to touch database ${name}`);
   return name;
@@ -276,76 +246,45 @@ function lockSha(file) {
   return existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : null;
 }
 
+function readMeta(dir) {
+  try {
+    return JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 // `repoRoot` is the checkout whose git refs (HEAD included) pick the fixture's commit; it may be a
-// worktree. Settings (fixture_ref, containers, S3) and env files always come from the main
-// checkout, so every caller builds and restores in the same place.
+// worktree. Settings (fixture_ref) and the Postgres image's Dockerfile always come from the main
+// checkout. Builds when asked (`rebuild`), when the cache is incomplete, or when it was built
+// without storage (`meta.storage !== true`, the previous plugin version without S3).
 export async function ensureFixture(repoRoot, app, opts = {}) {
+  const cfg = APPS[app];
+  if (!cfg) throw new Error(`unknown app: ${app}`);
   const main = repoRootOf(repoRoot).root;
-  const cfg = appConfig(main, app, opts.envRoot ?? main);
-  const ref = assertRef(opts.ref ?? cfg.fixtureRef);
+  const ref = assertRef(opts.ref ?? mainSettings(main).fixture_ref ?? 'origin/main');
   const run = opts.run ?? defaultRun;
   const data = resolve(resolveDataDir(opts.dataDir));
-  const s3 = opts.s3 ?? makeS3({ endpoint: cfg.s3, key: cfg.s3Key, secret: cfg.s3Secret });
   const key = fixtureKey(repoRoot, app, ref);
   const dir = join(data, 'fixture', app, key);
-  const template = assertDb(`nrvo_fixture_${key}`);
   const log = join(dir, 'build.log');
   mkdirSync(dir, { recursive: true });
 
-  const pg = (...args) => ['exec', cfg.container, ...args];
-  const pgArgs = (tool, ...rest) => pg(tool, '-U', cfg.user, ...rest);
-
-  const exists = async (name) =>
-    (
-      await run(
-        'docker',
-        pgArgs(
-          'psql',
-          '-d',
-          'postgres',
-          '-tAc',
-          `select 1 from pg_database where datname = '${assertDb(name)}'`,
-        ),
-        { log },
-      )
-    ).stdout.trim() !== '';
-
   await withLock(join(data, 'fixture', app, '.lock'), async () => {
-    if (opts.rebuild) {
-      rmSync(join(dir, 'done'), { force: true });
-      await run('docker', pgArgs('dropdb', '--if-exists', template), { log });
-    }
-    if (!existsSync(join(dir, 'done'))) await build();
-    if (await exists(template)) return;
-    // restore under a temporary name and rename once complete: the final name means "complete"
-    const tmp = assertDb(`${template}_tmp`);
-    await run('docker', pgArgs('dropdb', '--if-exists', tmp), { log });
-    await run('docker', pgArgs('createdb', tmp), { log });
-    try {
-      await run(
-        'docker',
-        ['exec', '-i', cfg.container, 'pg_restore', '-U', cfg.user, '-d', tmp, '--no-owner'],
-        { stdinFile: join(dir, 'dump.pgc'), log },
-      );
-      await run(
-        'docker',
-        pgArgs('psql', '-d', 'postgres', '-c', `alter database ${tmp} rename to ${template}`),
-        { log },
-      );
-    } catch (e) {
-      await run('docker', pgArgs('dropdb', '--if-exists', tmp), { log }).catch(() => {});
-      throw e;
-    }
+    if (opts.rebuild) rmSync(join(dir, 'done'), { force: true });
+    if (!existsSync(join(dir, 'done')) || readMeta(dir)?.storage !== true) await build();
   });
-  return { key, template, dir };
+  return { key, dir };
 
   async function build() {
     const work = join(data, 'build', app);
+    const project = `nrvo-fixture-build-${app}`;
+    if (!FIXTURE_PROJECT.test(project)) throw new Error(`bad build project ${project}`);
     const scratchDb = assertDb(`nrvo_fixture_build_${key}`);
     const bucket = assertBucket(`nrvo-fixture-${key}`);
     mkdirSync(dirname(work), { recursive: true });
     writeFileSync(log, '');
-    for (const f of ['dump.pgc', 'answers.json', 'meta.json'])
+    for (const f of ['done', 'dump.pgc', 'answers.json', 'meta.json'])
       rmSync(join(dir, f), { force: true });
     rmSync(join(dir, 'objects'), { recursive: true, force: true });
 
@@ -356,33 +295,39 @@ export async function ensureFixture(repoRoot, app, opts = {}) {
     } else {
       await run('git', ['-C', work, 'checkout', '--detach', ref, '--'], { log });
     }
-    // 2. dependencies
+    // 2. dependencies and the Postgres image
     await ensureNodeModules(repoRoot, work, { run, log });
-    // 3. scratch database and (when reachable) bucket
-    const storage = await s3.reachable();
-    await run('docker', pgArgs('dropdb', '--if-exists', scratchDb), { log });
-    await run('docker', pgArgs('createdb', scratchDb), { log });
+    await ensureImage(run, { mainRoot: main, log });
+    // 3. the build project: a leftover of a dead build is removed first; a live one is not ours
+    for (const c of await projectContainers(run, project)) {
+      const pid = Number(c.pid);
+      if (pid && pid !== process.pid && pidAlive(pid))
+        throw new Error(`another fixture build (pid ${pid}) is using ${project}: try again later`);
+    }
+    await composeDown(run, project, { log });
     try {
-      if (storage) {
-        await s3.deleteBucket(bucket);
-        await s3.createBucket(bucket);
-      }
-      // 4. seed (the fixture CLI refuses anything but nrvo_fixture_* / nrvo-fixture-* targets)
+      await composeUp(run, project, fixtureVars({ app }), { log });
+      const pgPort = await composePort(run, project, 'postgres', 5432, { log });
+      const s3Port = await composePort(run, project, 's3', 8333, { log });
+      const endpoint = `http://127.0.0.1:${s3Port}`;
+      const s3 = opts.s3For?.(endpoint) ?? makeS3({ endpoint, key: S3.key, secret: S3.secret });
+      await waitForS3(s3, { timeoutMs: opts.s3TimeoutMs ?? 120_000 });
+      await pgExec(run, project, ['createdb', '-U', PG.user, scratchDb], { log });
+      await s3.createBucket(bucket);
+      // 4. seed (the fixture CLI refuses anything but nrvo_fixture_* / nrvo-fixture-* targets);
+      // the user's database, S3, embedding and stt settings are scrubbed from the environment
       const env = { ...process.env };
       for (const k of Object.keys(env))
         if (/^(S3_|DATABASE_URL$|STUDY_DATABASE_URL$|EMBED_URL$|STT_)/.test(k)) delete env[k];
-      env[cfg.dbEnv] =
-        `postgres://${cfg.user}:${cfg.password}@localhost:${cfg.pgPort}/${scratchDb}`;
-      if (storage) {
-        Object.assign(env, {
-          S3_ENDPOINT: cfg.s3,
-          S3_BUCKET: bucket,
-          S3_ACCESS_KEY_ID: cfg.s3Key,
-          S3_SECRET_ACCESS_KEY: cfg.s3Secret,
-          S3_REGION: 'us-east-1',
-          S3_FORCE_PATH_STYLE: '1',
-        });
-      }
+      Object.assign(env, {
+        [cfg.dbEnv]: `postgres://${PG.user}:${PG.password}@127.0.0.1:${pgPort}/${scratchDb}`,
+        S3_ENDPOINT: endpoint,
+        S3_BUCKET: bucket,
+        S3_ACCESS_KEY_ID: S3.key,
+        S3_SECRET_ACCESS_KEY: S3.secret,
+        S3_REGION: S3.region,
+        S3_FORCE_PATH_STYLE: '1',
+      });
       await run('npm', ['run', '-s', 'fixture', '-w', cfg.workspace], { cwd: work, env, log });
       // 5. answers, dump, objects
       await run('npm', ['run', '-s', 'fixture', '-w', cfg.workspace, '--', '--answers'], {
@@ -391,27 +336,26 @@ export async function ensureFixture(repoRoot, app, opts = {}) {
         log,
         stdoutFile: join(dir, 'answers.json'),
       });
-      await run('docker', pgArgs('pg_dump', '-Fc', '-d', scratchDb), {
+      await pgExec(run, project, ['pg_dump', '-U', PG.user, '-Fc', '-d', scratchDb], {
         log,
         stdoutFile: join(dir, 'dump.pgc'),
       });
-      if (storage) {
-        for (const k of await s3.list(bucket)) {
-          const target = resolve(dir, 'objects', k);
-          if (!target.startsWith(resolve(dir, 'objects') + sep))
-            throw new Error(`bad object key: ${k}`);
-          mkdirSync(dirname(target), { recursive: true });
-          writeFileSync(target, await s3.get(bucket, k));
-        }
+      for (const k of await s3.list(bucket)) {
+        const target = resolve(dir, 'objects', k);
+        if (!target.startsWith(resolve(dir, 'objects') + sep))
+          throw new Error(`bad object key: ${k}`);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, await s3.get(bucket, k));
       }
     } finally {
-      // 6. drop the scratch resources
-      await run('docker', pgArgs('dropdb', '--if-exists', scratchDb), { log }).catch(() => {});
-      if (storage) await s3.deleteBucket(bucket).catch(() => {});
+      // 6. the build project goes, data and all
+      await composeDown(run, project, { log }).catch((e) =>
+        appendFileSync(log, `\ncompose down ${project}: ${e.message}\n`),
+      );
     }
     writeFileSync(
       join(dir, 'meta.json'),
-      `${JSON.stringify({ key, app, builtAt: new Date().toISOString(), storage }, null, 2)}\n`,
+      `${JSON.stringify({ key, app, builtAt: new Date().toISOString(), storage: true }, null, 2)}\n`,
     );
     writeFileSync(join(dir, 'done'), '');
     // 7. the build worktree is not left registered in the user's repo; the next build recreates it

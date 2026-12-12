@@ -1,6 +1,7 @@
-// Names, port blocks and ownership guards for worktree dev stacks. Everything that drops a
-// database, deletes a bucket or kills a process goes through assertOurs first: it refuses
-// anything that is not provably a resource of that worktree (the user's own stack included).
+// Names, port blocks and ownership guards for worktree dev stacks. Everything that removes a
+// compose project, drops a database, deletes a bucket or kills a process goes through assertOurs
+// first: it refuses anything that is not provably a resource of that worktree (the user's own
+// stack included).
 
 import { execFileSync } from 'node:child_process';
 import {
@@ -27,22 +28,30 @@ export class NotOursError extends Error {
   }
 }
 
+export const APP_NAMES = ['autologger', 'study'];
+
+// A worktree's compose project, and the databases and buckets inside it (one Postgres server and
+// one S3 hold both apps'). The wt_ / wt- prefixes stay on purpose: a wrong port would never reach
+// a user database or bucket of that name.
 export function resourceNames(worktreeName) {
   const clean = String(worktreeName ?? '')
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '_');
   if (!/[a-z0-9]/.test(clean)) throw new NotOursError(`bad worktree name: ${worktreeName}`);
+  const db = `wt_${clean.replace(/-/g, '_')}`.slice(0, MAX_NAME);
+  const bucket = `wt-${clean.replace(/_/g, '-')}`.slice(0, MAX_NAME);
   return {
-    db: `wt_${clean.replace(/-/g, '_')}`.slice(0, MAX_NAME),
-    bucket: `wt-${clean.replace(/_/g, '-')}`.slice(0, MAX_NAME),
+    project: `nrvo-wt-${clean.replace(/_/g, '-')}`.slice(0, MAX_NAME),
+    dbs: Object.fromEntries(APP_NAMES.map((a) => [a, `${db}_${a}`])),
+    buckets: Object.fromEntries(APP_NAMES.map((a) => [a, `${bucket}-${a}`])),
+    testDbs: [`${db}_test`, `${db}_test_study`],
   };
 }
 
-// The worktree's test databases, in AutoLogger's Postgres: `<db>_test` (TEST_DATABASE_URL for the
-// server and module tests) and `<db>_test_study` (Study's tests add `_study` to that URL).
+// The worktree's test databases, in its own Postgres: `<…>_test` (TEST_DATABASE_URL for the
+// server and module tests) and `<…>_test_study` (Study's tests add `_study` to that URL).
 export function testDbNames(worktreeName) {
-  const { db } = resourceNames(worktreeName);
-  return [`${db}_test`, `${db}_test_study`];
+  return resourceNames(worktreeName).testDbs;
 }
 
 function commandLine(pid) {
@@ -71,10 +80,16 @@ export function pathInCommand(cmd, path) {
 export function assertOurs(kind, value, wt) {
   if (!wt || typeof wt.name !== 'string' || wt.name === '')
     throw new NotOursError('no worktree given');
-  if (kind === 'db' || kind === 'bucket') {
-    const expected = resourceNames(wt.name)[kind];
+  if (kind === 'project') {
+    const expected = resourceNames(wt.name).project;
     if (value !== expected)
-      throw new NotOursError(`${kind} ${value} is not ${wt.name}'s (expected ${expected})`);
+      throw new NotOursError(`project ${value} is not ${wt.name}'s (expected ${expected})`);
+    return;
+  }
+  if (kind === 'db' || kind === 'bucket') {
+    const names = resourceNames(wt.name)[`${kind}s`];
+    if (!Object.values(names).includes(value))
+      throw new NotOursError(`${kind} ${value} is not ${wt.name}'s`);
     return;
   }
   if (kind === 'test_db') {
@@ -132,7 +147,8 @@ async function withLock(repoRoot, fn) {
   }
 }
 
-const RESERVED = [5173, 18081, 5183, 8790]; // the user's own stack
+// the user's own stack: web and API ports, Postgres (54329, 54339) and S3 (9000, 9010)
+const RESERVED = [5173, 18081, 5183, 8790, 54329, 54339, 9000, 9010];
 
 function parseRange(raw) {
   const m = /^(\d+)-(\d+)$/.exec(String(raw));
@@ -153,11 +169,13 @@ function gitWorktrees(repoRoot) {
     .map((l) => l.slice('worktree '.length));
 }
 
-const portsOf = (base) => ({
+export const portsOf = (base) => ({
   autologger_api: base,
   autologger_web: base + 1,
   study_api: base + 2,
   study_web: base + 3,
+  pg: base + 4,
+  s3: base + 5,
 });
 
 export async function allocateBlock(
