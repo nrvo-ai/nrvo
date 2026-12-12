@@ -123,6 +123,8 @@ export interface CardSummary {
   sourceNumber: number | null;
   issueNumber: number | null;
   lane: CardLane;
+  /** An outsider's request waiting for a person's approval (agents never see it). */
+  held: boolean;
   prevLane: CardLane | null;
   blockedReason: string | null;
   orchestratorId: string | null;

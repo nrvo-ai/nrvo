@@ -11,6 +11,9 @@ import { type CardRow, requireCard, requireTeam } from '../scopes.ts';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
+/** Held cards (an outsider's request) stay out of agents' sight until a person approves them. */
+const hiddenFromAgents = (ctx: Ctx, card: CardRow) => card.held && ctx.actor.via === 'mcp';
+
 const summary = (c: CardRow, repoFullName: string): CardSummary => ({
   id: c.id,
   teamId: c.teamId,
@@ -21,6 +24,7 @@ const summary = (c: CardRow, repoFullName: string): CardSummary => ({
   sourceNumber: c.sourceNumber,
   issueNumber: c.issueNumber,
   lane: c.lane,
+  held: c.held,
   prevLane: c.prevLane,
   blockedReason: c.blockedReason,
   orchestratorId: c.orchestratorId,
@@ -119,9 +123,11 @@ defineOp({
       .from(cards)
       .innerJoin(repos, eq(repos.id, cards.repoId))
       .where(
-        lanes?.length
-          ? and(eq(cards.teamId, teamId), inArray(cards.lane, lanes))
-          : eq(cards.teamId, teamId),
+        and(
+          eq(cards.teamId, teamId),
+          lanes?.length ? inArray(cards.lane, lanes) : undefined,
+          ctx.actor.via === 'mcp' ? eq(cards.held, false) : undefined,
+        ),
       )
       .orderBy(cards.updatedAt);
     return rows.reverse().map((r) => summary(r.card, r.repoFullName));
@@ -135,7 +141,9 @@ defineOp({
   kind: 'read',
   surfaces: ['web', 'mcp'],
   async run(ctx, { cardId }) {
-    return cardDetail(ctx.db, await requireCard(ctx, cardId, 'read'));
+    const card = await requireCard(ctx, cardId, 'read');
+    if (hiddenFromAgents(ctx, card)) throw notFound('Card');
+    return cardDetail(ctx.db, card);
   },
 });
 
@@ -149,10 +157,11 @@ defineOp({
     const orchestrator = await requireOrchestrator(ctx, orchestratorId, key);
     const before = await requireCard(ctx, cardId, 'write');
     if (before.teamId !== orchestrator.teamId) throw notFound('Card');
+    if (before.held) throw conflict('This card waits for a person to approve it.');
     const [after] = await ctx.db
       .update(cards)
       .set({ lane: 'starting', orchestratorId: orchestrator.id, updatedAt: new Date() })
-      .where(and(eq(cards.id, cardId), eq(cards.lane, 'requested')))
+      .where(and(eq(cards.id, cardId), eq(cards.lane, 'requested'), eq(cards.held, false)))
       .returning();
     if (!after) throw conflict('This card is no longer requested.');
     await recordMove(ctx, before, after, `Claimed card ${after.title}`);

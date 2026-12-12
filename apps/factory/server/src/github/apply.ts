@@ -169,6 +169,7 @@ async function newCard(w: Writer, a: Extract<Action, { do: 'card' }>): Promise<v
       sourceNumber: a.number,
       issueNumber: a.source === 'issue' ? a.number : null,
       lane: 'requested',
+      held: a.held,
     })
     .returning();
   await record(w, {

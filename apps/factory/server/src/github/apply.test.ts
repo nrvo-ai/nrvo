@@ -1,7 +1,7 @@
 // Routing applied to the database: cards, messages, lanes, the PR mirror and pr_check.
 
 import { readFileSync } from 'node:fs';
-import { changes, type JobRow, jobs, newId, scopeTopic, subscribe } from '@nrvo/kernel';
+import { type Actor, changes, type JobRow, jobs, newId, scopeTopic, subscribe } from '@nrvo/kernel';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import '../app.ts'; // configures the host (sign-up hooks)
@@ -9,7 +9,7 @@ import '../ops/index.ts';
 import { db, sqlClient } from '../db.ts';
 import { env } from '../env.ts';
 import { cards, installations, issueLinks, leads, messages, pulls, repos } from '../schema.ts';
-import { call, resetDb, signUp } from '../test/helpers.ts';
+import { call, codeOf, resetDb, signUp } from '../test/helpers.ts';
 import { useGitHub } from './api.ts';
 import { runGitHubEvent, runPrCheck } from './apply.ts';
 import { type FakeGitHub, fakeGitHub } from './fake.ts';
@@ -32,6 +32,7 @@ const event = (name: string, body: Payload) =>
 let gh: FakeGitHub;
 let teamId: string;
 let userId: string;
+let person: Actor;
 const REPO = '1001';
 
 /** Installation 42 claimed by team T with nrvo-ai/web; a lead on PR 7 when `withLead`. */
@@ -39,6 +40,7 @@ async function setup(withLead = true) {
   await resetDb();
   const actor = await signUp('t@example.com');
   userId = actor.user.id;
+  person = actor;
   const [team] = await call(actor, 'teams.list', {});
   teamId = team.id;
   await db
@@ -160,6 +162,29 @@ describe('applying routed events', () => {
     const [msg] = await db.select().from(messages);
     expect(msg).toMatchObject({ kind: 'new_request', state: 'held' });
     expect(heard).toEqual([]);
+  });
+
+  it('an outsider’s @agent card is held and cannot be claimed', async () => {
+    await setup(false);
+    await event(
+      'issues',
+      fx('issues', (p) => {
+        p.issue.author_association = 'NONE';
+      }),
+    );
+    const [card] = await db.select().from(cards);
+    expect(card).toMatchObject({ lane: 'requested', held: true });
+    const agent: Actor = { ...person, via: 'mcp', clientName: 'Test Agent' };
+    const orchestrator = await call(agent, 'orchestrator.register', { teamId, host: 'box' }, 'mcp');
+    expect(
+      await codeOf(call(agent, 'cards.claim', { ...orchestrator, cardId: card!.id }, 'mcp')),
+    ).toBe('conflict');
+    expect(await call(agent, 'cards.list', { teamId }, 'mcp')).toEqual([]);
+    expect(await codeOf(call(agent, 'cards.get', { cardId: card!.id }, 'mcp'))).toBe('not_found');
+    // People on the web board see it, marked held.
+    const board = await call(person, 'cards.list', { teamId });
+    expect(board).toMatchObject([{ id: card!.id, held: true }]);
+    expect(await call(person, 'cards.get', { cardId: card!.id })).toMatchObject({ held: true });
   });
 
   it('merged PR moves the card to merged', async () => {

@@ -127,6 +127,8 @@ export const cards = factory.table(
     sourceNumber: integer('source_number'),
     issueNumber: integer('issue_number'),
     lane: text('lane', { enum: CARD_LANES }).notNull().default('requested'),
+    /** An outsider's request: hidden from agents until a person approves it. */
+    held: boolean('held').notNull().default(false),
     prevLane: text('prev_lane', { enum: CARD_LANES }),
     blockedReason: text('blocked_reason'),
     orchestratorId: text('orchestrator_id').references(() => orchestrators.id, {
