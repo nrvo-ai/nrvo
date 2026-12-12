@@ -1,6 +1,6 @@
 // Agent keys, orchestrators and the card claim against real Postgres.
 
-import { newId } from '@nrvo/kernel';
+import { newId, sha256, teamMembers } from '@nrvo/kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';
 import './app.ts'; // configures the host (sign-up hooks)
@@ -126,11 +126,12 @@ describe('claiming and moving cards', () => {
     await db.insert(leads).values({
       id: leadId,
       teamId: s.teamId,
+      userId: s.actor.user.id,
       cardId: mine,
       feature: 'x',
       label: 'lead:x',
       branch: 'x',
-      keyHash: (await import('@nrvo/kernel')).sha256('fak_lead'),
+      keyHash: sha256('fak_lead'),
       host: 'box',
       tmuxSession: 's',
     });
@@ -152,6 +153,31 @@ describe('claiming and moving cards', () => {
         }),
       ),
     ).toBe('not_found');
+  });
+});
+
+describe('lead keys', () => {
+  it('a lead key works only for the user who registered it', async () => {
+    const s = await setup('i@example.com');
+    const card = await s.addCard('building');
+    const leadId = newId('lead');
+    await db.insert(leads).values({
+      id: leadId,
+      teamId: s.teamId,
+      userId: s.actor.user.id,
+      cardId: card,
+      feature: 'y',
+      label: 'lead:y',
+      branch: 'y',
+      keyHash: sha256('fak_other'),
+      host: 'box',
+      tmuxSession: 's',
+    });
+    const peer = await signUp('j@example.com');
+    await db.insert(teamMembers).values({ teamId: s.teamId, userId: peer.user.id, role: 'member' });
+    const input = { agent: { leadId, key: 'fak_other' }, cardId: card, lane: 'in_review' };
+    expect(await codeOf(call(peer, 'cards.move', input))).toBe('not_found');
+    expect(await codeOf(call(s.actor, 'cards.move', input))).toBe('ok');
   });
 });
 

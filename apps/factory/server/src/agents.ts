@@ -55,7 +55,12 @@ export async function requireLead(
     .innerJoin(cards, eq(cards.id, leads.cardId))
     .innerJoin(repos, eq(repos.id, cards.repoId))
     .where(and(eq(leads.id, leadId)));
-  if (!row || row.lead.state === 'retired' || !keyMatches(row.lead.keyHash, key))
+  if (
+    !row ||
+    row.lead.state === 'retired' ||
+    row.lead.userId !== ctx.actor.user.id ||
+    !keyMatches(row.lead.keyHash, key)
+  )
     throw notFound('Lead');
   await requireTeam(ctx, row.lead.teamId, 'write').catch(() => {
     throw notFound('Lead');
