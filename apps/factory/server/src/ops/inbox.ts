@@ -17,7 +17,7 @@ import { requireLead, requireOrchestrator } from '../agents.ts';
 import type { InboxMessage, MessageSummary } from '../contract.ts';
 import { db, type Tx } from '../db.ts';
 import { releaseCard } from '../github/apply.ts';
-import { cards, messages, orchestrators } from '../schema.ts';
+import { cards, leads, messages, orchestrators } from '../schema.ts';
 import { requireTeam } from '../scopes.ts';
 
 type MessageRow = typeof messages.$inferSelect;
@@ -52,8 +52,10 @@ const messageSummary = (m: MessageRow): MessageSummary => ({
 /** Checks the agent's key and says whose messages are its own: a lead's, or its team's orchestrator ones. */
 async function ownMessages(ctx: Ctx, agent: Agent) {
   if ('leadId' in agent) {
-    const { lead } = await requireLead(ctx, agent.leadId, agent.key);
-    return and(eq(messages.target, 'lead'), eq(messages.leadId, lead.id));
+    const { lead } = await requireLead(ctx, agent.leadId, agent.key, { allowRetired: true });
+    const own = and(eq(messages.target, 'lead'), eq(messages.leadId, lead.id));
+    // A removed lead may read only its stop.
+    return lead.state === 'retired' ? and(own, eq(messages.kind, 'stop')) : own;
   }
   const orchestrator = await requireOrchestrator(ctx, agent.orchestratorId, agent.key);
   return and(eq(messages.target, 'orchestrator'), eq(messages.teamId, orchestrator.teamId));
@@ -87,7 +89,13 @@ function watchInbox(agent: Agent, ms: number, signal?: AbortSignal): OpWatch<Inb
       return (async () => {
         const topic =
           'leadId' in agent
-            ? scopeTopic('lead', agent.leadId)
+            ? await db
+                .select({ state: leads.state })
+                .from(leads)
+                .where(eq(leads.id, agent.leadId))
+                .then(([l]) =>
+                  l && l.state !== 'retired' ? scopeTopic('lead', agent.leadId) : null,
+                )
             : await db
                 .select({ teamId: orchestrators.teamId })
                 .from(orchestrators)

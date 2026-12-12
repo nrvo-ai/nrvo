@@ -247,7 +247,7 @@ defineOp({
     'A person removes a lead from the board: the lead is retired and told to stop, and its card goes back to requested or is closed.',
   kind: 'write',
   surfaces: ['web'],
-  async run(ctx, { leadId, then }) {
+  async run(ctx, { leadId, moveCardTo }) {
     const [row] = await ctx.db
       .select({ lead: leads, card: cards, repo: repos })
       .from(leads)
@@ -285,9 +285,9 @@ defineOp({
     const [moved] = await ctx.db
       .update(cards)
       .set({
-        lane: then,
+        lane: moveCardTo,
         leadId: null,
-        orchestratorId: then === 'requested' ? null : card.orchestratorId,
+        orchestratorId: moveCardTo === 'requested' ? null : card.orchestratorId,
         prevLane: null,
         blockedReason: null,
         updatedAt: new Date(),
@@ -305,7 +305,12 @@ defineOp({
       before: null,
       after: snapshot(msg),
     });
-    await recordCard(ctx, card, moved!, `Card ${card.title} is ${then} after its lead was removed`);
+    await recordCard(
+      ctx,
+      card,
+      moved!,
+      `Card ${card.title} is ${moveCardTo} after its lead was removed`,
+    );
     ctx.publish(scopeTopic('lead', lead.id), {
       type: 'invalidate',
       entity: 'message',

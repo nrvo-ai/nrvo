@@ -44,11 +44,15 @@ export async function requireOrchestrator(
   return { ...row, lastSeenAt };
 }
 
-/** The active lead `leadId` when `key` is its key, with its card and repo; bumps lastSeenAt. */
+/**
+ * The active lead `leadId` when `key` is its key, with its card and repo; bumps lastSeenAt.
+ * `allowRetired` is for the inbox only, where a removed lead reads its stop message.
+ */
 export async function requireLead(
   ctx: Ctx,
   leadId: string,
   key: string,
+  opts: { allowRetired?: boolean } = {},
 ): Promise<{ lead: LeadRow; card: CardRow; repo: RepoRow }> {
   const [row] = await ctx.db
     .select({ lead: leads, card: cards, repo: repos })
@@ -58,7 +62,7 @@ export async function requireLead(
     .where(and(eq(leads.id, leadId)));
   if (
     !row ||
-    row.lead.state === 'retired' ||
+    (row.lead.state === 'retired' && !opts.allowRetired) ||
     row.lead.userId !== ctx.actor.user.id ||
     !keyMatches(row.lead.keyHash, key)
   )

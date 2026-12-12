@@ -119,8 +119,7 @@ export const factoryOpInputs = {
   'leads.deregister': z.object({ lead: z.object({ leadId: Id, key: Key }) }),
   'leads.remove': z.object({
     leadId: Id,
-    // biome-ignore lint/suspicious/noThenProperty: the op's agreed input name
-    then: z.enum(['requested', 'closed']).describe('Where the card goes next.'),
+    moveCardTo: z.enum(['requested', 'closed']).describe('Where the card goes next.'),
   }),
   'github.token': z.object({ lead: z.object({ leadId: Id, key: Key }) }),
 };

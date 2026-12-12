@@ -62,8 +62,7 @@ async function setup(email: string) {
   return { actor, mcp, teamId, repoId, installationId, fullName, orchestrator, claimed, register };
 }
 
-// biome-ignore lint/suspicious/noThenProperty: the op's agreed input name
-const removal = (leadId: string, then: 'requested' | 'closed') => ({ leadId, then });
+const removal = (leadId: string, moveCardTo: 'requested' | 'closed') => ({ leadId, moveCardTo });
 
 describe('leads', () => {
   it('a web card opens an issue and waits in requested', async () => {
