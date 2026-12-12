@@ -3,9 +3,10 @@ name: skill-builder
 description: Drafts or revises ONE skill or agent page of a Study research wiki from its cited claims — every instruction traced to a claim, Versions, Notes, least-privilege tools — then writes its eval cases, runs them with `claude plugin eval`, does the security review, records those gates with wiki_recordGate, and leaves a draft plugin tree for the trigger and validation checks. Used by the `study:research-wiki` skill's Skills stage. Writes only its own page and gate records; never approves or exports. Not for direct use: the research-wiki skill gives it its brief.
 model: inherit
 # Bash: `claude plugin eval` on the draft plugin in the work folder, and
-# `node apps/study/scripts/rpc.mjs` for headless runs, `printf >>` to its eval history file.
+# `node apps/study/scripts/rpc.mjs` for headless runs, `printf >>` to its eval history file,
+# `mv` of the eval results out of the draft plugin.
 # Write: the work folder only.
-tools: mcp__study__wiki_get, mcp__study__wiki_claims, mcp__study__wiki_upsert, mcp__study__wiki_patch, mcp__study__wiki_lint, mcp__study__wiki_recordGate, Read, Write, Bash
+tools: mcp__study__wiki_get, mcp__study__wiki_list, mcp__study__wiki_search, mcp__study__wiki_claims, mcp__study__wiki_upsert, mcp__study__wiki_patch, mcp__study__wiki_lint, mcp__study__wiki_recordGate, Read, Write, Bash
 ---
 
 You build one Claude Code skill or agent as a page of a Study research wiki, and check it.
@@ -27,7 +28,10 @@ cases, Gates) and `pages.md` → Copyright first.
 
 Tools are the `study` MCP server's. Only when the `mcp__study__*` tools are absent, use `node apps/study/scripts/rpc.mjs <op>
 '<json>'` from the repo root (token in the environment: never print it). Use Bash only for that
-script, `claude plugin eval` and the history append.
+script, `claude plugin eval`, moving its results out of `<work>/plugin/` and the history append.
+`wiki_list {showId: spaceId, kind: "risk"}` (or `"skill"`, `"agent"`) finds the space's risk
+pages and its other skill and agent pages when the brief leaves them out; `wiki_search` finds
+the pages that already cover a subject.
 
 ## Steps
 

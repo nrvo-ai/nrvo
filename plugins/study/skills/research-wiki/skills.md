@@ -38,8 +38,6 @@ description: <what it does and when to use it, in the words a user would say: "U
 allowed-tools: Read, Grep, Glob
 ---
 
-# <Title> [[<Practice>#claim-1]]
-
 ## Instructions
 - <one imperative instruction> [[<Practice>#claim-1]]
 - <…> [[<Pattern>#claim-3]]
@@ -66,6 +64,8 @@ allowed-tools: Read, Grep, Glob
 ```
 
 An agent page is the same with `tools:` (and optional `model`) in place of `allowed-tools`.
+Write no `#` title: lint needs every heading to end in a claim link, and validation flags a
+cited title; the frontmatter `name` and `description` name the skill.
 
 ## Eval cases
 
@@ -75,7 +75,7 @@ should-not-trigger cases (near-misses, not unrelated prompts). Keep them in the 
 `## Evals` (one line each, as above) and materialize them in the work folder for the run:
 
 ```
-<work>/plugin/.claude-plugin/plugin.json        {"name": "<space code>-draft", "version": "0.0.0"}
+<work>/plugin/.claude-plugin/plugin.json        {"name": "<space code, lower case>-draft", "version": "0.0.0"}
 <work>/plugin/skills/<name>/SKILL.md            the saved page body without Evals and Security review,
                                                 [[Page#claim-N]] rewritten to "(Page, claim N)" as export does
 <work>/plugin/evals/<case>/prompt.md            frontmatter: max_turns, allowed_tools, runs (3 for behaviour
@@ -94,7 +94,9 @@ claude plugin eval ./plugin --ablation none --json results.json
 The first run in a new folder asks to confirm trust, which blocks a non-interactive run: add
 `--trust-plugin` only when you wrote every file of the draft and it has no `hooks` or
 `mcpServers`. Check `claude plugin eval --help` if a flag is refused. Results land in
-`plugin/evals/results/<timestamp>/` (`aggregate-result.json`, `report.html`). Read failures
+`plugin/evals/results/<timestamp>/` (`aggregate-result.json`, `report.html`); after each run,
+move them out of the plugin tree (`mv plugin/evals/results results-<run>`, from the work
+folder) so `<work>/plugin/` holds only the plugin for validation. Read failures
 before changing anything: fix the skill when it is wrong, the case when it tests something no
 claim says. Never delete a failing case to pass.
 
