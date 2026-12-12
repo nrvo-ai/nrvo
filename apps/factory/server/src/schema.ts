@@ -94,6 +94,19 @@ export const repos = factory.table(
   ],
 );
 
+/** One pending "Install the GitHub App" round trip: who started it, for which team. Single use. */
+export const installStates = factory.table('install_states', {
+  state: text('state').primaryKey(),
+  teamId: text('team_id')
+    .notNull()
+    .references(() => teams.id, { onDelete: 'cascade' }),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: ts('expires_at').notNull(),
+  createdAt: created(),
+});
+
 export const orchestrators = factory.table(
   'orchestrators',
   {

@@ -57,6 +57,6 @@ export async function resetDb(): Promise<void> {
   await ensureDatabase();
   await runMigrations();
   await db.execute(
-    sql`truncate kernel.users, kernel.teams, kernel.jobs, kernel.changes, factory.personal_teams, factory.installations, factory.repos, factory.orchestrators, factory.cards, factory.leads, factory.messages, factory.issue_links, factory.pulls, factory.webhook_deliveries restart identity cascade`,
+    sql`truncate kernel.users, kernel.teams, kernel.jobs, kernel.changes, factory.personal_teams, factory.installations, factory.repos, factory.orchestrators, factory.cards, factory.leads, factory.messages, factory.issue_links, factory.pulls, factory.webhook_deliveries, factory.install_states restart identity cascade`,
   );
 }

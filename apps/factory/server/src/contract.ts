@@ -121,6 +121,9 @@ export const factoryOpInputs = {
     leadId: Id,
     moveCardTo: z.enum(['requested', 'closed']).describe('Where the card goes next.'),
   }),
+  'installations.start': z.object({ teamId: Id }),
+  'installations.list': z.object({ teamId: Id }),
+  'repos.list': z.object({ teamId: Id }),
   'github.token': z.object({ lead: z.object({ leadId: Id, key: Key }) }),
 };
 
@@ -249,6 +252,20 @@ export interface MessageSummary extends InboxMessage {
   answeredAt: string | null;
 }
 
+export interface InstallationSummary {
+  id: string;
+  accountLogin: string;
+  accountType: 'User' | 'Organization';
+  suspended: boolean;
+  claimedBy: string | null;
+}
+
+export interface RepoSummary {
+  id: string;
+  installationId: string;
+  fullName: string;
+}
+
 export interface FactoryOpOutputs {
   'me.get': {
     user: { id: string; email: string; name: string; isSuperadmin: boolean; status: string };
@@ -285,6 +302,9 @@ export interface FactoryOpOutputs {
   'leads.heartbeat': { ok: true };
   'leads.deregister': { ok: true };
   'leads.remove': { ok: true };
+  'installations.start': { installUrl: string };
+  'installations.list': InstallationSummary[];
+  'repos.list': RepoSummary[];
   'github.token': { token: string; expiresAt: string; repoFullName: string };
 }
 export type FactoryCompactOpOutputs = Record<never, never>;
