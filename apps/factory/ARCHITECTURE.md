@@ -41,15 +41,18 @@ GitHub ── POST /hooks/github ──► verify, dedupe, queue a github_event 
   else is held until an owner or admin approves (web only). The app's own comments are ignored.
 - **Per-agent keys.** Nrvo sees one identity per person, so each orchestrator and lead has its own
   key (stored hashed, shown once) that every agent op takes. A lead can read only its inbox and mint
-  a token only for its own repo. Keys work only for the person who registered them. It does not defend against another process on the same machine.
+  a token only for its own repo, and only while its team's installation still holds that repo and
+  is not suspended. Keys work only for the person who registered them. The key does not defend
+  against another process on the same machine, which can read it.
 - **Delivery is at-least-once.** `inbox.wait` returns pending and delivered-but-unacked messages and
   otherwise waits on the realtime bus; `inbox.ack` marks answered. A missed message stays visible.
 - **Agents act as the bot.** `github.token` mints a one-hour installation token restricted to the
   lead's repo; it is never stored or logged.
 - **Content is data.** Comment and issue text is stored and returned verbatim with its author and
   association, and the service never interprets it.
-- **Humans decide:** approving or dismissing held messages, creating cards, claiming installations,
-  retiring leads and changing team membership have no MCP surface. No op merges a PR or marks one ready.
+- **Humans decide:** approving or dismissing held messages, creating cards, moving a card by hand
+  (`cards.setLane`), claiming installations, retiring leads and changing team membership have no
+  MCP surface. No op merges a PR or marks one ready.
 
 ## Deliberately left out of the first version
 

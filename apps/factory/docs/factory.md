@@ -2,8 +2,8 @@
 
 Factory is the board service for an agent factory: GitHub issues and pull requests become cards,
 comments reach the right agent, and agents act on GitHub as a bot. This page is for running it on
-your machine. The design is the spec "Factory: the board service and GitHub App" (2026-12-12, agent-coordination repository)
-(in the agent-coordination repository); how the code is laid out is [../ARCHITECTURE.md](../ARCHITECTURE.md).
+your machine. The design is the spec "Factory: the board service and GitHub App" (2026-12-12, in
+the agent-coordination repository); how the code is laid out is [../ARCHITECTURE.md](../ARCHITECTURE.md).
 
 The orchestrator plugin (project 2, `agent-factory`) is not built yet. Until it is, the board, the
 hold queue and the MCP ops work, but nothing starts leads for you: you can drive the ops by hand
@@ -29,28 +29,30 @@ and `GOOGLE_CLIENT_SECRET`. New accounts wait for a superadmin (`SUPERADMIN_EMAI
 
 The seed creates a team "Factory dev" owned by that email: a fake claimed installation and repo,
 one card in each lane (two with leads), and one held message. Run it as often as you like; it only
-adds what is missing. Its leads have keys nobody holds, so no agent can act as them.
+adds what is missing. Its leads have keys nobody holds, so no agent can act as them. The seed is
+single-team: its installation, repo and cards have fixed ids, so seeding a second email gives that
+person an empty "Factory dev" team. Seed one person per database.
 
 ## Settings
 
 All in `.env.factory` at the repo root (see `.env.example`).
 
-| Variable                                            | What                                                                                                              |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `FACTORY_DATABASE_URL`                              | Required. Factory's own database (never `DATABASE_URL`, which is AutoLogger's).                                   |
-| `FACTORY_PORT`                                      | API port, default 8791.                                                                                           |
-| `FACTORY_PUBLIC_URL`                                | The origin people use: sign-in redirects, OAuth issuer, MCP. Default http://localhost:5184 in dev.                |
-| `FACTORY_REQUIRE_APPROVAL`                          | `0` opens sign-up; default 1.                                                                                     |
-| `FACTORY_WORKER_CONCURRENCY`                        | Jobs the worker runs at once, default 2.                                                                          |
-| `GITHUB_APP_ID`                                     | The GitHub App's id.                                                                                              |
-| `GITHUB_APP_SLUG`                                   | Required for installs: the name in `github.com/apps/<slug>`. Without it the Setup screen cannot start an install. |
-| `GITHUB_APP_PRIVATE_KEY_PATH`                       | Path to the App's private key (`.pem`). Never commit it.                                                          |
-| `GITHUB_WEBHOOK_SECRET`                             | The secret you set on the App; every delivery is checked against it.                                              |
-| `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` | The App's OAuth credentials, used to check who finishes an install.                                               |
-| `GITHUB_API_URL`                                    | Default https://api.github.com.                                                                                   |
+| Variable                                            | What                                                                                                                                    |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `FACTORY_DATABASE_URL`                              | Required. Factory's own database (never `DATABASE_URL`, which is AutoLogger's).                                                         |
+| `FACTORY_PORT`                                      | API port, default 8791.                                                                                                                 |
+| `FACTORY_PUBLIC_URL`                                | The origin people use: sign-in redirects, OAuth issuer, MCP. Default http://localhost:5184 in dev.                                      |
+| `FACTORY_REQUIRE_APPROVAL`                          | `0` opens sign-up; default 1.                                                                                                           |
+| `FACTORY_WORKER_CONCURRENCY`                        | Jobs the worker runs at once, default 2.                                                                                                |
+| `GITHUB_APP_ID`                                     | The GitHub App's id.                                                                                                                    |
+| `GITHUB_APP_SLUG`                                   | Required: the name in `github.com/apps/<slug>`. Installs start from it and the App's own comments (`<slug>[bot]`) are recognised by it. |
+| `GITHUB_APP_PRIVATE_KEY_PATH`                       | Path to the App's private key (`.pem`). Never commit it.                                                                                |
+| `GITHUB_WEBHOOK_SECRET`                             | The secret you set on the App; every delivery is checked against it.                                                                    |
+| `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` | The App's OAuth credentials, used to check who finishes an install.                                                                     |
+| `GITHUB_API_URL`                                    | Default https://api.github.com.                                                                                                         |
 
-Without the App id, key and webhook secret the service still runs (the board, seed and ops work);
-GitHub features report that GitHub is not configured.
+Without the App id, slug, key and webhook secret the service still runs (the board, seed and ops
+work); GitHub features report that GitHub is not configured.
 
 ## Register a GitHub App for development
 
@@ -63,9 +65,15 @@ own): Settings, Developer settings, GitHub Apps, New GitHub App.
   (http://localhost:5184 in dev; the Vite proxy forwards it to the API). Turn on **Request user
   authorization (OAuth) during installation**, and set the App's **Callback URL** to the same
   `<public>/github/setup`. GitHub then sends the installer back with a one-time code, and Factory
-  uses it to confirm that this GitHub user can administer the installation.
+  uses it to confirm that this GitHub user can administer the installation. With that option on,
+  GitHub sends the installer to the **Callback URL** (not the Setup URL), so the Callback URL must
+  be `<public>/github/setup`. Before relying on it, install once on your dev App and check that the
+  redirect still carries Factory's `state` parameter: the claim is refused without it.
 - **Repository permissions**: Contents read and write, Pull requests read and write, Issues read
   and write, Checks read, Metadata read.
+- **Organization permissions**: Members read. The claim calls `GET /user/memberships/orgs/{org}`
+  with the installer's token to confirm they administer an organization account; without it an
+  organization install cannot be claimed.
 - **Subscribe to events**: Issues, Issue comment, Pull request, Pull request review, Pull request
   review comment, Check suite, Push, Installation, Installation repositories (the last two arrive
   without a subscription but list them anyway).
@@ -109,12 +117,37 @@ claims it from Setup.
 
 ## Who may do what
 
+- Setup lists the team's members and invites. Owners and admins invite by email, change a member
+  between admin and member, and remove members (only the owner changes or removes admins). An
+  invite does not let in an account still waiting for a superadmin's approval.
+- On the board, owners and admins can move any card to Requested, Building, In review, Blocked or
+  Closed (`cards.setLane`), and retire a card's lead, sending the card back to Requested or closing
+  it. A merged or closed card cannot go back to Requested by retiring its lead.
+- Undo (`changes.revert`) restores cards and messages. Lead, installation and orchestrator changes
+  cannot be undone, and a change GitHub or the service made needs an owner or admin.
+
 - Owners and admins (kernel team roles) approve or dismiss held messages, claim installations and
   retire leads. Members create cards and run an orchestrator, and see the board.
 - A message from an `OWNER`, `MEMBER` or `COLLABORATOR` goes straight to its agent. Anyone else's is
   **held** and shows on the Held screen; approving it releases it, dismissing it drops it. Approving
   has no MCP surface, so an agent can never release its own held messages.
 - The trigger word is `@agent` (any case, whole word).
+
+## Known limits
+
+- **Card text can be an outsider's even when the card is not held.** A card made from an
+  outsider's issue is held; when a member's `@agent` on it releases it, its title and body are still
+  the outsider's words. Agents treat every card title, card body and message as data.
+- **`@agent` in the body of a newly opened pull request is not routed.** Ask in a comment on the
+  pull request instead.
+- **Events between install and claim are skipped.** Deliveries for an installation no team has
+  claimed yet are dropped (only installation events are kept); re-mention `@agent` after claiming.
+- **Other bots' comments on a lead's pull request land in Held.** Their author association is not
+  OWNER, MEMBER or COLLABORATOR, so a person approves or dismisses them.
+- **The orchestrator cannot reply on GitHub yet.** `github.token` is for leads, so a `[fork]`
+  request (an `@agent` on a pull request from a fork, which Factory cannot adopt) or a mention on a
+  card that has no lead yet cannot be answered on GitHub by the orchestrator. Project 2
+  (`agent-factory`) adds a reply path.
 
 ## Agents
 
