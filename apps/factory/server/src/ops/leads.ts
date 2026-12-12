@@ -12,7 +12,7 @@ import {
   scopeTopic,
   snapshot,
 } from '@nrvo/kernel';
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import {
   type LeadRow,
   newAgentKey,
@@ -156,18 +156,33 @@ defineOp({
         lastSeenAt: now,
       })
       .returning();
+    // Adopting an existing pull request skips straight to building, as attachPr would.
     const [after] = await ctx.db
       .update(cards)
-      .set({ leadId: id, orchestratorId: orchestrator.id, updatedAt: now })
-      .where(and(eq(cards.id, card.id), eq(cards.lane, 'starting')))
+      .set({
+        leadId: id,
+        orchestratorId: orchestrator.id,
+        ...(input.prNumber != null ? { lane: 'building' as const } : {}),
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(cards.id, card.id),
+          eq(cards.lane, 'starting'),
+          isNull(cards.leadId),
+          eq(cards.orchestratorId, orchestrator.id),
+        ),
+      )
       .returning();
+    // The transaction rolls back the lead insert.
+    if (!after) throw conflict('This card was taken or moved meanwhile; read it again.');
     if (card.issueNumber != null)
       await ctx.db
         .insert(issueLinks)
         .values({ leadId: id, repoId: repo.id, issueNumber: card.issueNumber })
         .onConflictDoNothing();
     await recordLead(ctx, null, lead!, `Registered lead ${label}`);
-    await recordCard(ctx, card, after!, `Lead ${label} took card ${card.title}`);
+    await recordCard(ctx, card, after, `Lead ${label} took card ${card.title}`);
     return { leadId: id, key, label };
   },
 });
@@ -316,6 +331,41 @@ defineOp({
       entity: 'message',
       id: msg!.id,
     });
+    if (moveCardTo === 'requested') {
+      // So a waiting orchestrator notices the requeued card.
+      const [request] = await ctx.db
+        .insert(messages)
+        .values({
+          id: newId('msg'),
+          teamId: lead.teamId,
+          target: 'orchestrator',
+          cardId: card.id,
+          kind: 'new_request',
+          state: 'pending',
+          repoFullName: repo.fullName,
+          number: card.sourceNumber ?? card.issueNumber ?? 0,
+          url: '',
+          authorLogin: ctx.actor.user.name,
+          authorAssociation: 'MEMBER',
+          body: `${card.title}\n\n${card.body}`.trim(),
+        })
+        .returning();
+      await ctx.record({
+        entity: 'message',
+        entityId: request!.id,
+        kind: 'create',
+        summary: `Requeued request: ${card.title}`,
+        showId: lead.teamId,
+        teamId: lead.teamId,
+        before: null,
+        after: snapshot(request),
+      });
+      ctx.publish(scopeTopic('orchestrator', lead.teamId), {
+        type: 'invalidate',
+        entity: 'message',
+        id: request!.id,
+      });
+    }
     return { ok: true as const };
   },
 });

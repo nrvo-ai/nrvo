@@ -99,7 +99,8 @@ describe('leads', () => {
       await codeOf(
         call(s.mcp, 'cards.create', { teamId: s.teamId, repoId: s.repoId, title: 'x' }, 'mcp'),
       ),
-    ).not.toBe('ok');
+    ).toBe('not_found');
+    expect(gh.calls.filter((c) => c.method === 'createIssue')).toHaveLength(1); // the web call only
   });
 
   it('register → attachPr moves starting → building and labels the PR', async () => {
@@ -174,7 +175,7 @@ describe('leads', () => {
       s.fullName,
     ]);
     expect(await codeOf(call(other.mcp, 'github.token', { lead: agent }, 'mcp'))).toBe('not_found');
-    expect(await codeOf(call(s.actor, 'github.token', { lead: agent }, 'web'))).not.toBe('ok');
+    expect(await codeOf(call(s.actor, 'github.token', { lead: agent }, 'web'))).toBe('not_found');
     await db.update(leads).set({ state: 'parked' }).where(eq(leads.id, lead.leadId));
     expect(await codeOf(call(s.mcp, 'github.token', { lead: agent }, 'mcp'))).toBe('not_found');
   });
@@ -183,9 +184,10 @@ describe('leads', () => {
     const s = await setup('g@example.com');
     const cardId = await s.claimed();
     const lead = await s.register(cardId);
+    const agent = { leadId: lead.leadId, key: lead.key };
     expect(
       await codeOf(call(s.mcp, 'leads.remove', removal(lead.leadId, 'requested'), 'mcp')),
-    ).not.toBe('ok');
+    ).toBe('not_found');
     expect(await call(s.actor, 'leads.remove', removal(lead.leadId, 'requested'))).toEqual({
       ok: true,
     });
@@ -198,8 +200,83 @@ describe('leads', () => {
       .from(messages)
       .where(and(eq(messages.leadId, lead.leadId), eq(messages.kind, 'stop')));
     expect(stop).toMatchObject({ target: 'lead', state: 'pending' });
+    // The orchestrator hears about the requeued card.
+    const requests = await db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.cardId, cardId), eq(messages.kind, 'new_request')));
+    expect(requests).toMatchObject([{ target: 'orchestrator', state: 'pending' }]);
+
+    // A message of another kind for the removed lead stays invisible to it.
+    await db.insert(messages).values({
+      id: newId('msg'),
+      teamId: s.teamId,
+      target: 'lead',
+      leadId: lead.leadId,
+      cardId,
+      kind: 'comment',
+      state: 'pending',
+      repoFullName: s.fullName,
+      number: 1,
+      url: '',
+      authorLogin: 'x',
+      authorAssociation: 'MEMBER',
+    });
+    const started = Date.now();
+    const inbox = await call(s.actor, 'inbox.wait', { agent, waitSec: 5 });
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(inbox.map((m: { id: string; kind: string }) => [m.id, m.kind])).toEqual([
+      [stop!.id, 'stop'],
+    ]);
+    expect(await call(s.actor, 'inbox.ack', { agent, messageId: stop!.id })).toEqual({ ok: true });
+    const waited = Date.now();
+    expect(await call(s.actor, 'inbox.wait', { agent, waitSec: 5 })).toEqual([]);
+    expect(Date.now() - waited).toBeLessThan(2000);
+    for (const [op, input] of [
+      ['leads.heartbeat', { lead: agent }],
+      ['leads.attachPr', { lead: agent, prNumber: 3 }],
+    ] as const)
+      expect(await codeOf(call(s.actor, op, input))).toBe('not_found');
+    expect(await codeOf(call(s.mcp, 'github.token', { lead: agent }, 'mcp'))).toBe('not_found');
     expect(await codeOf(call(s.actor, 'leads.remove', removal(lead.leadId, 'closed')))).toBe(
       'not_found',
     );
+  });
+
+  it('closing instead of requeueing sends no new request', async () => {
+    const s = await setup('h@example.com');
+    const cardId = await s.claimed();
+    const lead = await s.register(cardId);
+    await call(s.actor, 'leads.remove', removal(lead.leadId, 'closed'));
+    const requests = await db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.cardId, cardId), eq(messages.kind, 'new_request')));
+    expect(requests).toHaveLength(0);
+  });
+
+  it('two registrations of one card: one wins, one conflicts, one active lead', async () => {
+    const s = await setup('i@example.com');
+    const cardId = await s.claimed();
+    const results = await Promise.all([
+      codeOf(s.register(cardId, { feature: 'one' })),
+      codeOf(s.register(cardId, { feature: 'two' })),
+    ]);
+    expect(results.sort()).toEqual(['conflict', 'ok']);
+    const active = await db
+      .select()
+      .from(leads)
+      .where(and(eq(leads.cardId, cardId), eq(leads.state, 'active')));
+    expect(active).toHaveLength(1);
+    const [card] = await db.select().from(cards).where(eq(cards.id, cardId));
+    expect(card!.leadId).toBe(active[0]!.id);
+  });
+
+  it('adopting a pull request moves the card straight to building', async () => {
+    const s = await setup('j@example.com');
+    const cardId = await s.claimed({ source: 'pr', sourceNumber: 4 });
+    await s.register(cardId, { prNumber: 4 });
+    const [card] = await db.select().from(cards).where(eq(cards.id, cardId));
+    expect(card!.lane).toBe('building');
   });
 });
