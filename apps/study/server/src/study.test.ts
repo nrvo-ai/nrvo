@@ -9,7 +9,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configureDocuments } from '@nrvo/documents';
-import { createAuthSession, mcpTools, upsertUser } from '@nrvo/host';
+import { appJwt, createAuthSession, mcpTools, upsertUser } from '@nrvo/host';
 import { type Actor, claimJob, executeOp, type Surface } from '@nrvo/kernel';
 import { sql } from 'drizzle-orm';
 import postgres from 'postgres';
@@ -22,7 +22,7 @@ import {
 } from '../../../../packages/documents/test/server.ts';
 import { createApp } from './app.ts';
 import { db, sqlClient } from './db.ts';
-import { appJwt, tokenEnv } from './github.ts';
+import { tokenEnv } from './github.ts';
 import { studyDocumentsHost } from './hosts.ts';
 import { runMigrations } from './migrate.ts';
 import { codeFrom } from './ops/study.ts';

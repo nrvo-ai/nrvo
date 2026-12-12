@@ -7,6 +7,7 @@
 
 export * from './auth.ts';
 export * from './config.ts';
+export * from './github.ts';
 export * from './mcp.ts';
 export * from './mcpConfig.ts';
 export * from './oauth.ts';
