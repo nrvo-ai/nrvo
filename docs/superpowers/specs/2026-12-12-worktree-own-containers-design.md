@@ -5,8 +5,8 @@ Status: approved approach (option 1); builder check done; legacy cleanup by hand
 ## Why
 
 Feature leads (`nrvo-dev:feature-lead`) build each feature in a git worktree with its own dev
-stack (`plugins/nrvo-dev/scripts/stack.mjs`). Today that stack's data lives *inside the user's own
-dev containers*: the worktree database `wt_<name>` and the fixture templates `nrvo_fixture_<key>`
+stack (`plugins/nrvo-dev/scripts/stack.mjs`). Today that stack's data lives _inside the user's own
+dev containers_: the worktree database `wt_<name>` and the fixture templates `nrvo_fixture_<key>`
 in `autologger-postgres-1` / `study-postgres-1`, buckets `wt-<name>` in the user's SeaweedFS, and
 the test databases `wt_<name>_test(_study)` always in AutoLogger's Postgres.
 
