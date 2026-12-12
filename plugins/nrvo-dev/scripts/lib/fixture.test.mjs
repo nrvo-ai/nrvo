@@ -171,6 +171,23 @@ test('the build runs in its own compose project and removes it', async () => {
   assert.ok(wtCalls[2].args.includes('--force'));
 });
 
+test('a build checks Docker first: with Docker down it fails before any git or docker work', async () => {
+  const { root } = tempRepo();
+  const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));
+  const docker = fakeDocker({
+    fail: (cmd) => cmd === 'docker' && new Error('Cannot connect to the Docker daemon\nat unix'),
+  });
+  allCalls.push(docker.calls);
+  await assert.rejects(
+    ensureFixture(root, 'study', { dataDir, ref: 'HEAD', run: docker.run, s3For: () => fakeS3() }),
+    /^Error: Docker is not running: Cannot connect to the Docker daemon$/,
+  );
+  assert.deepEqual(
+    docker.calls.map((c) => `${c.cmd} ${c.args[0]}`),
+    ['docker info'],
+  );
+});
+
 test('a failing seed still removes the build project and leaves no done', async () => {
   const { root } = tempRepo();
   const dataDir = mkdtempSync(join(tmpdir(), 'nrvo-data-'));

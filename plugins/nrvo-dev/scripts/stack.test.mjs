@@ -14,7 +14,7 @@ import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { assertNoUserContainers, fakeDocker, fakeS3, stackContainer } from './lib/docker-stub.mjs';
 import { isAlive, killTree } from './lib/processes.mjs';
-import { portsOf } from './lib/resources.mjs';
+import { portsOf, projectName } from './lib/resources.mjs';
 import { readSettings, worktreeSettingsPath, writeSettings } from './lib/settings.mjs';
 import { main } from './stack.mjs';
 
@@ -44,6 +44,9 @@ function finishedLongAgo(wt) {
   const old = new Date(Date.now() - 30 * 60_000);
   utimesSync(worktreeSettingsPath(wt), old, old);
 }
+
+// the compose project of the worktree `name` at `wt`
+const P = (wt, name = basename(wt)) => projectName(name, wt);
 
 const allCalls = []; // every test's docker stub calls, checked by the last test
 
@@ -125,16 +128,17 @@ test('down refuses (exit 3, nothing run) when a project container is labelled fo
     writeSettings(worktreeSettingsPath(wt), {
       stack: 'up',
       apps: ['study'],
-      project: 'nrvo-wt-agent-t1',
+      project: P(wt),
       pids: { 'study-server': live },
     });
     const { deps, calls } = stubs(
       { cwd: wt },
       {
         containers: [
-          stackContainer('nrvo-wt-agent-t1', 'postgres', { worktree: 'agent-t1', path: wt }),
-          stackContainer('nrvo-wt-agent-t1', 's3', {
+          stackContainer(P(wt), 'postgres', { worktree: 'agent-t1', path: wt, repo: root }),
+          stackContainer(P(wt), 's3', {
             worktree: 'agent-t1',
+            repo: root,
             path: join(root, 'elsewhere'),
           }),
         ],
@@ -155,7 +159,7 @@ test('down refuses a recorded pid that does not run in the worktree', async () =
     writeSettings(worktreeSettingsPath(wt), {
       stack: 'up',
       apps: ['autologger'],
-      project: 'nrvo-wt-agent-t1',
+      project: P(wt),
       pids: { 'autologger-server': stranger },
     });
     const { deps, calls } = stubs({ cwd: wt });
@@ -183,7 +187,7 @@ test('down only kills recorded pids and removes the project with its volumes', a
         status: 'working',
         stack: 'up',
         apps: ['autologger'],
-        project: 'nrvo-wt-agent-t1',
+        project: P(wt),
         pids: { 'autologger-server': recorded },
       },
       '# Brief\n',
@@ -192,15 +196,16 @@ test('down only kills recorded pids and removes the project with its volumes', a
       { cwd: wt },
       {
         containers: ['postgres', 's3'].map((svc) =>
-          stackContainer('nrvo-wt-agent-t1', svc, { worktree: 'agent-t1', path: wt }),
+          stackContainer(P(wt), svc, { worktree: 'agent-t1', path: wt, repo: root }),
         ),
         volumes: [
           {
-            name: 'nrvo-wt-agent-t1_pgdata',
-            project: 'nrvo-wt-agent-t1',
+            name: `${P(wt)}_pgdata`,
+            project: P(wt),
             role: 'stack',
             worktree: 'agent-t1',
             path: wt,
+            repo: root,
           },
         ],
       },
@@ -213,7 +218,7 @@ test('down only kills recorded pids and removes the project with its volumes', a
     assert.equal(isAlive(recorded), false);
     assert.ok(isAlive(other));
     const [downCall] = docker.compose('down');
-    assert.equal(downCall.args[2], 'nrvo-wt-agent-t1');
+    assert.equal(downCall.args[2], P(wt));
     assert.ok(downCall.args.includes('-v'));
     assert.equal(docker.state.containers.length, 0);
     assert.equal(docker.state.volumes.length, 0);
@@ -229,7 +234,7 @@ test('down only kills recorded pids and removes the project with its volumes', a
   }
 });
 
-test('down on a stack of the previous version warns, kills its processes, frees the block and runs no docker', async () => {
+test('down on a stack of the previous version warns, kills its processes, frees the block and changes nothing in docker', async () => {
   const { root, wt } = tempRepo();
   const recorded = sleeper(wt);
   try {
@@ -249,7 +254,8 @@ test('down on a stack of the previous version warns, kills its processes, frees 
       err.join(''),
       /previous nrvo-dev version.*nothing in the user's containers was touched/,
     );
-    assert.equal(calls.filter((c) => c.cmd === 'docker').length, 0);
+    // only reads: it looks for the worktree's own project, finds none and removes nothing
+    assert.equal(changes(calls).filter((c) => c.cmd === 'docker').length, 0);
     assert.equal(isAlive(recorded), false);
     assert.deepEqual(
       readSettings(join(root, '.claude', 'nrvo-dev.local.md')).data.allocations ?? {},
@@ -262,6 +268,7 @@ test('down on a stack of the previous version warns, kills its processes, frees 
 });
 
 const PORTS = portsOf(20000);
+const MARKER = '.nrvo-fixture-complete';
 
 // A cached fixture folder: dump.pgc and one object.
 function fixtureDirIn(root) {
@@ -314,25 +321,22 @@ test('up creates the project, restores the fixture and starts the apps with an e
     r.deps,
   );
   assert.equal(code, 0, r.err.join(''));
-  assert.equal(
-    recordedFirst.project,
-    'nrvo-wt-agent-t1',
-    'recorded before the first compose command',
-  );
+  assert.equal(recordedFirst.project, P(wt), 'recorded before the first compose command');
   assert.equal(recordedFirst.stack, 'creating');
   // compose: our project, the plugin's compose file, the worktree's labels and ports
   const [upCall] = r.docker.compose('up');
-  assert.equal(upCall.args[2], 'nrvo-wt-agent-t1');
+  assert.equal(upCall.args[2], P(wt));
   assert.ok(upCall.args[4].endsWith('/plugins/nrvo-dev/scripts/stack.compose.yaml'));
   assert.equal(upCall.opts.env.NRVO_OWNER_LABEL, 'nrvo.dev.worktree=agent-t1');
   assert.equal(upCall.opts.env.NRVO_DETAIL_LABEL, `nrvo.dev.path=${wt}`);
+  assert.equal(upCall.opts.env.NRVO_REPO_LABEL, `nrvo.dev.repo=${root}`);
   assert.equal(upCall.opts.env.NRVO_PG_PORT, '20004');
   assert.equal(upCall.opts.env.NRVO_S3_PORT, '20005');
   // database restored under a temporary name, then renamed
   const restore = r.docker.exec('pg_restore')[0];
   assert.ok(restore.args.includes('wt_agent_t1_autologger_restoring'));
   assert.equal(restore.opts.stdinFile, join(r.fixtureDir, 'dump.pgc'));
-  const dbs = r.docker.state.dbs['nrvo-wt-agent-t1'];
+  const dbs = r.docker.state.dbs[P(wt)];
   assert.ok(dbs.has('wt_agent_t1_autologger'));
   assert.ok(dbs.has('wt_agent_t1_test'));
   assert.ok(!dbs.has('wt_agent_t1_autologger_restoring'));
@@ -341,6 +345,7 @@ test('up creates the project, restores the fixture and starts the apps with an e
     [
       ['create', 'wt-agent-t1-autologger'],
       ['put', 'wt-agent-t1-autologger', 'shows/a.txt'],
+      ['put', 'wt-agent-t1-autologger', MARKER],
     ],
   );
   // processes
@@ -372,7 +377,7 @@ test('up creates the project, restores the fixture and starts the apps with an e
   // settings
   const s = readSettings(worktreeSettingsPath(wt)).data;
   assert.equal(s.stack, 'up');
-  assert.equal(s.project, 'nrvo-wt-agent-t1');
+  assert.equal(s.project, P(wt));
   assert.deepEqual(s.dbs, { autologger: 'wt_agent_t1_autologger' });
   assert.deepEqual(s.buckets, { autologger: 'wt-agent-t1-autologger' });
   assert.equal(s.db, undefined);
@@ -386,9 +391,9 @@ test('up creates the project, restores the fixture and starts the apps with an e
   assert.deepEqual(Object.keys(json), SUMMARY_KEYS);
   assert.equal(json.test_database_url, 'postgres://nrvo:nrvo@127.0.0.1:20004/wt_agent_t1_test');
   assert.deepEqual(json.test_db, { name: 'wt_agent_t1_test' });
-  assert.equal(json.project, 'nrvo-wt-agent-t1');
+  assert.equal(json.project, P(wt));
   assert.deepEqual(json.containers.postgres, {
-    name: 'nrvo-wt-agent-t1-postgres-1',
+    name: `${P(wt)}-postgres-1`,
     id: json.containers.postgres.id,
     state: 'running',
   });
@@ -430,7 +435,7 @@ const SUMMARY_KEYS = [
 
 test('up again repairs: stopped s3 restarted, existing database and bucket kept, a missing one restored, dead processes restarted', async () => {
   const { root, wt } = tempRepo();
-  const project = 'nrvo-wt-agent-t1';
+  const project = P(wt);
   writeSettings(worktreeSettingsPath(wt), {
     stack: 'up',
     apps: ['autologger', 'study'],
@@ -455,13 +460,24 @@ test('up again repairs: stopped s3 restarted, existing database and bucket kept,
     },
     {
       containers: [
-        stackContainer(project, 'postgres', { worktree: 'agent-t1', path: wt }),
-        stackContainer(project, 's3', { worktree: 'agent-t1', path: wt, state: 'exited' }),
+        stackContainer(project, 'postgres', { worktree: 'agent-t1', path: wt, repo: root }),
+        stackContainer(project, 's3', {
+          worktree: 'agent-t1',
+          path: wt,
+          repo: root,
+          state: 'exited',
+        }),
       ],
       dbs: { [project]: ['postgres', 'wt_agent_t1_autologger', 'wt_agent_t1_test'] },
     },
   );
-  r.s3.store.set('wt-agent-t1-autologger', new Map([['mine', Buffer.from('lead data')]]));
+  r.s3.store.set(
+    'wt-agent-t1-autologger',
+    new Map([
+      ['mine', Buffer.from('lead data')],
+      [MARKER, Buffer.from('')],
+    ]),
+  );
   const code = await main(
     ['up', '--apps', 'autologger,study', '--data-dir', join(root, 'data'), '--json'],
     r.deps,
@@ -485,7 +501,7 @@ test('up again repairs: stopped s3 restarted, existing database and bucket kept,
   );
   assert.deepEqual(
     [...r.s3.store.get('wt-agent-t1-autologger').keys()],
-    ['mine'],
+    ['mine', MARKER],
     'bucket kept as is',
   );
   assert.ok(r.s3.store.get('wt-agent-t1-study').has('shows/a.txt'), 'missing bucket filled');
@@ -510,7 +526,7 @@ test('up refuses (exit 3) a project whose containers are labelled for another wo
     {},
     {
       containers: [
-        stackContainer('nrvo-wt-agent-t1', 'postgres', {
+        stackContainer(P(wt), 'postgres', {
           worktree: 'agent-other',
           path: '/w/agent-other',
         }),
@@ -543,19 +559,128 @@ test('up exits 5, tails the container logs and removes a new project when compos
   assert.equal(readSettings(worktreeSettingsPath(wt)).data.stack, 'failed');
 });
 
-test('up exits 5 when Docker is unavailable', async () => {
+test('up and fixture check Docker first: exit 5 "Docker is not running", before any fixture build', async () => {
   const { root, wt } = tempRepo();
+  const docker = {
+    fail: (cmd) =>
+      cmd === 'docker' &&
+      new Error('Cannot connect to the Docker daemon\nat unix:///var/run/docker.sock'),
+  };
+  let fixtures = 0;
+  let allocated = 0;
   const r = upStubs(
     root,
     wt,
-    {},
     {
-      fail: (cmd) => cmd === 'docker' && new Error('Cannot connect to the Docker daemon'),
+      ensureFixture: async () => {
+        fixtures++;
+        throw new Error('a long build');
+      },
+      allocateBlock: async () => {
+        allocated++;
+        return PORTS;
+      },
     },
+    docker,
   );
   assert.equal(await main(['up', '--apps', 'study', '--data-dir', join(root, 'd')], r.deps), 5);
-  assert.match(r.err.join(''), /Cannot connect to the Docker daemon/);
-  assert.equal(readSettings(worktreeSettingsPath(wt)).data.stack, 'failed');
+  assert.match(r.err.join(''), /^Docker is not running: Cannot connect to the Docker daemon\n$/);
+  assert.deepEqual([fixtures, allocated], [0, 0]);
+  assert.deepEqual(
+    r.calls.map((c) => `${c.cmd} ${c.args[0]}`),
+    ['docker info'],
+  );
+  assert.equal(existsSync(worktreeSettingsPath(wt)), false, 'nothing recorded');
+  const f = upStubs(root, wt, { ensureFixture: r.deps.ensureFixture }, docker);
+  assert.equal(await main(['fixture', '--data-dir', join(root, 'd')], f.deps), 5);
+  assert.match(f.err.join(''), /^Docker is not running: Cannot connect to the Docker daemon\n$/);
+  assert.equal(fixtures, 0);
+});
+
+test('up fills a bucket left incomplete by an interrupted upload, and marks it complete', async () => {
+  const { root, wt } = tempRepo();
+  let interrupt = true;
+  const r = upStubs(root, wt);
+  writeFileSync(join(r.fixtureDir, 'objects', 'shows', 'b.txt'), 'obj b');
+  const put = r.s3.put;
+  r.s3.put = async (b, k, body) => {
+    if (interrupt && k === 'shows/b.txt') throw new Error('connection reset');
+    return put(b, k, body);
+  };
+  const args = ['up', '--apps', 'autologger', '--data-dir', join(root, 'd')];
+  assert.equal(await main(args, r.deps), 1);
+  assert.match(r.err.join(''), /connection reset/);
+  const bucket = r.s3.store.get('wt-agent-t1-autologger');
+  assert.ok(bucket, 'the bucket was created');
+  assert.equal(bucket.has(MARKER), false, 'not marked complete');
+  assert.equal(bucket.has('shows/b.txt'), false);
+  interrupt = false;
+  r.s3.ops.length = 0;
+  assert.equal(await main(args, r.deps), 0, r.err.join(''));
+  assert.deepEqual(
+    [...bucket.keys()].sort(),
+    [MARKER, 'shows/a.txt', 'shows/b.txt'].sort(),
+    'every object put again, then the marker',
+  );
+  assert.deepEqual(r.s3.ops.filter((o) => o[0] === 'put' && o[1] !== 'nrvo-ready').at(-1), [
+    'put',
+    'wt-agent-t1-autologger',
+    MARKER,
+  ]);
+  // a third up finds the marker and puts nothing
+  r.s3.ops.length = 0;
+  assert.equal(await main(args, r.deps), 0);
+  assert.deepEqual(
+    r.s3.ops.filter((o) => o[1] === 'wt-agent-t1-autologger'),
+    [],
+  );
+});
+
+test('up keeps the nrvo-dev 4.0 keys under legacy, says where they are, and down leaves them', async () => {
+  const { root, wt } = tempRepo();
+  writeSettings(
+    worktreeSettingsPath(wt),
+    {
+      feature: 'f',
+      stack: 'down',
+      apps: ['autologger'],
+      db: 'wt_agent_t1',
+      bucket: 'wt-agent-t1',
+      storage: { autologger: true, study: false },
+      pids: {},
+    },
+    '# Brief\n',
+  );
+  const r = upStubs(root, wt);
+  const args = ['up', '--apps', 'autologger', '--data-dir', join(root, 'd')];
+  assert.equal(await main(args, r.deps), 0, r.err.join(''));
+  const legacy = {
+    db: 'wt_agent_t1',
+    bucket: 'wt-agent-t1',
+    storage_autologger: true,
+    storage_study: false,
+  };
+  const after = readSettings(worktreeSettingsPath(wt));
+  assert.deepEqual(after.data.legacy, legacy);
+  for (const k of ['db', 'bucket', 'storage']) assert.equal(after.data[k], undefined, k);
+  assert.equal(after.body.trim(), '# Brief');
+  assert.match(
+    r.err.join(''),
+    /left from nrvo-dev 4\.0: database wt_agent_t1, bucket wt-agent-t1 in the main stack's containers; see issue #618/,
+  );
+  // a second up keeps them
+  assert.equal(await main(args, r.deps), 0, r.err.join(''));
+  assert.deepEqual(readSettings(worktreeSettingsPath(wt)).data.legacy, legacy);
+  // down neither touches them nor drops them
+  const d = stubs({ cwd: wt, isAlive: () => false, killTree: async () => {} }, r.docker.state);
+  assert.equal(await main(['down'], d.deps), 0, d.err.join(''));
+  const down = readSettings(worktreeSettingsPath(wt)).data;
+  assert.deepEqual(down.legacy, legacy);
+  assert.equal(down.stack, 'down');
+  assert.ok(
+    d.calls.every((c) => !c.args.some((a) => /^wt[_-]agent[_-]t1$/.test(String(a)))),
+    'no command names the legacy database or bucket',
+  );
 });
 
 test('up exits 5 and tails the process and container logs when the health check fails', async () => {
@@ -585,16 +710,20 @@ test('up exits 5 and tails the process and container logs when the health check 
   assert.equal(readSettings(worktreeSettingsPath(wt)).data.stack, 'failed');
 });
 
-// Labelled projects of a gone worktree, a fixture build with a dead and one with a live builder.
+// Labelled projects: one of a gone worktree of this repo, one of this repo at a path outside its
+// worktree folder and not allocated (not provably ours), a fixture build with a dead and one with
+// a live builder.
+const LOST = '/nonexistent/agent-lost';
 function pruneDocker(root) {
   const gone = join(root, '.claude', 'worktrees', 'agent-gone');
   const vol = (project, extra) => ({ name: `${project}_pgdata`, project, ...extra });
   return {
     containers: [
-      stackContainer('nrvo-wt-agent-gone', 'postgres', { worktree: 'agent-gone', path: gone }),
-      stackContainer('nrvo-wt-agent-lost', 's3', {
+      stackContainer(P(gone), 'postgres', { worktree: 'agent-gone', path: gone, repo: root }),
+      stackContainer(P(LOST), 's3', {
         worktree: 'agent-lost',
-        path: '/nonexistent/agent-lost',
+        path: LOST,
+        repo: root,
         state: 'exited',
       }),
     ],
@@ -629,7 +758,11 @@ test('prune without --yes changes nothing and lists the projects it would remove
   assert.deepEqual(json.worktrees, ['agent-t1']);
   assert.deepEqual(
     json.containers.map((c) => c.project),
-    ['nrvo-wt-agent-gone', 'nrvo-wt-agent-lost', 'nrvo-fixture-build-study'],
+    [P(join(root, '.claude', 'worktrees', 'agent-gone')), 'nrvo-fixture-build-study'],
+  );
+  assert.deepEqual(
+    json.foreign.map((f) => f.project),
+    [P(LOST)],
   );
   assert.deepEqual(changes(calls), []);
   assert.equal(readFileSync(mainFile, 'utf8'), before);
@@ -652,27 +785,108 @@ test('prune --yes removes the projects of gone worktrees and dead fixture builds
   finishedLongAgo(wt);
   const state = pruneDocker(root);
   state.containers.push(
-    stackContainer('nrvo-wt-agent-t1', 'postgres', { worktree: 'agent-t1', path: wt }),
+    stackContainer(P(wt), 'postgres', { worktree: 'agent-t1', path: wt, repo: root }),
   );
   const mainFile = join(root, '.claude', 'nrvo-dev.local.md');
   writeSettings(mainFile, { port_range: '20000-20999', allocations: { 'agent-gone': 20010 } });
-  const { deps, docker } = stubs({ cwd: root }, state);
-  assert.equal(await main(['prune', '--yes'], deps), 0);
+  const { deps, docker, out } = stubs({ cwd: root }, state);
+  assert.equal(await main(['prune', '--yes', '--json'], deps), 0);
   const downs = docker.compose('down').map((c) => c.args[2]);
-  assert.deepEqual(downs.sort(), [
-    'nrvo-fixture-build-study',
-    'nrvo-wt-agent-gone',
-    'nrvo-wt-agent-lost',
-    'nrvo-wt-agent-t1',
-  ]);
+  assert.deepEqual(
+    downs.sort(),
+    ['nrvo-fixture-build-study', P(join(root, '.claude', 'worktrees', 'agent-gone')), P(wt)].sort(),
+  );
   assert.ok(docker.compose('down').every((c) => c.args.includes('-v')));
   assert.deepEqual(
     docker.state.volumes.map((v) => v.project),
     ['nrvo-fixture-build-autologger'],
     'a live builder is kept',
   );
+  // this repo's project outside its worktree folder, not allocated: listed, not removed
+  assert.deepEqual(
+    docker.state.containers.map((c) => c.project),
+    [P(LOST)],
+  );
+  const json = JSON.parse(out.join(''));
+  assert.match(json.warnings.join('\n'), new RegExp(`docker compose -p ${P(LOST)} down -v`));
   assert.equal(existsSync(wt), false);
   assert.deepEqual(readSettings(mainFile).data.allocations ?? {}, {});
+});
+
+test('prune --yes lists the projects of another repo (or of no repo), and removes none of them', async () => {
+  const { root } = tempRepo();
+  const other = '/other/repo';
+  const theirs = join(other, '.claude', 'worktrees', 'agent-f');
+  const unlabelled = join(root, '.claude', 'worktrees', 'agent-u');
+  const mainFile = join(root, '.claude', 'nrvo-dev.local.md');
+  writeSettings(mainFile, { allocations: { 'agent-f': 20010, 'agent-u': 20020 } });
+  const { deps, docker, out } = stubs(
+    { cwd: root },
+    {
+      containers: [
+        stackContainer(P(theirs), 'postgres', { worktree: 'agent-f', path: theirs, repo: other }),
+        stackContainer(P(unlabelled), 'postgres', { worktree: 'agent-u', path: unlabelled }),
+      ],
+    },
+  );
+  assert.equal(await main(['prune', '--yes', '--json'], deps), 0);
+  assert.equal(docker.compose('down').length, 0, 'nothing removed');
+  assert.equal(docker.state.containers.length, 2);
+  const json = JSON.parse(out.join(''));
+  assert.deepEqual(json.containers, []);
+  assert.deepEqual(json.foreign, [
+    {
+      project: P(theirs),
+      worktree: 'agent-f',
+      path: theirs,
+      repo: other,
+      command: `docker compose -p ${P(theirs)} down -v`,
+    },
+    {
+      project: P(unlabelled),
+      worktree: 'agent-u',
+      path: unlabelled,
+      repo: null,
+      command: `docker compose -p ${P(unlabelled)} down -v`,
+    },
+  ]);
+  for (const f of json.foreign)
+    assert.ok(
+      json.warnings.some((w) => w.includes(f.command)),
+      f.project,
+    );
+});
+
+test('down without a recorded project removes the derived project when its labels are ours', async () => {
+  const { root, wt } = tempRepo();
+  writeSettings(join(root, '.claude', 'nrvo-dev.local.md'), { allocations: { 'agent-t1': 20000 } });
+  const ours = { worktree: 'agent-t1', path: wt, repo: root };
+  const r = stubs(
+    { cwd: wt },
+    { containers: ['postgres', 's3'].map((svc) => stackContainer(P(wt), svc, ours)) },
+  );
+  assert.equal(await main(['down', '--json'], r.deps), 0, r.err.join(''));
+  assert.deepEqual(
+    r.docker.compose('down').map((c) => c.args[2]),
+    [P(wt)],
+  );
+  assert.equal(r.docker.state.containers.length, 0);
+  assert.equal(JSON.parse(r.out.join('')).project, P(wt));
+  assert.deepEqual(
+    readSettings(join(root, '.claude', 'nrvo-dev.local.md')).data.allocations ?? {},
+    {},
+  );
+  // labelled for another repo: refused, nothing removed
+  const foreign = stubs(
+    { cwd: wt },
+    { containers: [stackContainer(P(wt), 'postgres', { ...ours, repo: '/other/repo' })] },
+  );
+  assert.equal(await main(['down'], foreign.deps), 3);
+  assert.deepEqual(changes(foreign.calls), []);
+  // no project at all: nothing to remove
+  const none = stubs({ cwd: wt });
+  assert.equal(await main(['down'], none.deps), 0);
+  assert.equal(none.docker.compose('down').length, 0);
 });
 
 test('prune keeps a removable worktree whose project is labelled for another path', async () => {
@@ -682,9 +896,10 @@ test('prune keeps a removable worktree whose project is labelled for another pat
     { cwd: root },
     {
       containers: [
-        stackContainer('nrvo-wt-agent-t1', 'postgres', {
+        stackContainer(P(wt), 'postgres', {
           worktree: 'agent-t1',
           path: root,
+          repo: root,
         }),
       ],
     },
@@ -713,7 +928,7 @@ test('EVAL_NRVO_STACK_STUB makes up and down print a summary of the real shape a
   assert.equal(s.stack, 'up');
   assert.equal(s.stub, true);
   assert.equal(s.worktree, 'agent-t1');
-  assert.equal(s.project, 'nrvo-wt-agent-t1');
+  assert.equal(s.project, P(wt));
   assert.deepEqual(Object.keys(s.urls), ['autologger']);
   assert.deepEqual(Object.keys(s.ports), [
     'autologger_api',
@@ -740,7 +955,7 @@ test('status --json gives the urls, ports and container states of each stack', a
     writeSettings(worktreeSettingsPath(wt), {
       stack: 'up',
       apps: ['autologger', 'study'],
-      project: 'nrvo-wt-agent-t1',
+      project: P(wt),
       ports: PORTS,
       pids: { 'autologger-server': live },
     });
@@ -748,10 +963,11 @@ test('status --json gives the urls, ports and container states of each stack', a
       { cwd: root, health: async () => false },
       {
         containers: [
-          stackContainer('nrvo-wt-agent-t1', 'postgres', { worktree: 'agent-t1', path: wt }),
-          stackContainer('nrvo-wt-agent-t1', 's3', {
+          stackContainer(P(wt), 'postgres', { worktree: 'agent-t1', path: wt, repo: root }),
+          stackContainer(P(wt), 's3', {
             worktree: 'agent-t1',
             path: wt,
+            repo: root,
             state: 'exited',
           }),
         ],
@@ -763,11 +979,11 @@ test('status --json gives the urls, ports and container states of each stack', a
       autologger: { web: 'http://localhost:20001', api: 'http://localhost:20000' },
       study: { web: 'http://localhost:20003', api: 'http://localhost:20002' },
     });
-    assert.equal(s.project, 'nrvo-wt-agent-t1');
+    assert.equal(s.project, P(wt));
     assert.deepEqual(s.ports, PORTS);
-    assert.equal(s.containers.postgres.name, 'nrvo-wt-agent-t1-postgres-1');
+    assert.equal(s.containers.postgres.name, `${P(wt)}-postgres-1`);
     assert.equal(s.containers.postgres.state, 'running');
-    assert.equal(s.containers.s3.name, 'nrvo-wt-agent-t1-s3-1');
+    assert.equal(s.containers.s3.name, `${P(wt)}-s3-1`);
     assert.equal(s.containers.s3.state, 'exited');
     assert.deepEqual(changes(calls), []);
     const text = stubs({ cwd: root, health: async () => false }, { containers: [] });
@@ -782,7 +998,7 @@ function deadLeaderStack(wt) {
   writeSettings(worktreeSettingsPath(wt), {
     stack: 'up',
     apps: ['autologger'],
-    project: 'nrvo-wt-agent-t1',
+    project: P(wt),
     pids: { 'autologger-server': 4_200_000 },
   });
 }

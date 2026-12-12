@@ -4,6 +4,7 @@
 // stack included).
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   closeSync,
   existsSync,
@@ -14,7 +15,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { mainSettings, readSettings, writeSettings } from './settings.mjs';
 
 const MAX_NAME = 48;
@@ -30,28 +31,47 @@ export class NotOursError extends Error {
 
 export const APP_NAMES = ['autologger', 'study'];
 
-// A worktree's compose project, and the databases and buckets inside it (one Postgres server and
-// one S3 hold both apps'). The wt_ / wt- prefixes stay on purpose: a wrong port would never reach
-// a user database or bucket of that name.
-export function resourceNames(worktreeName) {
+const cleanName = (worktreeName) => {
   const clean = String(worktreeName ?? '')
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '_');
   if (!/[a-z0-9]/.test(clean)) throw new NotOursError(`bad worktree name: ${worktreeName}`);
+  return clean;
+};
+
+// A worktree's compose project: `nrvo-wt-<clean name, at most 30 characters>-<8 hex of the
+// sha256 of its absolute path>`, so names that clean or truncate to the same text (foo_bar,
+// foo-bar, foo.bar) and the same worktree name in two repos get their own project.
+export function projectName(worktreeName, path) {
+  const clean = cleanName(worktreeName);
+  if (typeof path !== 'string' || !isAbsolute(path))
+    throw new NotOursError(`no absolute path for worktree ${worktreeName}: ${path}`);
+  const hash = createHash('sha256').update(resolve(path)).digest('hex').slice(0, 8);
+  return `nrvo-wt-${clean.replace(/_/g, '-').slice(0, 30)}-${hash}`;
+}
+
+// The databases and buckets inside a worktree's project (one Postgres server and one S3 hold both
+// apps'). These need no hash: they live in the project's own containers. The wt_ / wt-
+// prefixes stay on purpose: a wrong port would never reach a user database or bucket of that name.
+function dataNames(worktreeName) {
+  const clean = cleanName(worktreeName);
   const db = `wt_${clean.replace(/-/g, '_')}`.slice(0, MAX_NAME);
   const bucket = `wt-${clean.replace(/_/g, '-')}`.slice(0, MAX_NAME);
   return {
-    project: `nrvo-wt-${clean.replace(/_/g, '-')}`.slice(0, MAX_NAME),
     dbs: Object.fromEntries(APP_NAMES.map((a) => [a, `${db}_${a}`])),
     buckets: Object.fromEntries(APP_NAMES.map((a) => [a, `${bucket}-${a}`])),
     testDbs: [`${db}_test`, `${db}_test_study`],
   };
 }
 
+export function resourceNames(worktreeName, path) {
+  return { project: projectName(worktreeName, path), ...dataNames(worktreeName) };
+}
+
 // The worktree's test databases, in its own Postgres: `<…>_test` (TEST_DATABASE_URL for the
 // server and module tests) and `<…>_test_study` (Study's tests add `_study` to that URL).
 export function testDbNames(worktreeName) {
-  return resourceNames(worktreeName).testDbs;
+  return dataNames(worktreeName).testDbs;
 }
 
 function commandLine(pid) {
@@ -81,13 +101,13 @@ export function assertOurs(kind, value, wt) {
   if (!wt || typeof wt.name !== 'string' || wt.name === '')
     throw new NotOursError('no worktree given');
   if (kind === 'project') {
-    const expected = resourceNames(wt.name).project;
+    const expected = projectName(wt.name, wt.path);
     if (value !== expected)
       throw new NotOursError(`project ${value} is not ${wt.name}'s (expected ${expected})`);
     return;
   }
   if (kind === 'db' || kind === 'bucket') {
-    const names = resourceNames(wt.name)[`${kind}s`];
+    const names = dataNames(wt.name)[`${kind}s`];
     if (!Object.values(names).includes(value))
       throw new NotOursError(`${kind} ${value} is not ${wt.name}'s`);
     return;

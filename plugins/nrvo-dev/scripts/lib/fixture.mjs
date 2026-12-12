@@ -30,6 +30,7 @@ import {
   composeDown,
   composePort,
   composeUp,
+  dockerReady,
   ensureImage,
   FIXTURE_PROJECT,
   fixtureVars,
@@ -280,6 +281,8 @@ export async function ensureFixture(repoRoot, app, opts = {}) {
     const work = join(data, 'build', app);
     const project = `nrvo-fixture-build-${app}`;
     if (!FIXTURE_PROJECT.test(project)) throw new Error(`bad build project ${project}`);
+    // Docker first: no worktree, npm ci or image build when it would fail at compose up anyway
+    await dockerReady(run);
     const scratchDb = assertDb(`nrvo_fixture_build_${key}`);
     const bucket = assertBucket(`nrvo-fixture-${key}`);
     mkdirSync(dirname(work), { recursive: true });

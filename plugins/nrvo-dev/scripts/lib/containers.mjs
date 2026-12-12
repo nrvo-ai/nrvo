@@ -1,5 +1,5 @@
 // Every Docker call of the worktree stacks and the fixture builds. The only targets are compose
-// projects of ours, `nrvo-wt-<name>` (a worktree's stack; callers check it with
+// projects of ours, `nrvo-wt-<name>-<hash>` (a worktree's stack; callers check it with
 // assertOurs('project', …) first) and `nrvo-fixture-build-<app>` (a throwaway fixture build), run
 // from the plugin's own compose file (stack.compose.yaml). No function here takes a container
 // name, and nothing runs `docker exec`: a command inside a container goes through
@@ -39,12 +39,13 @@ export function composeEnv(vars = {}, base = process.env) {
   return env;
 }
 
-// Labels and ports of a worktree stack's project.
-export function stackVars({ name, path, pg, s3 }) {
+// Labels and ports of a worktree stack's project (`repo`: the main checkout's root).
+export function stackVars({ name, path, repo, pg, s3 }) {
   return {
     NRVO_ROLE: 'stack',
     NRVO_OWNER_LABEL: `nrvo.dev.worktree=${name}`,
     NRVO_DETAIL_LABEL: `nrvo.dev.path=${path}`,
+    NRVO_REPO_LABEL: `nrvo.dev.repo=${repo}`,
     NRVO_PG_PORT: pg,
     NRVO_S3_PORT: s3,
   };
@@ -56,6 +57,7 @@ export function fixtureVars({ app, pid = process.pid }) {
     NRVO_ROLE: 'fixture-build',
     NRVO_OWNER_LABEL: `nrvo.dev.fixture-build=${app}`,
     NRVO_DETAIL_LABEL: `nrvo.dev.pid=${pid}`,
+    NRVO_REPO_LABEL: '',
     NRVO_PG_PORT: '',
     NRVO_S3_PORT: '',
   };
@@ -73,6 +75,22 @@ const compose = (project, ...args) => [
   '/dev/null',
   ...args,
 ];
+
+// One `docker info`: throws `Docker is not running: <first line of the error>` (with
+// e.dockerDown set) when the daemon does not answer, before anything starts a long build.
+export async function dockerReady(run, opts = {}) {
+  try {
+    await run('docker', ['info', '--format', '{{.ServerVersion}}'], { ...opts, timeoutMs: 30_000 });
+  } catch (e) {
+    const first =
+      String(e.message ?? e)
+        .split('\n')
+        .find((l) => l.trim()) ?? '';
+    const err = new Error(`Docker is not running: ${first.trim()}`);
+    err.dockerDown = true;
+    throw err;
+  }
+}
 
 // Builds nrvo-postgres:17-pgvector from <mainRoot>/deploy/postgres when it is missing.
 export async function ensureImage(run, { mainRoot, log } = {}) {
@@ -156,6 +174,7 @@ const LABELS = {
   role: 'nrvo.dev.role',
   worktree: 'nrvo.dev.worktree',
   path: 'nrvo.dev.path',
+  repo: 'nrvo.dev.repo',
   fixture_build: 'nrvo.dev.fixture-build',
   pid: 'nrvo.dev.pid',
 };
@@ -216,6 +235,7 @@ export async function labelledProjects(run) {
         role: x.role,
         worktree: x.worktree || null,
         path: x.path || null,
+        repo: x.repo || null,
         fixture_build: x.fixture_build || null,
         pid: x.pid ? Number(x.pid) : null,
         containers: [],

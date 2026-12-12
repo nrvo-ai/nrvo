@@ -9,6 +9,7 @@ import {
   composeEnv,
   composePort,
   composeUp,
+  dockerReady,
   ensureImage,
   fixtureVars,
   labelledProjects,
@@ -25,7 +26,7 @@ test('compose commands name our project and the plugin compose file, never a rep
   await composeUp(
     run,
     'nrvo-wt-agent-x',
-    stackVars({ name: 'agent-x', path: '/w/agent-x', pg: 20004, s3: 20005 }),
+    stackVars({ name: 'agent-x', path: '/w/agent-x', repo: '/w', pg: 20004, s3: 20005 }),
     { env: { PATH: '/bin', COMPOSE_FILE: 'user.yaml', COMPOSE_PROJECT_NAME: 'autologger' } },
   );
   const [c] = calls;
@@ -47,9 +48,43 @@ test('compose commands name our project and the plugin compose file, never a rep
   assert.equal(c.opts.env.PATH, '/bin');
   assert.equal(c.opts.env.NRVO_OWNER_LABEL, 'nrvo.dev.worktree=agent-x');
   assert.equal(c.opts.env.NRVO_DETAIL_LABEL, 'nrvo.dev.path=/w/agent-x');
+  assert.equal(c.opts.env.NRVO_REPO_LABEL, 'nrvo.dev.repo=/w');
   assert.equal(c.opts.env.NRVO_PG_PORT, '20004');
   assert.equal(c.opts.env.NRVO_S3_PORT, '20005');
   assertNoUserContainers(calls);
+});
+
+test('assertNoUserContainers wants the plugin compose file and --env-file /dev/null on every compose call', () => {
+  const call = (...args) => [{ cmd: 'docker', args: ['compose', '-p', 'nrvo-wt-a', ...args] }];
+  const full = ['-f', COMPOSE_FILE, '--env-file', '/dev/null', 'ps'];
+  assert.doesNotThrow(() => assertNoUserContainers(call(...full)));
+  assert.throws(() => assertNoUserContainers(call('--env-file', '/dev/null', 'ps')), /-f/);
+  assert.throws(
+    () => assertNoUserContainers(call('-f', '/repo/compose.yaml', '--env-file', '/dev/null', 'ps')),
+    /-f/,
+  );
+  assert.throws(() => assertNoUserContainers(call('-f', COMPOSE_FILE, 'ps')), /env-file/);
+  assert.throws(
+    () => assertNoUserContainers(call('-f', COMPOSE_FILE, '--env-file', '.env', 'ps')),
+    /env-file/,
+  );
+});
+
+test('dockerReady runs one docker info and names the first line of the error', async () => {
+  const ok = fakeDocker();
+  await dockerReady(ok.run);
+  assert.deepEqual(
+    ok.calls.map((c) => c.args[0]),
+    ['info'],
+  );
+  const down = fakeDocker({
+    fail: () => new Error('Cannot connect to the Docker daemon\nmore detail'),
+  });
+  await assert.rejects(dockerReady(down.run), (e) => {
+    assert.equal(e.message, 'Docker is not running: Cannot connect to the Docker daemon');
+    assert.equal(e.dockerDown, true);
+    return true;
+  });
 });
 
 test('every function refuses a project that is not ours', async () => {

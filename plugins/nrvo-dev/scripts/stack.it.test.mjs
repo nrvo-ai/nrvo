@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -17,7 +17,7 @@ import { COMPOSE_FILE, psql } from './lib/containers.mjs';
 import { userContainerStates } from './lib/docker-stub.mjs';
 import { defaultRun, ensureNodeModules } from './lib/fixture.mjs';
 import { isAlive } from './lib/processes.mjs';
-import { freeBlock } from './lib/resources.mjs';
+import { freeBlock, projectName } from './lib/resources.mjs';
 import { makeS3 } from './lib/s3.mjs';
 import { repoRootOf } from './lib/settings.mjs';
 
@@ -142,8 +142,18 @@ test('up, migrate-forward, down', { skip, timeout: 20 * 60 * 1000 }, async (t) =
   const s = await up(wt, 'autologger');
   const db = `wt_${name.replace(/-/g, '_')}_autologger`;
   assert.equal(s.databases.autologger, db);
-  assert.equal(s.project, `nrvo-wt-${name}`);
+  assert.equal(s.project, projectName(name, realpathSync(wt)));
   assert.equal(s.containers.postgres.state, 'running');
+  // read-only look at our own container's labels
+  assert.equal(
+    docker('inspect', '-f', '{{index .Config.Labels "nrvo.dev.repo"}}', s.containers.postgres.name),
+    root,
+  );
+  assert.deepEqual(
+    await s3Of(s).list(s.buckets.autologger, '.nrvo-fixture-complete'),
+    ['.nrvo-fixture-complete'],
+    'the bucket is marked complete',
+  );
   assert.ok(s.test_database_url?.includes(`:${s.postgres.port}/`));
   assert.ok(existsSync(s.fixture.autologger.answers));
 

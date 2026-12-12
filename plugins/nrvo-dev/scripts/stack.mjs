@@ -8,21 +8,26 @@
 //   node stack.mjs fixture [--apps ...] [--data-dir <dir>] [--ref <git ref>] [--rebuild] [--json]
 //
 // Exit codes: 0 ok, 1 error, 2 usage, 3 not ours (refused, nothing changed), 4 wrong place (up and
-// down run inside a worktree), 5 failed health check (logs tailed to stderr).
+// down run inside a worktree), 5 Docker is not running (up and fixture check first) or a failed
+// health check (logs tailed to stderr).
 //
-// A stack is the worktree's own Docker Compose project `nrvo-wt-<name>` (stack.compose.yaml:
-// Postgres nrvo-postgres:17-pgvector and SeaweedFS S3 on 127.0.0.1, ports pg = base+4 and
-// s3 = base+5 of its port block, labelled nrvo.dev.worktree / nrvo.dev.path, data on named volumes)
-// holding the app databases wt_<name>_<app> (restored from the cached fixture dump), the buckets
-// wt-<name>-<app> (the fixture objects) and the empty test database wt_<name>_test; plus detached
-// node processes (API, worker, Vite per app) on the block's other ports. Re-running `up` repairs
-// (starts stopped containers, recreates a missing database, bucket or test database, restarts dead
-// processes) and keeps the data; `down` removes the project with its volumes. Its state lives in
-// the worktree settings (`stack`, `apps`, `project`, `dbs`, `buckets`, `ports`, `pids`,
-// `fixture_key`, `test_db`), recorded before any container is created. Every project, process
-// and database it touches passes assertOurs (and the containers' labels) first. No code path
-// names, starts, stops or execs into the user's containers (autologger-postgres-1,
-// study-postgres-1, their S3), and none binds or writes to the user's ports
+// A stack is the worktree's own Docker Compose project `nrvo-wt-<name>-<8 hex of the sha256 of the
+// worktree path>` (stack.compose.yaml: Postgres nrvo-postgres:17-pgvector and SeaweedFS S3 on
+// 127.0.0.1, ports pg = base+4 and s3 = base+5 of its port block, labelled nrvo.dev.worktree /
+// nrvo.dev.path / nrvo.dev.repo (the main checkout's root), data on named volumes) holding the app
+// databases wt_<name>_<app> (restored from the cached fixture dump), the buckets wt-<name>-<app>
+// (the fixture objects, then the marker object .nrvo-fixture-complete) and the empty test
+// database wt_<name>_test; plus detached node processes (API, worker, Vite per app) on the
+// block's other ports. Re-running `up` repairs (starts stopped containers, recreates a missing
+// database, test database or incomplete bucket, restarts dead processes) and keeps the data;
+// `down` removes the project with its volumes (the recorded one, else the derived one when its
+// labels are ours). Its state lives in the worktree settings (`stack`, `apps`, `project`, `dbs`,
+// `buckets`, `ports`, `pids`, `fixture_key`, `test_db`; nrvo-dev 4.0's `db`, `bucket`, `storage`
+// move under `legacy`), recorded before any container is created. Every project, process and
+// database it touches passes assertOurs (and the containers' labels) first; `prune` removes only
+// this repo's projects and lists any other. No code path names, starts, stops or execs into the
+// user's containers (autologger-postgres-1, study-postgres-1, their S3), and none binds or writes
+// to the user's ports
 // (5173/18081/5183/8790, 54329/54339, 9000/9010); `status` only probes the main stack's web URLs.
 // Docker is required.
 
@@ -43,6 +48,7 @@ import {
   composeDown,
   composeLogs,
   composeUp,
+  dockerReady,
   ensureImage,
   FIXTURE_PROJECT,
   labelledProjects,
@@ -64,6 +70,7 @@ import {
   NotOursError,
   pathInCommand,
   portsOf,
+  projectName,
   resourceNames,
 } from './lib/resources.mjs';
 import { makeS3 } from './lib/s3.mjs';
@@ -196,19 +203,48 @@ function assertGroupOurs(d, pid, wt) {
       throw new NotOursError(`process ${m} in group ${pid} does not run inside ${wt.path}`);
 }
 
-// Every container and volume of a project must carry this worktree's labels.
-function assertLabelsOurs(items, name, path) {
+// Every container and volume of a project must carry this worktree's labels: its name, its path
+// and this repo (the main checkout's root).
+function assertLabelsOurs(items, name, path, repo) {
   for (const x of items)
-    if (x.worktree !== name || x.path !== path)
+    if (x.worktree !== name || x.path !== path || x.repo !== repo)
       throw new NotOursError(
-        `${x.name ?? x.project} (project ${x.project}) is labelled for ${x.worktree || '-'} at ${x.path || '-'}, not ${name} at ${path}`,
+        `${x.name ?? x.project} (project ${x.project}) is labelled for ${x.worktree || '-'} at ${x.path || '-'} in ${x.repo || '-'}, not ${name} at ${path} in ${repo}`,
       );
 }
 
-async function projectOurs(d, project, name, path) {
-  const containers = await projectContainers(d.run, project);
-  assertLabelsOurs([...containers, ...(await projectVolumes(d.run, project))], name, path);
-  return containers;
+async function projectOurs(d, project, name, path, repo) {
+  const items = [
+    ...(await projectContainers(d.run, project)),
+    ...(await projectVolumes(d.run, project)),
+  ];
+  assertLabelsOurs(items, name, path, repo);
+  return items;
+}
+
+// One `docker info` before anything else: exit 5 "Docker is not running: <first line>".
+async function requireDocker(d) {
+  try {
+    await dockerReady(d.run);
+  } catch (e) {
+    throw new Exit(5, e.message);
+  }
+}
+
+// The marker object written after the last fixture object: a bucket without it is incomplete.
+const FIXTURE_MARKER = '.nrvo-fixture-complete';
+
+// nrvo-dev 4.0 kept `db`, `bucket` and `storage` (a map app -> bool) in the worktree settings for
+// a stack inside the user's containers. They are kept under `legacy` (one level: storage
+// flattened to storage_<app>) so a manual cleanup still finds them; nothing here touches them.
+function legacyOf(data) {
+  const legacy = { ...(data.legacy ?? {}) };
+  if (data.db != null) legacy.db = data.db;
+  if (data.bucket != null) legacy.bucket = data.bucket;
+  if (data.storage && typeof data.storage === 'object')
+    for (const [k, v] of Object.entries(data.storage)) legacy[`storage_${k}`] = v;
+  else if (data.storage != null) legacy.storage = data.storage;
+  return Object.keys(legacy).length ? legacy : null;
 }
 
 async function httpOk(url) {
@@ -285,7 +321,7 @@ export async function main(argv, deps = {}) {
 function evalStub(o, here, d) {
   d.err('stack: EVAL_NRVO_STACK_STUB=1 is set: stub output, no stack was started or stopped\n');
   const name = here.name ?? basename(here.top);
-  const names = resourceNames(name);
+  const names = resourceNames(name, here.top);
   const data = {
     stack: o.cmd,
     apps: o.apps,
@@ -317,8 +353,9 @@ async function up(o, here, d) {
       4,
       'stack up runs inside a worktree (.claude/worktrees/<name>), not the main checkout',
     );
+  await requireDocker(d);
   const { root, top, name } = here;
-  const names = resourceNames(name);
+  const names = resourceNames(name, top);
   const { project } = names;
   const testDb = names.testDbs[0];
   const file = worktreeSettingsPath(top);
@@ -362,12 +399,23 @@ async function up(o, here, d) {
     Object.entries(prev.data.pids ?? {}).filter(([, p]) => Number.isInteger(p)),
   );
   const logs = {};
-  const { db: _db, bucket: _bucket, storage: _storage, ...keep } = prev.data;
+  const { db: _db, bucket: _bucket, storage: _storage, legacy: _legacy, ...keep } = prev.data;
+  const legacy = legacyOf(prev.data);
+  if (legacy) {
+    const left = [
+      legacy.db != null && `database ${legacy.db}`,
+      legacy.bucket != null && `bucket ${legacy.bucket}`,
+    ].filter(Boolean);
+    d.err(
+      `stack: left from nrvo-dev 4.0: ${left.join(', ') || 'settings'} in the main stack's containers; see issue #618 (kept under \`legacy\` in ${file}; this version never touches them)\n`,
+    );
+  }
   const record = (stack) =>
     writeSettings(
       file,
       {
         ...keep,
+        ...(legacy ? { legacy } : {}),
         stack,
         apps: o.apps,
         project,
@@ -393,11 +441,14 @@ async function up(o, here, d) {
       ...(await projectContainers(d.run, project)),
       ...(await projectVolumes(d.run, project)),
     ];
-    assertLabelsOurs(found, name, top);
+    assertLabelsOurs(found, name, top, root);
     existed = found.length > 0;
-    await composeUp(d.run, project, stackVars({ name, path: top, pg: ports.pg, s3: ports.s3 }), {
-      log,
-    });
+    await composeUp(
+      d.run,
+      project,
+      stackVars({ name, path: top, repo: root, pg: ports.pg, s3: ports.s3 }),
+      { log },
+    );
     await waitForS3(s3, { timeoutMs: d.s3TimeoutMs });
   } catch (e) {
     if (e instanceof NotOursError) throw e;
@@ -442,12 +493,15 @@ async function up(o, here, d) {
         }
         restored.push(db);
       }
+      // complete once the marker is there (put after the last object); otherwise every object is
+      // put again (an interrupted upload left the bucket part filled), then the marker
       const bucket = names.buckets[app];
-      if (!(await s3.exists(bucket))) {
+      if (!(await s3.list(bucket, FIXTURE_MARKER)).includes(FIXTURE_MARKER)) {
         await s3.createBucket(bucket);
         const objects = join(fixtures[app].dir, 'objects');
         for (const f of filesUnder(objects))
           await s3.put(bucket, relative(objects, f).split(sep).join('/'), readFileSync(f));
+        await s3.put(bucket, FIXTURE_MARKER, Buffer.from(String(fixtures[app].key)));
       }
     }
     if (!(await dbExists(testDb)))
@@ -635,40 +689,61 @@ async function down(o, here, d) {
   const s = readSettings(file);
   const data = s?.data ?? {};
   const recorded = pidsOf(data);
-  if (!s || (data.project == null && data.db == null && !recorded.length)) {
+  const wt = { name, path: top, pids: recorded };
+  // every check first: any mismatch refuses with nothing changed
+  const apps = data.apps ?? [];
+  for (const app of apps) if (!APPS[app]) throw new NotOursError(`unknown app in settings: ${app}`);
+  let project = data.project ?? null;
+  if (project != null) {
+    assertOurs('project', project, wt);
+    await projectOurs(d, project, name, top, root);
+  } else {
+    // nothing recorded (settings lost, or a stack of the previous version): this worktree's own
+    // project still goes when it exists and every container and volume is labelled ours
+    const derived = projectName(name, top);
+    let items = [];
+    try {
+      items = [
+        ...(await projectContainers(d.run, derived)),
+        ...(await projectVolumes(d.run, derived)),
+      ];
+    } catch (e) {
+      d.err(`stack: could not look for ${derived} (${e.message})\n`);
+    }
+    if (items.length) {
+      assertLabelsOurs(items, name, top, root);
+      project = derived;
+    }
+  }
+  // nothing to stop or remove: the settings stay as they are (a lead's file without a stack must
+  // not start to look finished to prune)
+  if (project == null && data.db == null && !recorded.length) {
     await d.freeBlock(root, name);
     if (o.json) d.out(`${JSON.stringify({ worktree: name, stack: 'down' })}\n`);
     else d.out(`no stack recorded for ${name}\n`);
     return 0;
   }
-  const wt = { name, path: top, pids: recorded };
-  // every check first: any mismatch refuses with nothing changed
-  const apps = data.apps ?? [];
-  for (const app of apps) if (!APPS[app]) throw new NotOursError(`unknown app in settings: ${app}`);
-  // settings with `db` and no `project`: a stack of the previous plugin version, whose data is in
-  // the user's containers; this version never touches them
-  const legacy = data.project == null;
-  if (!legacy) {
-    assertOurs('project', data.project, wt);
-    await projectOurs(d, data.project, name, top);
-  }
   const live = recorded.filter((p) => running(d, p));
   for (const p of live) assertGroupOurs(d, p, wt);
 
-  if (legacy)
+  // settings with `db` and no `project`: a stack of the previous plugin version, whose data is in
+  // the user's containers; this version never touches them
+  const previous = data.project == null && data.db != null;
+  if (previous)
     d.err(
       `stack: ${name}'s stack was started by the previous nrvo-dev version (database ${data.db} in the user's containers): stopping its processes and freeing its ports only; nothing in the user's containers was touched (remove its leftovers there by hand)\n`,
     );
   for (const p of live) await d.killTree(p);
-  writeSettings(file, { ...data, pids: {} }, s.body);
-  if (!legacy) await composeDown(d.run, data.project);
+  const body = s?.body ?? '';
+  if (s) writeSettings(file, { ...data, pids: {} }, body);
+  if (project != null) await composeDown(d.run, project);
   await d.freeBlock(root, name);
-  writeSettings(file, { ...data, stack: 'down', pids: {} }, s.body);
-  const result = { worktree: name, stack: 'down', killed: live, project: data.project ?? null };
+  if (s) writeSettings(file, { ...data, stack: 'down', pids: {} }, body);
+  const result = { worktree: name, stack: 'down', killed: live, project };
   if (o.json) d.out(`${JSON.stringify(result)}\n`);
   else
     d.out(
-      `stack down for ${name}: stopped ${live.length} processes, ${legacy ? 'no containers (previous version)' : `removed ${data.project} with its data`}\n`,
+      `stack down for ${name}: stopped ${live.length} processes, ${project != null ? `removed ${project} with its data` : previous ? 'no containers (previous version)' : 'no containers'}\n`,
     );
   return 0;
 }
@@ -687,9 +762,9 @@ function gitWorktrees(root) {
   return list;
 }
 
-function projectOf(name) {
+function projectOf(name, path) {
   try {
-    return resourceNames(name).project;
+    return projectName(name, path);
   } catch {
     return null;
   }
@@ -720,7 +795,7 @@ function stacks(root, d) {
       stack: data.stack ?? null,
       apps: data.apps ?? [],
       ports: portsOf(base),
-      project: projectOf(name),
+      project: projectOf(name, path),
       databases: data.dbs ?? {},
       test_db: data.test_db ? { name: data.test_db } : null,
       urls,
@@ -828,41 +903,61 @@ async function prune(o, here, d) {
 
   const warnings = [];
   const warn = (m) => warnings.push(m);
-  // compose projects to remove: those of orphan allocations and removable worktrees, every stack
-  // project whose worktree folder is gone, and fixture builds whose builder is dead
+  // compose projects to remove: those of removable worktrees, this repo's stack projects whose
+  // worktree folder is gone, and fixture builds whose builder is dead. A stack project is this
+  // repo's when its nrvo.dev.repo label is this root and its path is under the worktree folder or
+  // its worktree has a port block here; any other one whose folder is gone is only listed
+  // (`foreign`), with the command to remove it by hand.
   let projects = [];
   try {
     projects = await labelledProjects(d.run);
   } catch (e) {
     warn(`docker: ${e.message} (no containers checked)`);
   }
+  const allocations = readSettings(mainFile(root))?.data.allocations ?? {};
   const doomed = new Map(); // project -> reason
+  const foreign = [];
   const stackProject = (p, name, path) => {
     try {
-      assertOurs('project', p.project, { name });
-      assertLabelsOurs([p], name, path ?? p.path);
+      assertOurs('project', p.project, { name, path });
+      assertLabelsOurs([p], name, path, root);
       return true;
     } catch (e) {
       warn(`${p.project}: ${e.message}`);
       return false;
     }
   };
-  for (const name of orphans) {
-    const p = projects.find((x) => x.project === projectOf(name));
-    if (!p) continue;
-    if (p.path && existsSync(p.path)) warn(`${p.project}: its worktree ${p.path} still exists`);
-    else if (stackProject(p, name)) doomed.set(p.project, 'worktree gone');
-  }
+  const thisRepos = (p) =>
+    p.repo === root &&
+    typeof p.path === 'string' &&
+    (p.path.startsWith(prefix) || Object.hasOwn(allocations, p.worktree ?? ''));
   for (const w of [...worktrees]) {
-    const p = projects.find((x) => x.project === projectOf(w.name));
+    const p = projects.find((x) => x.project === projectOf(w.name, w.path));
     if (!p) continue;
     if (stackProject(p, w.name, w.path)) doomed.set(p.project, 'worktree removed');
     else worktrees.splice(worktrees.indexOf(w), 1); // its project is not provably ours: keep both
   }
   for (const p of projects) {
     if (doomed.has(p.project)) continue;
-    if (p.role === 'stack' && p.worktree && p.path && !existsSync(p.path)) {
-      if (stackProject(p, p.worktree)) doomed.set(p.project, 'worktree gone');
+    if (p.role === 'stack') {
+      if (p.path && existsSync(p.path)) continue; // its worktree is there: `stack down` in it
+      if (thisRepos(p) && p.worktree && stackProject(p, p.worktree, p.path)) {
+        doomed.set(p.project, 'worktree gone');
+        continue;
+      }
+      const command = `docker compose -p ${p.project} down -v`;
+      foreign.push({
+        project: p.project,
+        worktree: p.worktree,
+        path: p.path,
+        repo: p.repo,
+        command,
+      });
+      const why =
+        p.repo !== root
+          ? `labelled for ${p.repo ? `repo ${p.repo}` : 'no repo'}, not ${root}`
+          : `${p.path ?? '-'} is not under ${prefix} and ${p.worktree ?? '-'} has no port block here`;
+      warn(`${p.project}: not removed (${why}); if it is yours, remove it with: ${command}`);
     } else if (FIXTURE_PROJECT.test(p.project) && p.fixture_build && !(p.pid && d.isAlive(p.pid)))
       doomed.set(p.project, 'fixture build ended');
   }
@@ -886,6 +981,7 @@ async function prune(o, here, d) {
     orphans,
     worktrees: worktrees.map((w) => w.name),
     containers,
+    foreign,
     stale,
     warnings,
   };
@@ -897,6 +993,10 @@ async function prune(o, here, d) {
       `clean worktrees (${verb}): ${result.worktrees.join(', ') || 'none'}`,
       `compose projects (${verb}, with their data): ${containers.map((c) => `${c.project} (${c.reason})`).join(', ') || 'none'}`,
     ];
+    if (foreign.length)
+      lines.push(
+        `compose projects left alone (not provably this repo's; see the warnings): ${foreign.map((f) => f.project).join(', ')}`,
+      );
     if (stale.length)
       lines.push(`dead stacks kept (worktree has work; run stack down there): ${stale.join(', ')}`);
     if (!o.yes && (orphans.length || worktrees.length || containers.length))
@@ -908,6 +1008,7 @@ async function prune(o, here, d) {
 }
 
 async function fixture(o, here, d) {
+  await requireDocker(d);
   const out = {};
   for (const app of o.apps) {
     const fx = await d.ensureFixture(here.top, app, {

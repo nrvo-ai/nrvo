@@ -10,6 +10,7 @@ import {
   assertOurs,
   NotOursError,
   portIsFree,
+  projectName,
   resourceNames,
 } from './resources.mjs';
 import { mainSettings, writeSettings } from './settings.mjs';
@@ -20,24 +21,51 @@ const liveWorktree = (repo, name) =>
   mkdirSync(join(repo, '.claude', 'worktrees', name), { recursive: true });
 
 test('names', () => {
-  assert.deepEqual(resourceNames('agent-AbC.9'), {
-    project: 'nrvo-wt-agent-abc-9',
+  const { project, ...rest } = resourceNames('agent-AbC.9', '/r/.claude/worktrees/agent-AbC.9');
+  assert.match(project, /^nrvo-wt-agent-abc-9-[0-9a-f]{8}$/);
+  assert.deepEqual(rest, {
     dbs: { autologger: 'wt_agent_abc_9_autologger', study: 'wt_agent_abc_9_study' },
     buckets: { autologger: 'wt-agent-abc-9-autologger', study: 'wt-agent-abc-9-study' },
     testDbs: ['wt_agent_abc_9_test', 'wt_agent_abc_9_test_study'],
   });
-  const long = resourceNames('x'.repeat(100));
+  const long = resourceNames('x'.repeat(100), '/r/x');
   assert.ok(long.project.length <= 48 && /^[a-z]/.test(long.project));
+  assert.match(long.project, /-[0-9a-f]{8}$/, 'the hash survives truncation');
   for (const n of [...Object.values(long.dbs), ...long.testDbs]) assert.ok(n.length <= 63, n);
   for (const n of Object.values(long.buckets)) assert.ok(n.length <= 63, n);
-  assert.equal(resourceNames('agent_x').project, 'nrvo-wt-agent-x');
+  assert.throws(() => projectName('agent-x'), NotOursError, 'a project needs the path');
+  assert.throws(() => projectName('agent-x', 'rel/agent-x'), NotOursError);
+});
+
+test('project names do not collide: same clean name, long names, the same worktree in two repos', () => {
+  const at = (n, repo = '/r') => projectName(n, `${repo}/.claude/worktrees/${n}`);
+  const three = ['foo_bar', 'foo-bar', 'foo.bar'].map((n) => at(n));
+  assert.equal(new Set(three).size, 3, three.join(' '));
+  const a = `${'y'.repeat(60)}-a`;
+  const b = `${'y'.repeat(60)}-b`;
+  assert.notEqual(at(a), at(b));
+  assert.notEqual(at('agent-x', '/repo1'), at('agent-x', '/repo2'));
+  assert.equal(at('agent-x'), at('agent-x'), 'stable');
+  for (const p of [...three, at(a)]) assert.match(p, /^[a-z0-9][a-z0-9_-]*$/);
 });
 
 test('assertOurs accepts only the worktree project, databases and buckets', () => {
-  const wt = { name: 'agent-x' };
-  assert.doesNotThrow(() => assertOurs('project', 'nrvo-wt-agent-x', wt));
-  for (const p of ['autologger', 'study', 'nrvo-wt-agent-y', 'nrvo-fixture-build-study'])
+  const wt = { name: 'agent-x', path: '/r/.claude/worktrees/agent-x' };
+  assert.doesNotThrow(() => assertOurs('project', projectName('agent-x', wt.path), wt));
+  for (const p of [
+    'autologger',
+    'study',
+    'nrvo-wt-agent-x',
+    projectName('agent-y', '/r/.claude/worktrees/agent-y'),
+    projectName('agent-x', '/other/.claude/worktrees/agent-x'),
+    'nrvo-fixture-build-study',
+  ])
     assert.throws(() => assertOurs('project', p, wt), NotOursError, p);
+  assert.throws(
+    () => assertOurs('project', projectName('agent-x', wt.path), { name: 'agent-x' }),
+    NotOursError,
+    'no path given',
+  );
   assert.doesNotThrow(() => assertOurs('db', 'wt_agent_x_autologger', wt));
   assert.doesNotThrow(() => assertOurs('db', 'wt_agent_x_study', wt));
   assert.doesNotThrow(() => assertOurs('bucket', 'wt-agent-x-study', wt));

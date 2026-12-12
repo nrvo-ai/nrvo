@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
+import { COMPOSE_FILE } from './containers.mjs';
 
 export const USER_CONTAINERS = [
   'autologger-postgres-1',
@@ -35,15 +36,28 @@ export const userContainerStates = () =>
     }),
   );
 
+// True when `args` has `flag` immediately followed by `value`.
+const hasPair = (args, flag, value) => args.some((a, i) => a === flag && args[i + 1] === value);
+
 // Every command: never `docker exec`, no argument (or our env variable) naming a user container,
-// a user compose project or a user port.
+// a user compose project or a user port; every `docker compose` runs the plugin's compose file
+// with `--env-file /dev/null` (never a repo compose file or .env).
 export function assertNoUserContainers(calls) {
   for (const c of calls) {
     const line = `${c.cmd} ${c.args.join(' ')}`;
     if (c.cmd === 'docker') {
       assert.notEqual(c.args[0], 'exec', `docker exec: ${line}`);
-      if (c.args[0] === 'compose')
+      if (c.args[0] === 'compose') {
         assert.match(c.args[2], /^nrvo-(wt-|fixture-build-)/, `compose project: ${line}`);
+        assert.ok(
+          hasPair(c.args, '-f', COMPOSE_FILE),
+          `compose without -f ${COMPOSE_FILE}: ${line}`,
+        );
+        assert.ok(
+          hasPair(c.args, '--env-file', '/dev/null'),
+          `compose without --env-file /dev/null: ${line}`,
+        );
+      }
     }
     const env = Object.entries(c.opts?.env ?? {})
       .filter(([k]) => /^(NRVO_|DATABASE_URL|STUDY_DATABASE_URL|S3_)/.test(k))
@@ -67,6 +81,7 @@ const FIELDS = {
   'nrvo.dev.role': 'role',
   'nrvo.dev.worktree': 'worktree',
   'nrvo.dev.path': 'path',
+  'nrvo.dev.repo': 'repo',
   'nrvo.dev.fixture-build': 'fixture_build',
   'nrvo.dev.pid': 'pid',
 };
@@ -113,7 +128,7 @@ export function fakeDocker({ containers = [], volumes = [], dbs = {}, fail } = {
     if (sub === 'up') {
       const env = opts.env ?? {};
       const labels = { project, role: env.NRVO_ROLE };
-      for (const l of [env.NRVO_OWNER_LABEL, env.NRVO_DETAIL_LABEL]) {
+      for (const l of [env.NRVO_OWNER_LABEL, env.NRVO_DETAIL_LABEL, env.NRVO_REPO_LABEL]) {
         const [k, v] = labelOf(l);
         if (FIELDS[k]) labels[FIELDS[k]] = v;
       }
@@ -182,8 +197,9 @@ export function fakeDocker({ containers = [], volumes = [], dbs = {}, fail } = {
   return { run, calls, state, compose, exec };
 }
 
-// A container of a stack project, as `docker ps` reports it to containers.mjs.
-export const stackContainer = (project, service, { worktree, path, state = 'running' }) => ({
+// A container of a stack project, as `docker ps` reports it to containers.mjs (`repo`: its
+// nrvo.dev.repo label, the main checkout's root).
+export const stackContainer = (project, service, { worktree, path, repo, state = 'running' }) => ({
   id: `${project}-${service}`,
   name: `${project}-${service}-1`,
   state,
@@ -192,6 +208,7 @@ export const stackContainer = (project, service, { worktree, path, state = 'runn
   role: 'stack',
   worktree,
   path,
+  repo,
 });
 
 export function fakeS3({ buckets = {} } = {}) {
