@@ -176,4 +176,96 @@ describe('changes.revert', () => {
     expect(await counts()).toEqual({ ...start, messages: start.messages - 1 });
     expect(await db.select().from(orchestrators)).toHaveLength(1);
   });
+  it('refuses card undos that would break the lead link or delete the card', async () => {
+    const owner = await signUp('rev-card-owner@example.com');
+    const [team] = await call(owner, 'teams.list', {});
+    const teamId: string = team.id;
+    await db.insert(installations).values({
+      id: '88',
+      teamId,
+      accountLogin: 'acme2',
+      accountType: 'User',
+      claimedBy: owner.user.id,
+    });
+    await db.insert(repos).values({ id: 'r88', installationId: '88', fullName: 'acme2/web' });
+    const orchestrator = await call(owner, 'orchestrator.register', { teamId, host: 'box' });
+    const newCard = async () => {
+      const id = newId('card');
+      await db.insert(cards).values({ id, teamId, repoId: 'r88', title: 't', source: 'web' });
+      await call(owner, 'cards.claim', { ...orchestrator, cardId: id });
+      return id;
+    };
+    const revert = (changeId: string) => codeOf(call(owner, 'changes.revert', { changeId }));
+    const cardRow = async (id: string) =>
+      (await db.select().from(cards).where(eq(cards.id, id)))[0];
+
+    // leads.register: the card change would unlink an active lead.
+    const cardA = await newCard();
+    const lead = await call(owner, 'leads.register', {
+      orchestrator,
+      cardId: cardA,
+      feature: 'a',
+      branch: 'feat/a',
+      host: 'box',
+      tmuxSession: 'lead-a',
+    });
+    const regChange = await latestChange('card', cardA);
+    const beforeCard = await cardRow(cardA);
+    expect(beforeCard!.leadId).toBe(lead.leadId);
+    expect(await revert(regChange.id)).toBe('conflict');
+    expect(await cardRow(cardA)).toEqual(beforeCard);
+    const [leadRow] = await db.select().from(leads).where(eq(leads.id, lead.leadId));
+    expect(leadRow!.state).not.toBe('retired');
+
+    // leads.remove: the card change would link a retired lead.
+    await call(owner, 'leads.remove', { leadId: lead.leadId, moveCardTo: 'closed' });
+    const rmChange = await latestChange('card', cardA);
+    expect(rmChange.id).not.toBe(regChange.id);
+    const afterRemove = await cardRow(cardA);
+    expect(await revert(rmChange.id)).toBe('conflict');
+    expect(await cardRow(cardA)).toEqual(afterRemove);
+
+    // A card create: undo would delete the card and its messages.
+    const cardB = newId('card');
+    await db.insert(cards).values({ id: cardB, teamId, repoId: 'r88', title: 'b', source: 'web' });
+    const [rowB] = await db.select().from(cards).where(eq(cards.id, cardB));
+    const createId = newId('chg');
+    await db.insert(changes).values({
+      id: createId,
+      actorId: owner.user.id,
+      via: 'web',
+      op: 'cards.create',
+      entity: 'card',
+      entityId: cardB,
+      kind: 'create',
+      summary: 'Opened card',
+      teamId,
+      after: snapshot(rowB),
+      groupId: newId('grp'),
+    });
+    await db.insert(messages).values({
+      id: newId('msg'),
+      teamId,
+      target: 'orchestrator',
+      cardId: cardB,
+      kind: 'mention',
+      state: 'pending',
+      repoFullName: 'acme2/web',
+      number: 1,
+      githubId: 'comment:keep',
+      url: '',
+      authorLogin: 'alice',
+      authorAssociation: 'MEMBER',
+      body: 'hi',
+    } as never);
+    expect(await revert(createId)).toBe('conflict');
+    expect(await cardRow(cardB)).toBeDefined();
+    expect(await db.select().from(messages).where(eq(messages.cardId, cardB))).toHaveLength(1);
+
+    // A person's plain lane change still undoes.
+    const cardC = await newCard();
+    await call(owner, 'cards.setLane', { cardId: cardC, lane: 'blocked', reason: 'wait' });
+    expect(await revert((await latestChange('card', cardC)).id)).toBe('ok');
+    expect((await cardRow(cardC))!.lane).toBe('starting');
+  });
 });
