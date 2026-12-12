@@ -14,7 +14,7 @@ import type { Db } from './db.ts';
 export const JOB_KINDS = ['github_event', 'pr_check'] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
-export type ChangeEntity = 'card' | 'lead' | 'message' | 'installation';
+export type ChangeEntity = 'card' | 'orchestrator' | 'lead' | 'message' | 'installation';
 
 /** Realtime messages: the web app refetches on these. */
 export type FactoryBusMessage = { type: 'invalidate'; entity: string; id?: string };

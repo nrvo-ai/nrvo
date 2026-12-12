@@ -1,6 +1,8 @@
 // Importing a module registers its ops; the order is the MCP tool order.
 import '../db.ts'; // configures the kernel (op input schemas) before any op registers
 import './account.ts';
+import './orchestrators.ts';
+import './cards.ts';
 import { registerChangeEntity } from '@nrvo/kernel';
 import { cards, installations, leads, messages } from '../schema.ts';
 

@@ -3,6 +3,16 @@
 import { z } from 'zod';
 
 const Id = z.string().min(1).max(64);
+const Key = z.string().min(1).max(200).describe('The agent key issued at registration.');
+const Lane = z.enum([
+  'requested',
+  'starting',
+  'building',
+  'in_review',
+  'merged',
+  'blocked',
+  'closed',
+]);
 const Email = z.string().trim().min(3).max(320);
 
 export const factoryOpInputs = {
@@ -24,6 +34,33 @@ export const factoryOpInputs = {
     limit: z.number().int().min(1).max(200).default(50),
   }),
   'changes.revert': z.object({ changeId: Id.describe('Change id from changes_list.') }),
+  'orchestrator.register': z.object({
+    teamId: Id,
+    host: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .describe('Name of the machine the orchestrator runs on.'),
+  }),
+  'orchestrator.heartbeat': z.object({ orchestratorId: Id, key: Key }),
+  'cards.list': z.object({ teamId: Id, lanes: z.array(Lane).max(7).optional() }),
+  'cards.get': z.object({ cardId: Id }),
+  'cards.claim': z.object({
+    orchestratorId: Id,
+    key: Key,
+    cardId: Id.describe('A card in the requested lane.'),
+  }),
+  'cards.move': z.object({
+    agent: z.union([
+      z.object({ orchestratorId: Id, key: Key }),
+      z.object({ leadId: Id, key: Key }),
+    ]),
+    cardId: Id,
+    // Any lane parses; the op answers bad_request for the ones an agent may not move a card to.
+    lane: Lane,
+    reason: z.string().trim().min(1).max(1000).optional().describe('Required for blocked.'),
+  }),
 };
 
 export type TeamRole = 'owner' | 'admin' | 'member';
@@ -74,6 +111,55 @@ export interface ChangeSummary {
   revertedAt: string | null;
 }
 
+export type CardLane = z.infer<typeof Lane>;
+
+export interface CardSummary {
+  id: string;
+  teamId: string;
+  repoId: string;
+  repoFullName: string;
+  title: string;
+  source: 'issue' | 'pr' | 'web';
+  sourceNumber: number | null;
+  issueNumber: number | null;
+  lane: CardLane;
+  prevLane: CardLane | null;
+  blockedReason: string | null;
+  orchestratorId: string | null;
+  leadId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CardDetail extends CardSummary {
+  body: string;
+  lead: {
+    id: string;
+    feature: string;
+    label: string;
+    branch: string;
+    prNumber: number | null;
+    adopted: boolean;
+    host: string;
+    tmuxSession: string;
+    state: 'active' | 'parked' | 'retired';
+    lastSeenAt: string | null;
+  } | null;
+  pull: {
+    number: number;
+    state: string;
+    draft: boolean;
+    merged: boolean;
+    mergeable: boolean | null;
+    headSha: string;
+    labels: string[];
+    ciConclusion: string | null;
+  } | null;
+  issues: number[];
+  /** Messages for this card by state. */
+  messages: Record<'held' | 'pending' | 'delivered' | 'answered' | 'dismissed', number>;
+}
+
 export interface FactoryOpOutputs {
   'me.get': {
     user: { id: string; email: string; name: string; isSuperadmin: boolean; status: string };
@@ -93,6 +179,12 @@ export interface FactoryOpOutputs {
   'tokens.revoke': { revoked: true };
   'changes.list': ChangeSummary[];
   'changes.revert': { changeId: string };
+  'orchestrator.register': { orchestratorId: string; key: string };
+  'orchestrator.heartbeat': { ok: true };
+  'cards.list': CardSummary[];
+  'cards.get': CardDetail;
+  'cards.claim': CardDetail;
+  'cards.move': CardDetail;
 }
 export type FactoryCompactOpOutputs = Record<never, never>;
 export type FactoryOpName = keyof typeof factoryOpInputs;
