@@ -63,6 +63,7 @@ export function createApp(): Hono<HostEnv> {
         googleAuth: env.google !== null,
         devLogin: env.devLogin && !isProd,
         github: githubConfigured(),
+        appSlug: env.github.appSlug,
         publicUrl: env.publicUrl,
       },
     }),

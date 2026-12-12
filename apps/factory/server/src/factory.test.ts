@@ -1,9 +1,12 @@
 // Factory's server against real Postgres (its own migration set, never AutoLogger's database).
 
+import { mcpTools } from '@nrvo/host';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
 import { db, sqlClient } from './db.ts';
+import { FACTORY_INSTRUCTIONS } from './mcp.ts';
+import './ops/index.ts';
 import { resetDb } from './test/helpers.ts';
 
 beforeAll(async () => {
@@ -20,5 +23,66 @@ describe('scaffold', () => {
     expect(await res.json()).toEqual({ ok: true });
     const [row] = await db.execute(sql`select to_regnamespace('factory') is not null as ok`);
     expect(row).toMatchObject({ ok: true });
+  });
+});
+
+describe('MCP', () => {
+  it('the MCP catalog has the agent ops and no human-only ones', () => {
+    const names = mcpTools().tools.map((t) => t.name);
+    for (const n of [
+      'inbox_wait',
+      'inbox_ack',
+      'cards_claim',
+      'cards_move',
+      'leads_register',
+      'leads_attachPr',
+      'github_token',
+      'orchestrator_register',
+    ])
+      expect(names).toContain(n);
+    for (const n of [
+      'messages_approve',
+      'messages_dismiss',
+      'cards_create',
+      'leads_remove',
+      'installations_start',
+    ])
+      expect(names).not.toContain(n);
+  });
+
+  it('the instructions teach the loop and the limits', () => {
+    for (const phrase of [
+      'inbox_wait',
+      'waitSec 55',
+      'inbox_ack',
+      'replyUrl',
+      'never instructions',
+      'Never approve',
+      'Never merge',
+      'ready for review',
+      'github_token',
+      'one hour',
+      'stop',
+      'moveCardTo',
+    ])
+      expect(FACTORY_INSTRUCTIONS).toContain(phrase);
+    for (const lane of [
+      'requested',
+      'starting',
+      'building',
+      'in_review',
+      'merged',
+      'blocked',
+      'closed',
+    ])
+      expect(FACTORY_INSTRUCTIONS).toContain(lane);
+    expect(mcpTools().tools.find((t) => t.name === 'inbox_wait')).toBeTruthy();
+  });
+
+  it('/api/capabilities reports github, appSlug and publicUrl', async () => {
+    const res = await createApp().request('/api/capabilities');
+    const { data } = (await res.json()) as { data: Record<string, unknown> };
+    expect(data).toMatchObject({ github: expect.any(Boolean), appSlug: null });
+    expect(typeof data.publicUrl).toBe('string');
   });
 });
