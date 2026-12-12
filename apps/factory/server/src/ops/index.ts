@@ -4,6 +4,7 @@ import './account.ts';
 import './orchestrators.ts';
 import './cards.ts';
 import './inbox.ts';
+import './leads.ts';
 import { registerChangeEntity } from '@nrvo/kernel';
 import { cards, installations, leads, messages } from '../schema.ts';
 

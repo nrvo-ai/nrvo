@@ -2,12 +2,21 @@
 // agents may make. People create and decide cards in the web app (later tasks).
 
 import type { Ctx } from '@nrvo/kernel';
-import { badRequest, conflict, defineOp, notFound, scopeTopic, snapshot } from '@nrvo/kernel';
+import {
+  badRequest,
+  conflict,
+  defineOp,
+  newId,
+  notFound,
+  scopeTopic,
+  snapshot,
+} from '@nrvo/kernel';
 import { and, eq, inArray } from 'drizzle-orm';
-import { requireLead, requireOrchestrator } from '../agents.ts';
+import { preparing, requireLead, requireOrchestrator } from '../agents.ts';
 import type { CardDetail, CardLane, CardSummary } from '../contract.ts';
+import { github } from '../github/api.ts';
 import { cards, issueLinks, leads, messages, pulls, repos } from '../schema.ts';
-import { type CardRow, requireCard, requireTeam } from '../scopes.ts';
+import { type CardRow, requireCard, requireTeam, teamOfRepo } from '../scopes.ts';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -219,5 +228,95 @@ defineOp({
     if (!after) throw conflict('The card moved meanwhile; read it again.');
     await recordMove(ctx, card, after, `Moved card ${after.title} to ${lane}`);
     return cardDetail(ctx.db, after);
+  },
+});
+
+const BOARD_FOOTER = '\n\n— opened from the Factory board';
+
+/** The repo a team may open issues in: it belongs to an installation the team claimed. */
+async function teamRepo(database: Ctx['db'], teamId: string, repoId: string) {
+  const [repo] = await database.select().from(repos).where(eq(repos.id, repoId));
+  if (!repo || (await teamOfRepo(database, repoId)) !== teamId) throw notFound('Repository');
+  return repo;
+}
+
+defineOp({
+  name: 'cards.create',
+  description:
+    'A person opens a new card from the board: a GitHub issue is created in the repository and the card waits in requested for the orchestrator.',
+  kind: 'write',
+  surfaces: ['web'],
+  async prepare(actor, { teamId, repoId, title, body }) {
+    const scope = preparing(actor);
+    await requireTeam(scope, teamId, 'write');
+    const repo = await teamRepo(scope.db, teamId, repoId);
+    const issue = await github().createIssue(repo.installationId, repo.fullName, {
+      title,
+      body: `${body}${BOARD_FOOTER}`,
+    });
+    return { issue };
+  },
+  async run(ctx, { teamId, repoId, title, body }, { issue }) {
+    await requireTeam(ctx, teamId, 'write');
+    const repo = await teamRepo(ctx.db, teamId, repoId);
+    const id = newId('card');
+    const [card] = await ctx.db
+      .insert(cards)
+      .values({
+        id,
+        teamId,
+        repoId,
+        title,
+        body,
+        source: 'web',
+        issueNumber: issue.number,
+        lane: 'requested',
+        createdBy: ctx.actor.user.id,
+      })
+      .returning();
+    await ctx.record({
+      entity: 'card',
+      entityId: id,
+      kind: 'create',
+      summary: `Opened card ${title}`,
+      showId: teamId,
+      teamId,
+      before: null,
+      after: snapshot(card),
+    });
+    const [msg] = await ctx.db
+      .insert(messages)
+      .values({
+        id: newId('msg'),
+        teamId,
+        target: 'orchestrator',
+        cardId: id,
+        kind: 'new_request',
+        state: 'pending',
+        repoFullName: repo.fullName,
+        number: issue.number,
+        url: issue.url,
+        authorLogin: ctx.actor.user.name,
+        authorAssociation: 'MEMBER',
+        body: `${title}\n\n${body}`.trim(),
+      })
+      .returning();
+    await ctx.record({
+      entity: 'message',
+      entityId: msg!.id,
+      kind: 'create',
+      summary: `New request: ${title}`,
+      showId: teamId,
+      teamId,
+      before: null,
+      after: snapshot(msg),
+    });
+    ctx.publish(scopeTopic('team', teamId), { type: 'invalidate', entity: 'card', id });
+    ctx.publish(scopeTopic('orchestrator', teamId), {
+      type: 'invalidate',
+      entity: 'message',
+      id: msg!.id,
+    });
+    return cardDetail(ctx.db, card!);
   },
 });

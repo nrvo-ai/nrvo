@@ -87,6 +87,42 @@ export const factoryOpInputs = {
   'messages.list': z.object({ teamId: Id, states: z.array(MessageState).max(5).optional() }),
   'messages.approve': z.object({ messageId: Id }),
   'messages.dismiss': z.object({ messageId: Id }),
+  'cards.create': z.object({
+    teamId: Id,
+    repoId: Id.describe('A repository of the team’s installation.'),
+    title: z.string().trim().min(1).max(250),
+    body: z.string().max(20000).default(''),
+  }),
+  'leads.register': z.object({
+    orchestrator: z.object({ orchestratorId: Id, key: Key }),
+    cardId: Id.describe('A card this orchestrator claimed (lane starting).'),
+    feature: z
+      .string()
+      .min(1)
+      .max(80)
+      .describe('Short name of the feature: lowercase letters, digits and dashes.'),
+    branch: z.string().trim().min(1).max(250),
+    prNumber: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe('Adopt this existing pull request (the card must be that pull request).'),
+    host: z.string().trim().min(1).max(200),
+    tmuxSession: z.string().trim().min(1).max(200),
+  }),
+  'leads.attachPr': z.object({
+    lead: z.object({ leadId: Id, key: Key }),
+    prNumber: z.number().int().positive(),
+  }),
+  'leads.heartbeat': z.object({ lead: z.object({ leadId: Id, key: Key }) }),
+  'leads.deregister': z.object({ lead: z.object({ leadId: Id, key: Key }) }),
+  'leads.remove': z.object({
+    leadId: Id,
+    // biome-ignore lint/suspicious/noThenProperty: the op's agreed input name
+    then: z.enum(['requested', 'closed']).describe('Where the card goes next.'),
+  }),
+  'github.token': z.object({ lead: z.object({ leadId: Id, key: Key }) }),
 };
 
 export type TeamRole = 'owner' | 'admin' | 'member';
@@ -244,6 +280,13 @@ export interface FactoryOpOutputs {
   'messages.list': MessageSummary[];
   'messages.approve': { ok: true };
   'messages.dismiss': { ok: true };
+  'cards.create': CardDetail;
+  'leads.register': { leadId: string; key: string; label: string };
+  'leads.attachPr': { ok: true };
+  'leads.heartbeat': { ok: true };
+  'leads.deregister': { ok: true };
+  'leads.remove': { ok: true };
+  'github.token': { token: string; expiresAt: string; repoFullName: string };
 }
 export type FactoryCompactOpOutputs = Record<never, never>;
 export type FactoryOpName = keyof typeof factoryOpInputs;

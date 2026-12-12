@@ -3,8 +3,9 @@
 // key's SHA-256 is stored. Every failure answers not_found, so a wrong id, key or team looks alike.
 
 import { timingSafeEqual } from 'node:crypto';
-import { type Ctx, newSecret, notFound, sha256 } from '@nrvo/kernel';
+import { type Actor, type Ctx, newSecret, notFound, sha256 } from '@nrvo/kernel';
 import { and, eq, isNull } from 'drizzle-orm';
+import { db } from './db.ts';
 import { cards, leads, orchestrators, repos } from './schema.ts';
 import { type CardRow, requireTeam } from './scopes.ts';
 
@@ -72,3 +73,9 @@ export async function requireLead(
 
 export const activeOrchestrators = (teamId: string) =>
   and(eq(orchestrators.teamId, teamId), isNull(orchestrators.retiredAt));
+
+/**
+ * What an op's `prepare` authorizes with: the actor and the pooled database, outside any
+ * transaction (the op's `run` authorizes again inside its own).
+ */
+export const preparing = (actor: Actor): Ctx => ({ actor, db }) as unknown as Ctx;
