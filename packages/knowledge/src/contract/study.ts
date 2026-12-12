@@ -125,7 +125,7 @@ export interface ParsedClaim {
   problems: string[];
 }
 
-/** More citations than this on one claim is reported (lint only): cite the strongest. */
+/** More citations than this on one claim is reported by lint and refused by strictCitations. */
 export const MAX_CLAIM_CITATIONS = 3;
 const SUPERSEDED_BY = /superseded by\s+\[\[[^[\]\n]+#claim-\d+\s*(?:\|[^[\]\n]*)?\]\]/i;
 
@@ -271,6 +271,19 @@ export function parseClaims(bodyMd: string, pageSessionId?: string | null): Pars
     seen.add(c.anchor);
   }
   return out;
+}
+
+/**
+ * `## Claims` items carrying more than MAX_CLAIM_CITATIONS citations (wiki.upsert / wiki.patch
+ * `strictCitations` refuses them), each with its anchor, text and citation count.
+ */
+export function crowdedClaims(
+  bodyMd: string,
+  pageSessionId?: string | null,
+): { anchor: string; text: string; citations: number }[] {
+  return parseClaims(bodyMd, pageSessionId)
+    .filter((c) => c.citations > MAX_CLAIM_CITATIONS)
+    .map((c) => ({ anchor: c.anchor, text: c.text, citations: c.citations }));
 }
 
 // ── Numbers in a claim ───────────────────────────────────────────────────

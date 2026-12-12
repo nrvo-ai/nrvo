@@ -24,11 +24,14 @@ import {
   variantDescribed,
 } from '../config.ts';
 import {
+  appendToSection,
   claimItems,
   claimTargets,
+  crowdedClaims,
   docCitations,
   doubleBracketCitations,
   layoutIssues,
+  MAX_CLAIM_CITATIONS,
   plainText,
   proseSeconds,
   sectionExcerpt,
@@ -1273,11 +1276,30 @@ async function refuseBadCitations(
       (d) => `[${d.label}](@doc:${d.docId}): ${d.status}`,
     ),
   ];
-  if (!problems.length) return;
-  const shown = problems.slice(0, 10).join('; ');
-  const more = problems.length > 10 ? ` (and ${problems.length - 10} more)` : '';
+  // A claim line over the cap (Study claim pages): parallel writers each adding a citation
+  // would otherwise push it past MAX_CLAIM_CITATIONS; the page lock makes the later one fail here.
+  const crowded = knowledgeExtensions()?.claimKinds?.includes(row.kind)
+    ? crowdedClaims(row.bodyMd, row.sessionId).map((c) => {
+        const text = c.text.length > 80 ? `${c.text.slice(0, 79)}…` : c.text;
+        return `claim ${c.anchor} ("${text}"): ${c.citations} citations, at most ${MAX_CLAIM_CITATIONS} — keep the strongest; cite yours on your source page's ## Supports instead`;
+      })
+    : [];
+  if (!problems.length && !crowded.length) return;
+  const all = [...problems, ...crowded];
+  const shown = all.slice(0, 10).join('; ');
+  const more = all.length > 10 ? ` (and ${all.length - 10} more)` : '';
+  const what = [
+    problems.length
+      ? `${problems.length} citation${problems.length === 1 ? '' : 's'} would be flagged by wiki_lint`
+      : '',
+    crowded.length
+      ? `${crowded.length} claim${crowded.length === 1 ? ' has' : 's have'} more than ${MAX_CLAIM_CITATIONS} citations`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
   throw badRequest(
-    `strictCitations: nothing was saved. ${problems.length} citation${problems.length === 1 ? '' : 's'} would be flagged by wiki_lint: ${shown}${more}. Fix ${problems.length === 1 ? 'it' : 'them'} and save again (problems are as wiki_lint describes them), or leave out strictCitations to save now and fix afterwards.`,
+    `strictCitations: nothing was saved. ${what}: ${shown}${more}. Fix ${all.length === 1 ? 'it' : 'them'} and save again (problems are as wiki_lint describes them), or leave out strictCitations to save now and fix afterwards.`,
   );
 }
 
@@ -1545,7 +1567,7 @@ variantDescribed(
   defineOp({
     name: 'wiki.patch',
     description:
-      "Fix part of a wiki page without resending its body (pageId from wiki_list / wiki_get; no need to read the page first to append). edits: [{ find, replace, all? }] are exact, case-sensitive replacements applied in order; each `find` must occur exactly once at that point (otherwise bad_request saying how often it matched, with the stored form when the find names a session by episode ref; add surrounding text to make it unique), and nothing is saved unless every edit applies. all: true replaces every occurrence instead (at least one), except those inside [[links]] and inside the labels of links and citations (`[label](…)`; their targets are replaced), which it leaves alone — e.g. to link every mention at once (find `Dana Lee`, replace `[[Dana Lee]]`: an existing [[Dana Lee]] or [[Dana Lee's Podcast]] is not touched). To get a line's exact raw Markdown for a find, use wiki_list with `find` (its `lines`) instead of reading the whole page. aliases (optional) replaces the page's aliases without touching the body ([] removes them all; it may be the only thing passed). append (optional) adds Markdown on a new line at the end; appendUploadId (from wiki_createUpload, after PUTting the file) appends a long section from a file instead. Citations and their short forms are as in wiki_upsert; a citation `to` up to 5 s past its session's audio end is clamped (anywhere in the saved body) and listed in clampedCitations, so a `to=` in a later `find` must match the stored end. Saved as one new revision, undoable from the change log. baseRevision (optional, as in wiki_upsert): if the page has moved on since, conflict and nothing is saved; without it the edits apply to whatever the page holds now. strictCitations: true (optional, as in wiki_upsert) refuses the save, listing them, when the patched body has a citation wiki_lint would flag — including ones already on the page, so fix those too or leave the flag out. Labels starting with a timecode that is off their range are rewritten to it, as in wiki_upsert. Returns the page summary without the body, plus citationCount, badCitations, clampedCitations, relabeledCitations, episodeRefs and the page's review items (reviewItems, proseSeconds, layout, tagWarnings, unheardLinks, as in wiki_upsert); agents get only { id, title, kind, revision, unresolvedLinks, citationCount, badCitations, clampedCitations, relabeledCitations } by default, like wiki_upsert (pass compact: false for the summary), unresolvedLinks = [[link]] targets in the saved body matching no page yet.",
+      "Fix part of a wiki page without resending its body (pageId from wiki_list / wiki_get; no need to read the page first to append). edits: [{ find, replace, all? }] are exact, case-sensitive replacements applied in order; each `find` must occur exactly once at that point (otherwise bad_request saying how often it matched, with the stored form when the find names a session by episode ref; add surrounding text to make it unique), and nothing is saved unless every edit applies. all: true replaces every occurrence instead (at least one), except those inside [[links]] and inside the labels of links and citations (`[label](…)`; their targets are replaced), which it leaves alone — e.g. to link every mention at once (find `Dana Lee`, replace `[[Dana Lee]]`: an existing [[Dana Lee]] or [[Dana Lee's Podcast]] is not touched). To get a line's exact raw Markdown for a find, use wiki_list with `find` (its `lines`) instead of reading the whole page. aliases (optional) replaces the page's aliases without touching the body ([] removes them all; it may be the only thing passed). append (optional) adds Markdown on a new line at the end; appendUploadId (from wiki_createUpload, after PUTting the file) appends a long section from a file instead. appendTo (optional, with append or appendUploadId) appends at the end of one section instead of the end of the page: a heading as \"## Appearances\" (that level) or \"Appearances\" (any level), case and spacing ignored, headings in code blocks ignored; the text goes on a new line after the section's last non-blank line (its subsections included) — when no heading or several match, bad_request lists the page's headings and nothing is saved. Citations and their short forms are as in wiki_upsert; a citation `to` up to 5 s past its session's audio end is clamped (anywhere in the saved body) and listed in clampedCitations, so a `to=` in a later `find` must match the stored end. Saved as one new revision, undoable from the change log. baseRevision (optional, as in wiki_upsert): if the page has moved on since, conflict and nothing is saved; without it the edits apply to whatever the page holds now. strictCitations: true (optional, as in wiki_upsert) refuses the save, listing them, when the patched body has a citation wiki_lint would flag — including ones already on the page, so fix those too or leave the flag out. Labels starting with a timecode that is off their range are rewritten to it, as in wiki_upsert. Returns the page summary without the body, plus citationCount, badCitations, clampedCitations, relabeledCitations, episodeRefs and the page's review items (reviewItems, proseSeconds, layout, tagWarnings, unheardLinks, as in wiki_upsert); agents get only { id, title, kind, revision, unresolvedLinks, citationCount, badCitations, clampedCitations, relabeledCitations } by default, like wiki_upsert (pass compact: false for the summary), unresolvedLinks = [[link]] targets in the saved body matching no page yet.",
     kind: 'write',
     surfaces: ['web', 'mcp'],
     async run(
@@ -1555,6 +1577,7 @@ variantDescribed(
         edits,
         append: appendMd,
         appendUploadId,
+        appendTo,
         aliases,
         baseRevision,
         strictCitations,
@@ -1593,7 +1616,11 @@ variantDescribed(
         const i0 = body.indexOf(e.find);
         body = body.slice(0, i0) + e.replace + body.slice(i0 + e.find.length);
       }
-      if (append) body = body && !body.endsWith('\n') ? `${body}\n${append}` : body + append;
+      if (append && appendTo) {
+        const r = appendToSection(body, appendTo, append);
+        if ('error' in r) throw badRequest(r.error);
+        body = r.bodyMd;
+      } else if (append) body = body && !body.endsWith('\n') ? `${body}\n${append}` : body + append;
       const clamp = await clampCitationEnds(ctx, layer, body, row.sessionId);
       const relabel = relabelCitations(clamp.bodyMd, row.sessionId);
       body = relabel.bodyMd;

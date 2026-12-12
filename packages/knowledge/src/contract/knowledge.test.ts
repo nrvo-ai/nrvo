@@ -1,5 +1,41 @@
 import { describe, expect, it } from 'vitest';
-import { layoutIssues, plainText, proseSeconds, wikiBlocks, wikiSections } from './knowledge.ts';
+import {
+  appendToSection,
+  layoutIssues,
+  plainText,
+  proseSeconds,
+  wikiBlocks,
+  wikiSections,
+} from './knowledge.ts';
+
+describe('appendToSection', () => {
+  const source = '## Summary\nS.\n\n## Supports\n- a\n- b\n\n## Contradicts\nNone found.\n';
+  it('appends at the end of a middle section, keeping the blank line', () => {
+    expect(appendToSection(source, '## Supports', '- c')).toEqual({
+      bodyMd: '## Summary\nS.\n\n## Supports\n- a\n- b\n- c\n\n## Contradicts\nNone found.\n',
+    });
+  });
+  it('matches any level without #s, case-insensitively; the last section too', () => {
+    expect(appendToSection(source, 'contradicts', '- x')).toEqual({
+      bodyMd: '## Summary\nS.\n\n## Supports\n- a\n- b\n\n## Contradicts\nNone found.\n- x\n',
+    });
+  });
+  it('refuses a missing heading, a wrong level and an ambiguous one', () => {
+    expect(appendToSection(source, '## Claims', '- c')).toEqual({
+      error: expect.stringContaining('no such heading (its headings: ## Summary, ## Supports'),
+    });
+    expect('error' in appendToSection(source, '### Supports', '- c')).toBe(true);
+    expect(appendToSection('## A\n### X\n## B\n### X', 'X', '-')).toEqual({
+      error: expect.stringContaining('matches 2 headings'),
+    });
+  });
+  it('ignores headings inside code fences and includes subsections', () => {
+    const body = '## Claims\n- a\n### Sub\n- s\n```\n## Notes\n```\n\n## Notes\nn';
+    expect(appendToSection(body, '## Claims', '- b')).toEqual({
+      bodyMd: '## Claims\n- a\n### Sub\n- s\n```\n## Notes\n```\n- b\n\n## Notes\nn',
+    });
+  });
+});
 
 const page = `Opening paragraph about [[Joe DeRosa]] [00:01:00](@60-90).
 
