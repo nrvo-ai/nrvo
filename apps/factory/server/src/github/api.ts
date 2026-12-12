@@ -64,7 +64,7 @@ export interface GitHubApi {
 }
 
 const NOT_SET_UP =
-  'This server has no GitHub App configured (the operator sets GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_PATH and GITHUB_WEBHOOK_SECRET).';
+  'This server has no GitHub App configured (the operator sets GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_PATH, GITHUB_WEBHOOK_SECRET and GITHUB_APP_SLUG).';
 const OAUTH_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const LIST_PAGE_LIMIT = 10;
 

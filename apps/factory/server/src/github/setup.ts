@@ -5,11 +5,12 @@
 
 import { actorFromSessionToken, sessionTokenFromCookieHeader } from '@nrvo/host';
 import { changes, newId, publish, scopeTopic, snapshot } from '@nrvo/kernel';
-import { and, eq, ne, notExists, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from '../db.ts';
-import { cards, installations, installStates, repos } from '../schema.ts';
+import { installations, installStates } from '../schema.ts';
 import { accessOf, teamRole } from '../scopes.ts';
 import { github } from './api.ts';
+import { upsertRepos } from './repos.ts';
 
 export const GITHUB_SETUP_ROUTE = '/github/setup';
 
@@ -85,27 +86,7 @@ export async function handleGitHubSetup(req: Request): Promise<Response> {
         },
       })
       .returning();
-    for (const r of list) {
-      // A repo deleted and recreated has a new id but the same name: the old row makes way, or
-      // stays out of the way under a name no one can have when cards keep its history.
-      const stale = and(eq(repos.fullName, r.fullName), ne(repos.id, r.id));
-      await tx
-        .delete(repos)
-        .where(
-          and(
-            stale,
-            notExists(tx.select({ id: cards.id }).from(cards).where(eq(cards.repoId, repos.id))),
-          ),
-        );
-      await tx
-        .update(repos)
-        .set({ fullName: sql`${repos.fullName} || '#' || ${repos.id}` })
-        .where(stale);
-      await tx
-        .insert(repos)
-        .values({ id: r.id, installationId, fullName: r.fullName })
-        .onConflictDoUpdate({ target: repos.id, set: { installationId, fullName: r.fullName } });
-    }
+    await upsertRepos(tx, installationId, list);
     await tx.insert(changes).values({
       id: newId('chg'),
       at: sql`clock_timestamp()`,

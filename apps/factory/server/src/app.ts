@@ -14,6 +14,7 @@ import {
 } from '@nrvo/host';
 import { newId, teamMembers, teams } from '@nrvo/kernel';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { env, githubConfigured, isProd } from './env.ts';
 import { GITHUB_SETUP_ROUTE, handleGitHubSetup } from './github/setup.ts';
 import { GITHUB_WEBHOOK_ROUTE, handleGitHubWebhook } from './github/webhook.ts';
@@ -53,7 +54,16 @@ export function createApp(): Hono<HostEnv> {
   app.route('/', mcpRoutes);
   app.get('/healthz', (c) => c.json({ ok: true }));
   // GitHub's signed deliveries: verified and queued for the worker, nothing more.
-  app.post(GITHUB_WEBHOOK_ROUTE, (c) => handleGitHubWebhook(c.req.raw));
+  // GitHub caps payloads at 25 MB: anything larger is refused before it is read.
+  app.post(
+    GITHUB_WEBHOOK_ROUTE,
+    bodyLimit({
+      maxSize: 25 * 1024 * 1024,
+      onError: (c) =>
+        c.json({ ok: false, error: { code: 'too_large', message: 'Payload too large.' } }, 413),
+    }),
+    (c) => handleGitHubWebhook(c.req.raw),
+  );
   // GitHub sends the installer back here; the claim is checked with their own GitHub token.
   app.get(GITHUB_SETUP_ROUTE, (c) => handleGitHubSetup(c.req.raw));
   app.get('/api/capabilities', (c) =>

@@ -107,7 +107,7 @@ describe('applying routed events', () => {
       cardId: lead.cardId,
       kind: 'comment',
       state: 'pending',
-      githubId: '3001',
+      githubId: 'comment:3001',
       authorLogin: 'alice',
       body: '@agent please fix this',
     });
@@ -143,7 +143,7 @@ describe('applying routed events', () => {
       cardId: all[0]!.id,
       kind: 'new_request',
       state: 'pending',
-      githubId: '2002',
+      githubId: 'issue:2002',
     });
     expect(heard).toEqual([{ type: 'invalidate', entity: 'message', id: rows[0]!.id }]);
   });
@@ -424,6 +424,120 @@ describe('applying routed events', () => {
     expect((await db.select().from(repos)).map((r) => r.fullName).sort()).toEqual([
       'nrvo-ai/api',
       'nrvo-ai/web',
+    ]);
+  });
+
+  it('an issue and a comment with the same GitHub id both become cards', async () => {
+    await setup(false);
+    await event(
+      'issues',
+      fx('issues', (p) => (p.issue.id = 3001)),
+    );
+    await event('issue_comment', fx('issue_comment'));
+    const all = await db.select().from(cards);
+    expect(all.map((c) => c.sourceNumber).sort()).toEqual([12, 13]);
+    const sent = await db.select().from(messages);
+    expect(sent.map((m) => m.githubId).sort()).toEqual(['comment:3001', 'issue:3001']);
+  });
+
+  it('a failed suite covering two lead PRs tells both leads', async () => {
+    const first = (await setup())!;
+    const cardId = newId('card');
+    const leadId = newId('lead');
+    await db.insert(cards).values({
+      id: cardId,
+      teamId,
+      repoId: REPO,
+      title: 'Second',
+      source: 'web',
+      lane: 'building',
+      leadId,
+    });
+    await db.insert(leads).values({
+      id: leadId,
+      teamId,
+      userId,
+      cardId,
+      feature: 'second',
+      label: 'lead:second',
+      branch: 'lead/second',
+      prNumber: 8,
+      keyHash: newId('k'),
+      host: 'box',
+      tmuxSession: 'second',
+    });
+    await event(
+      'check_suite',
+      fx('check_suite', (p) => {
+        p.check_suite.pull_requests.push({ number: 8 });
+      }),
+    );
+    const sent = await db.select().from(messages).where(eq(messages.kind, 'ci_failed'));
+    expect(sent.map((m) => [m.leadId, m.githubId]).sort()).toEqual(
+      [
+        [first.leadId, 'suite:7001:7'],
+        [leadId, 'suite:7001:8'],
+      ].sort(),
+    );
+  });
+
+  it("the app's own comment is ignored under its configured slug", async () => {
+    await setup();
+    env.github.appSlug = 'factory-dev';
+    try {
+      await event(
+        'issue_comment',
+        fx('issue_comment', (p) => {
+          p.issue.number = 7;
+          p.issue.pull_request = { url: 'x' };
+          p.comment.user = { login: 'factory-dev[bot]', type: 'Bot' };
+        }),
+      );
+      expect(await db.select().from(messages)).toEqual([]);
+    } finally {
+      env.github.appSlug = 'factory';
+    }
+  });
+
+  it('a repo recreated under the same name is processed by webhook', async () => {
+    await setup(false);
+    // Deleted on GitHub and made again: a new id, the old name.
+    expect(
+      await event(
+        'issues',
+        fx('issues', (p) => {
+          p.repository.id = 1009;
+        }),
+      ),
+    ).toMatch(/card/);
+    expect(await db.select().from(repos)).toMatchObject([
+      { id: '1009', installationId: '42', fullName: 'nrvo-ai/web' },
+    ]);
+    expect(await db.select().from(cards)).toMatchObject([{ repoId: '1009' }]);
+  });
+
+  it("another team's stale row of the same name is renamed, never deleted", async () => {
+    await setup(false);
+    const other = await signUp('other-team@example.com');
+    const [otherTeam] = await call(other, 'teams.list', {});
+    await db.delete(repos);
+    await db
+      .insert(installations)
+      .values({ id: '43', teamId: otherTeam.id, accountLogin: 'old', accountType: 'User' });
+    await db.insert(repos).values([
+      { id: '999', installationId: '43', fullName: 'nrvo-ai/web' },
+      { id: '998', installationId: '43', fullName: 'nrvo-ai/api' },
+    ]);
+    // By an event on the repo.
+    await event('issues', fx('issues'));
+    // By the installation adding a repo.
+    await event('installation_repositories', fx('installation_repositories'));
+    const rows = await db.select().from(repos).orderBy(repos.id);
+    expect(rows.map((r) => [r.id, r.installationId, r.fullName])).toEqual([
+      ['1001', '42', 'nrvo-ai/web'],
+      ['1002', '42', 'nrvo-ai/api'],
+      ['998', '43', 'nrvo-ai/api#998'],
+      ['999', '43', 'nrvo-ai/web#999'],
     ]);
   });
 });

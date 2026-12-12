@@ -102,7 +102,7 @@ describe('routeEvent', () => {
         kind: 'comment',
         held: false,
         source: src({
-          githubId: '3001',
+          githubId: 'comment:3001',
           url: 'https://github.com/nrvo-ai/web/issues/12#issuecomment-3001',
           authorLogin: 'alice',
           authorAssociation: 'MEMBER',
@@ -117,7 +117,7 @@ describe('routeEvent', () => {
         kind: 'review',
         held: false,
         source: src({
-          githubId: '5001',
+          githubId: 'review:5001',
           url: 'https://github.com/nrvo-ai/web/pull/7#pullrequestreview-5001',
           authorAssociation: 'COLLABORATOR',
           body: 'Please rename the helper.',
@@ -131,7 +131,7 @@ describe('routeEvent', () => {
         kind: 'review_comment',
         held: false,
         source: src({
-          githubId: '6001',
+          githubId: 'review_comment:6001',
           url: 'https://github.com/nrvo-ai/web/pull/7#discussion_r6001',
           authorAssociation: 'COLLABORATOR',
           body: 'This line leaks the token.',
@@ -152,7 +152,7 @@ describe('routeEvent', () => {
         held: false,
         source: src({
           number: 20,
-          githubId: '3001',
+          githubId: 'comment:3001',
           url: 'https://github.com/nrvo-ai/web/issues/12#issuecomment-3001',
           authorLogin: 'alice',
           authorAssociation: 'MEMBER',
@@ -172,7 +172,7 @@ describe('routeEvent', () => {
         held: false,
         source: src({
           number: 13,
-          githubId: '2002',
+          githubId: 'issue:2002',
           url: 'https://github.com/nrvo-ai/web/issues/13',
           authorLogin: 'alice',
           authorAssociation: 'MEMBER',
@@ -185,7 +185,7 @@ describe('routeEvent', () => {
   it('@agent on an issue with no lead becomes a card', () => {
     const mention = src({
       number: 12,
-      githubId: '3001',
+      githubId: 'comment:3001',
       url: 'https://github.com/nrvo-ai/web/issues/12#issuecomment-3001',
       authorLogin: 'alice',
       authorAssociation: 'MEMBER',
@@ -210,7 +210,7 @@ describe('routeEvent', () => {
       source: 'issue',
       number: 13,
       title: 'Add dark mode',
-      mention: { githubId: '2002', number: 13 },
+      mention: { githubId: 'issue:2002', number: 13 },
     });
   });
 
@@ -218,7 +218,7 @@ describe('routeEvent', () => {
     const mention = (n: number) =>
       src({
         number: n,
-        githubId: '3001',
+        githubId: 'comment:3001',
         url: 'https://github.com/nrvo-ai/web/issues/12#issuecomment-3001',
         authorLogin: 'alice',
         authorAssociation: 'MEMBER',
@@ -313,7 +313,7 @@ describe('routeEvent', () => {
         held: false,
         mention: src({
           number: 9,
-          githubId: '3001',
+          githubId: 'comment:3001',
           url: 'https://github.com/nrvo-ai/web/issues/12#issuecomment-3001',
           authorLogin: 'alice',
           authorAssociation: 'MEMBER',
@@ -326,7 +326,7 @@ describe('routeEvent', () => {
       p.review.body = '@agent address these';
     });
     expect(route('pull_request_review', review)).toMatchObject([
-      { do: 'card', source: 'pr', number: 9, mention: { githubId: '5001' } },
+      { do: 'card', source: 'pr', number: 9, mention: { githubId: 'review:5001' } },
     ]);
   });
 
@@ -344,7 +344,7 @@ describe('routeEvent', () => {
         held: false,
         source: src({
           number: 9,
-          githubId: '3001',
+          githubId: 'comment:3001',
           url: 'https://github.com/nrvo-ai/web/issues/12#issuecomment-3001',
           authorLogin: 'alice',
           authorAssociation: 'MEMBER',
@@ -369,7 +369,7 @@ describe('routeEvent', () => {
       kind: 'ci_failed',
       held: false,
       source: src({
-        githubId: '7001',
+        githubId: 'suite:7001:7',
         url: 'https://github.com/nrvo-ai/web/pull/7/checks',
         authorLogin: 'github-actions',
         body: 'GitHub Actions: failure',

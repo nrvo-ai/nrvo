@@ -92,4 +92,17 @@ describe('github webhook', () => {
     expect(verifySignature('s', 'x', 'sha256=zz')).toBe(false);
     expect(verifySignature('s', 'x', sign('x', 's'))).toBe(true);
   });
+
+  it('refuses a body over 25 MB before reading it', async () => {
+    const before = (await queued()).length;
+    const body = '{}';
+    const res = await post(body, {
+      'X-GitHub-Event': 'issue_comment',
+      'X-GitHub-Delivery': 'd-big',
+      'X-Hub-Signature-256': sign(body),
+      'Content-Length': String(26 * 1024 * 1024),
+    });
+    expect(res.status).toBe(413);
+    expect(await queued()).toHaveLength(before);
+  });
 });

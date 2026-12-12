@@ -250,7 +250,7 @@ export function routeEvent(
       const source: MessageSource = {
         repoFullName,
         number: issue.number,
-        githubId: str(comment.id),
+        githubId: `comment:${str(comment.id)}`,
         url: str(comment.html_url),
         authorLogin: str(comment.user?.login),
         authorAssociation: str(comment.author_association),
@@ -312,7 +312,7 @@ export function routeEvent(
       const source: MessageSource = {
         repoFullName,
         number: issue.number,
-        githubId: str(issue.id),
+        githubId: `issue:${str(issue.id)}`,
         url: str(issue.html_url),
         authorLogin: str(issue.user?.login),
         authorAssociation: str(issue.author_association),
@@ -344,7 +344,7 @@ export function routeEvent(
       const source: MessageSource = {
         repoFullName,
         number: pr.number,
-        githubId: str(item.id),
+        githubId: `${review ? 'review' : 'review_comment'}:${str(item.id)}`,
         url: str(item.html_url),
         authorLogin: str(item.user?.login),
         authorAssociation: str(item.author_association),
@@ -389,7 +389,7 @@ export function routeEvent(
           message({ lead }, 'ci_failed', {
             repoFullName,
             number,
-            githubId: str(suite.id),
+            githubId: `suite:${str(suite.id)}:${number}`,
             url: `${str(p.repository?.html_url)}/pull/${number}/checks`,
             authorLogin: str(suite.app?.slug),
             authorAssociation: '',

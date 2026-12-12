@@ -203,7 +203,11 @@ export const messages = factory.table(
     repoFullName: text('repo_full_name').notNull(),
     /** The issue or pull request number. */
     number: integer('number').notNull(),
-    /** The comment, review or check id (null for events without one). */
+    /**
+     * The dedupe key: GitHub's id prefixed by what it numbers (`issue:`, `comment:`, `review:`,
+     * `review_comment:`, `suite:<id>:<pr>`; `delivery:` and `conflict:` for events without one),
+     * since those id spaces overlap.
+     */
     githubId: text('github_id'),
     url: text('url').notNull(),
     authorLogin: text('author_login').notNull(),

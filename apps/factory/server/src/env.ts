@@ -51,4 +51,6 @@ export const env = {
 
 /** A function, not a constant: tests set env.github to exercise the configured path. */
 export const githubConfigured = () =>
-  Boolean(env.github.appId && env.github.privateKeyPath && env.github.webhookSecret);
+  Boolean(
+    env.github.appId && env.github.privateKeyPath && env.github.webhookSecret && env.github.appSlug,
+  );

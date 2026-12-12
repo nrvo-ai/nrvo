@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
 import { db, sqlClient } from './db.ts';
+import { env, githubConfigured } from './env.ts';
 import { FACTORY_INSTRUCTIONS } from './mcp.ts';
 import './ops/index.ts';
 import { resetDb } from './test/helpers.ts';
@@ -84,5 +85,18 @@ describe('MCP', () => {
     const { data } = (await res.json()) as { data: Record<string, unknown> };
     expect(data).toMatchObject({ github: expect.any(Boolean), appSlug: null });
     expect(typeof data.publicUrl).toBe('string');
+  });
+
+  it('GitHub counts as configured only with its app slug', () => {
+    const saved = { ...env.github };
+    try {
+      Object.assign(env.github, { appId: '1', privateKeyPath: '/k.pem', webhookSecret: 's' });
+      env.github.appSlug = null;
+      expect(githubConfigured()).toBe(false);
+      env.github.appSlug = 'factory';
+      expect(githubConfigured()).toBe(true);
+    } finally {
+      Object.assign(env.github, saved);
+    }
   });
 });

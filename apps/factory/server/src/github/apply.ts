@@ -20,6 +20,7 @@ import { type Db, db, type Tx } from '../db.ts';
 import { env } from '../env.ts';
 import { cards, installations, issueLinks, leads, messages, pulls, repos } from '../schema.ts';
 import { github } from './api.ts';
+import { upsertRepos } from './repos.ts';
 import {
   type Action,
   type LeadRef,
@@ -371,14 +372,7 @@ async function installation(w: Writer, a: Extract<Action, { do: 'installation' }
     .values({ id: a.installationId, teamId: null, ...update })
     .onConflictDoUpdate({ target: installations.id, set: update })
     .returning();
-  for (const r of a.repos ?? [])
-    await w.tx
-      .insert(repos)
-      .values({ id: r.id, installationId: a.installationId, fullName: r.fullName })
-      .onConflictDoUpdate({
-        target: repos.id,
-        set: { installationId: a.installationId, fullName: r.fullName },
-      });
+  await upsertRepos(w.tx, a.installationId, a.repos ?? []);
   // A repo taken out of the installation goes, unless cards keep its history.
   if (a.removed?.length)
     await w.tx
@@ -467,7 +461,8 @@ async function applyAll(w: Writer, actions: Action[]): Promise<void> {
         // Events without an id of their own (merged, closed, ...) are keyed by their delivery, so
         // a job run again after it committed sends nothing twice.
         const githubId =
-          a.source.githubId ?? (w.deliveryId ? `${w.deliveryId}:${a.kind}:${target}` : null);
+          a.source.githubId ??
+          (w.deliveryId ? `delivery:${w.deliveryId}:${a.kind}:${target}` : null);
         await insertMessage(w, {
           teamId: lead?.teamId ?? orchestrator!.teamId,
           target,
@@ -513,7 +508,8 @@ export async function applyActions(db: Db, actions: Action[], ctx: WriteCtx): Pr
   await withWriter(db, ctx, (w) => applyAll(w, actions));
 }
 
-const appBotLogin = () => `${env.github.appSlug ?? 'factory'}[bot]`;
+/** The app's own login; empty (matches no one) when no slug is set, and then GitHub is not set up. */
+const appBotLogin = () => (env.github.appSlug ? `${env.github.appSlug}[bot]` : '');
 
 /** Installation events need no lookups. */
 const NO_CONTEXT: RouteContext = {
@@ -662,13 +658,7 @@ export async function runGitHubEvent(job: JobRow): Promise<string> {
   // Events name the repo as it is now: learn new repos and renames.
   const [known] = await db.select().from(repos).where(eq(repos.id, repo.id));
   if (known?.fullName !== repo.fullName || known?.installationId !== installationId)
-    await db
-      .insert(repos)
-      .values({ ...repo, installationId })
-      .onConflictDoUpdate({
-        target: repos.id,
-        set: { fullName: repo.fullName, installationId },
-      });
+    await db.transaction((tx) => upsertRepos(tx, installationId, [repo]));
   const ctx = await loadContext(inst.teamId, installationId, repo, event, body);
   const actions = routeEvent(event, body, inst.teamId, ctx);
   await applyActions(db, actions, { installationId, deliveryId });
@@ -733,7 +723,7 @@ export async function runPrCheck(job: JobRow): Promise<string> {
         source: {
           repoFullName: repo.fullName,
           number,
-          githubId: `${repoId}#${number}@${pull.headSha}`,
+          githubId: `conflict:${repoId}#${number}@${pull.headSha}`,
           url: `https://github.com/${repo.fullName}/pull/${number}`,
           authorLogin: '',
           authorAssociation: '',
