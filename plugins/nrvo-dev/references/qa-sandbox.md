@@ -38,8 +38,8 @@ the end: `agent-browser --session <name> close`.
 A worktree stack has its own Postgres container. Query it there, SELECTs only:
 `docker exec -e PGOPTIONS='-c default_transaction_read_only=on' <containers.postgres.name> psql -U nrvo -d <databases.<app>> -At -c "<sql>"` (the
 container name and databases from the `stack up --json` summary or your worktree's entry in
-`stack status --json`; no `containers` there means a stack of an older plugin version: stop and
-ask for `stack down` and `stack up`). Never `docker exec` into the user's containers or connect to the user's
+`stack status --json`). No `containers` there means a stack of an older plugin version: stop
+and ask for `stack down` and `stack up`. Never `docker exec` into the user's containers or connect to the user's
 `autologger` or `study` databases from a worktree stack, and never read or print `.env`
 values. Users, teams and memberships live in the `kernel` schema; module tables in `knowledge`,
 `transcripts` and `media`; the app's own (shows, sessions, events…) in `public`. psql has no search

@@ -135,7 +135,7 @@ the brief says this is a dry run. Other exits: 2 usage (fix the command), 3
 refused (a name is not this worktree's: stop, `blocked`), 4 wrong place (not in a worktree:
 stop, `blocked`), 5 the containers or a health check failed (the logs are on stderr: read them,
 run `stack down`, retry once), 1 any other error. A failed `stack up` (5 after the retry, or any
-other non-zero exit but 2) is `blocked: stack` with the reason from stderr; never skip the database
+other non-zero exit except 2, usage) is `blocked: stack` with the reason from stderr; never skip the database
 tests instead. A feature that runs no app code (docs or plugins only) skips the stack and reports
 `stack: none (not needed)`.
 
