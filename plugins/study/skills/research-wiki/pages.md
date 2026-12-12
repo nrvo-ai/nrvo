@@ -64,6 +64,8 @@ Sections worth citing, as `§<path> <heading>` — what each says, one line.
 Under `## Contradicts` only list items count (write "None found." with no links when there are
 none). Mark an entry that narrows a claim rather than contradicting it `(qualifies)` or
 `(partial)`. The synthesizer owning a claim may move its entry between Supports and Contradicts.
+Add a line to an existing source page with `wiki_patch {append, appendTo: "## Supports"}` (or
+`"## Contradicts"`): a bare append lands under the last section, Contradicts.
 
 For a recording use `**Recording:** [<title>](<YouTube URL>) · **Speaker:** … · **Transcript:**
 <date>` in place of Document/Snapshot, and `Covers` as time ranges with citations.
@@ -81,7 +83,7 @@ In `## Claims` of practice, pattern and risk pages, one list item per claim, on 
 - **Evidence:** at least one `primary` or `reputable` citation, or two `community` ones.
   Recording citations count as community; community citations from one publisher (same
   registrable domain) count as one.
-- **At most 3 citations per claim** (lint reports more). The strongest stay: `primary` before `reputable` before
+- **At most 3 citations per claim** (lint reports more; `strictCitations` refuses more). The strongest stay: `primary` before `reputable` before
   `community`, then the newest snapshot. The others remain on their source pages' Supports
   lists (`[[Page#claim-N]]`), so nothing is lost.
 - `checked` = the date you verified the citations against the current snapshot.
@@ -117,8 +119,8 @@ true}`: a `conflict` naming a page means it already exists, so keep that page:
 
 Readers never rewrite a claim page. They:
 
-- add a claim with `wiki_patch {pageId, append: "<claim line>", strictCitations: true}` (Claims
-  is the last section, so it lands there), with `status: consensus` and no anchor — the
+- add a claim with `wiki_patch {pageId, append: "<claim line>", appendTo: "## Claims",
+  strictCitations: true}` (it lands at the end of Claims), with `status: consensus` and no anchor — the
   synthesizer sets both. `strictCitations` refuses the edit, saving nothing, when a quote is not
   word for word in the document: re-copy it from `documents_read` (`documents_locate` should say
   `same` or `moved`) and patch again. It checks every citation on the page, not only yours: when
@@ -127,7 +129,8 @@ Readers never rewrite a claim page. They:
 - add a citation to an existing claim with `wiki_patch {edits: [{find: <the end of that
   line>, replace: <it + " [label](@doc:…)">}], strictCitations: true}` (get the exact line with
   `wiki_list {find}`),
-  only while it has fewer than 3 citations. A claim already at 3 gets your citation only on
+  only while it has fewer than 3 citations. `strictCitations` refuses a 4th (another reader may
+  have added one in parallel): then the citation goes on your source page's Supports. A claim already at 3 gets your citation only on
   your source page's Supports, plus a note when yours is stronger (see Claim line) so the
   synthesizer can swap it in;
 - note disagreement in their notes (and the source page's Contradicts), never by changing a
