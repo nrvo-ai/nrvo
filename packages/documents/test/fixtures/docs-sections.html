@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Example Server: A.3. Resource Settings</title>
+  <script>window.track?.('page');</script>
+</head>
+<body>
+  <nav class="navbar"><ul><li><a href="/">Home</a></li><li><a href="/about">About Example Server</a></li><li><a href="/download">Download Site Menu</a></li></ul></nav>
+  <div id="docContent">
+    <div class="navheader">
+      <table width="100%" summary="Navigation header">
+        <tr><th colspan="5" align="center">A.3. Resource Settings</th></tr>
+        <tr><td><a href="a2.html" title="A.2. Logging">Prev</a></td><td><a href="a.html" title="Chapter A. Settings">Up</a></td><th>Chapter A. Settings</th><td><a href="index.html">Home</a></td><td><a href="a4.html" title="A.4. Replication">Next</a></td></tr>
+      </table>
+      <hr>
+    </div>
+    <div class="sect1" id="resource-settings">
+      <div class="titlepage"><div><div><h2 class="title">A.3. Resource Settings</h2></div></div></div>
+      <div class="toc"><dl class="toc">
+        <dt><span class="sect2"><a href="#sect-pool">A.3.1. Buffer Pools</a></span></dt>
+        <dt><span class="sect2"><a href="#sect-spill">A.3.2. Spill Files</a></span></dt>
+        <dt><span class="sect2"><a href="#sect-worker">A.3.3. Worker Threads</a></span></dt>
+        <dt><span class="sect2"><a href="#sect-batch">A.3.4. Batch Writer</a></span></dt>
+        <dt><span class="sect2"><a href="#sect-timer">A.3.5. Timer Wheel</a></span></dt>
+        <dt><span class="sect2"><a href="#sect-reader">A.3.6. Async Readers</a></span></dt>
+      </dl></div>
+    <div class="sect2" id="sect-pool">
+      <div class="titlepage"><div><div><h3 class="title">A.3.1. Buffer Pools</h3></div></div></div>
+      <div class="variablelist">
+       <dl class="variablelist">
+        <dt id="guc-pool-1"><code class="varname">pool_option_1</code> (<code class="type">integer</code>)</dt>
+        <dd>
+          <p>The pool setting number 1 controls behaviour 1, which matters when the server is busy, the disk is slow, or sessions compete. The pool setting number 1 controls behaviour 2, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+        </dd>
+        <dt id="guc-pool-2"><code class="varname">pool_option_2</code> (<code class="type">integer</code>)</dt>
+        <dd>
+          <p>The pool setting number 2 controls behaviour 1, which matters when the server is busy, the disk is slow, or sessions compete. The pool setting number 2 controls behaviour 2, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+        </dd>
+       </dl>
+      </div>
+    </div>
+    <div class="sect2" id="sect-spill">
+      <div class="titlepage"><div><div><h3 class="title">A.3.2. Spill Files</h3></div></div></div>
+      <div class="variablelist">
+       <dl class="variablelist">
+        <dt id="guc-spill-1"><code class="varname">spill_option_1</code> (<code class="type">integer</code>)</dt>
+        <dd>
+          <p>The spill setting number 1 controls behaviour 1, which matters when the server is busy, the disk is slow, or sessions compete. The spill setting number 1 controls behaviour 2, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+        </dd>
+       </dl>
+      </div>
+    </div>
+    <div class="sect2" id="sect-worker">
+      <div class="titlepage"><div><div><h3 class="title">A.3.3. Worker Threads</h3></div></div></div>
+      <div class="variablelist">
+       <dl class="variablelist">
+        <dt id="guc-worker-1"><code class="varname">worker_option_1</code> (<code class="type">integer</code>)</dt>
+        <dd>
+          <p>The worker setting number 1 controls behaviour 1, which matters when the server is busy, the disk is slow, or sessions compete. The worker setting number 1 controls behaviour 2, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+          <p>The worker setting number 1 controls behaviour 3, which matters when the server is busy, the disk is slow, or sessions compete. The worker setting number 1 controls behaviour 4, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+          <p>The worker setting number 1 controls behaviour 5, which matters when the server is busy, the disk is slow, or sessions compete. The worker setting number 1 controls behaviour 6, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+          <p>The worker setting number 1 controls behaviour 7, which matters when the server is busy, the disk is slow, or sessions compete. The worker setting number 1 controls behaviour 8, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+          <p>The worker setting number 1 controls behaviour 9, which matters when the server is busy, the disk is slow, or sessions compete. The worker setting number 1 controls behaviour 10, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+        </dd>
+        <dt id="guc-worker-2"><code class="varname">worker_option_2</code> (<code class="type">integer</code>)</dt>
+        <dd>
+          <p>The worker setting number 2 controls behaviour 1, which matters when the server is busy, the disk is slow, or sessions compete. The worker setting number 2 controls behaviour 2, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+        </dd>
+       </dl>
+      </div>
+    </div>
+    <div class="sect2" id="sect-batch">
+      <div class="titlepage"><div><div><h3 class="title">A.3.4. Batch Writer</h3></div></div></div>
+      <div class="variablelist">
+       <dl class="variablelist">
+        <dt id="guc-batch-1"><code class="varname">batch_option_1</code> (<code class="type">integer</code>)</dt>
+        <dd>
+          <p>The batch setting number 1 controls behaviour 1, which matters when the server is busy, the disk is slow, or sessions compete. The batch setting number 1 controls behaviour 2, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+        </dd>
+       </dl>
+      </div>
+    </div>
+    <div class="sect2" id="sect-timer">
+      <div class="titlepage"><div><div><h3 class="title">A.3.5. Timer Wheel</h3></div></div></div>
+      <div class="variablelist">
+       <dl class="variablelist">
+        <dt id="guc-timer-1"><code class="varname">timer_option_1</code> (<code class="type">integer</code>)</dt>
+        <dd>
+          <p>The timer setting number 1 controls behaviour 1, which matters when the server is busy, the disk is slow, or sessions compete. The timer setting number 1 controls behaviour 2, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+          <p>The timer setting number 1 controls behaviour 3, which matters when the server is busy, the disk is slow, or sessions compete. The timer setting number 1 controls behaviour 4, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+        </dd>
+       </dl>
+      </div>
+    </div>
+    <div class="sect2" id="sect-reader">
+      <div class="titlepage"><div><div><h3 class="title">A.3.6. Async Readers</h3></div></div></div>
+      <div class="variablelist">
+       <dl class="variablelist">
+        <dt id="guc-reader-1"><code class="varname">reader_option_1</code> (<code class="type">integer</code>)</dt>
+        <dd>
+          <p>The reader setting number 1 controls behaviour 1, which matters when the server is busy, the disk is slow, or sessions compete. The reader setting number 1 controls behaviour 2, which matters when the server is busy, the disk is slow, or sessions compete.</p>
+        </dd>
+       </dl>
+      </div>
+    </div>
+    </div>
+    <div class="navfooter">
+      <hr>
+      <table width="100%" summary="Navigation footer">
+        <tr><td><a href="a2.html">Prev</a></td><td><a href="a.html">Up</a></td><td><a href="a4.html">Next</a></td></tr>
+        <tr><td>A.2. Logging</td><td><a href="index.html">Home</a></td><td>A.4. Replication</td></tr>
+      </table>
+    </div>
+  </div>
+  <div id="docComments"><h2>Submit correction</h2><p>Found a mistake on this page? Use the correction form to report it.</p></div>
+  <footer><p>Copyright example footer text, all rights reserved by nobody.</p></footer>
+</body>
+</html>

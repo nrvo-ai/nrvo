@@ -330,9 +330,15 @@ Each step is its own PR, reviewed like steps 1–3 of the platform plan.
   `moved`, `changed` (fuzzy: re-check the citation) or `gone`.
 - **Extraction.** HTML: Mozilla Readability on a linkedom DOM, sections from h1–h6 numbered from
   the top heading level present (Readability drops the page's h1, so an article's h2s become
-  `1`, `2`, …). PDF: unpdf (pdf.js); headings from the PDF outline when it matches lines, else
-  numbered heading lines (`3.2 Method`), else one section per page (`p3`). Licence: only from
-  `rel="license"` / `dc.rights` meta today (arXiv's HTML pages carry none we detect).
+  `1`, `2`, …). When Readability keeps under 70 % of the page's prose (link text not counted;
+  reference pages of many sibling sections, such as PostgreSQL's manual, where it picks one), the
+  page's content root (`#docContent`, `main`, `[role="main"]`, a single `article`, else the body)
+  is walked instead, with its nav, header, footer, aside and DocBook Prev/Up/Next chrome removed.
+  That path keeps the page's h1, so numbering starts one level higher; `extractor` labels it
+  `html-root` (else `html-readability`). PDF: unpdf (pdf.js); headings from the PDF outline when
+  it matches lines, else numbered heading lines (`3.2 Method`), else one section per page (`p3`).
+  Licence: only from `rel="license"` / `dc.rights` meta today (arXiv's HTML pages carry none we
+  detect).
 - **Change log.** Entities `document` and `doc_source`; the space id goes in the kernel's
   `show_id` column (AutoLogger's name for it) and the team in `team_id`. The variant registers
   `documentChangeEntities`.
