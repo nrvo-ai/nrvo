@@ -22,8 +22,9 @@
 // `fixture_key`, `test_db`), recorded before any container is created. Every project, process
 // and database it touches passes assertOurs (and the containers' labels) first. No code path
 // names, starts, stops or execs into the user's containers (autologger-postgres-1,
-// study-postgres-1, their S3) or touches the user's ports (5173/18081/5183/8790, 54329/54339,
-// 9000/9010). Docker is required.
+// study-postgres-1, their S3), and none binds or writes to the user's ports
+// (5173/18081/5183/8790, 54329/54339, 9000/9010); `status` only probes the main stack's web URLs.
+// Docker is required.
 
 import { execFileSync } from 'node:child_process';
 import {
