@@ -1,0 +1,23 @@
+{
+  "action": "opened",
+  "issue": {
+    "id": 2002,
+    "number": 13,
+    "title": "Add dark mode",
+    "body": "@agent add a dark mode toggle to the header.",
+    "html_url": "https://github.com/nrvo-ai/web/issues/13",
+    "state": "open",
+    "labels": [],
+    "user": { "login": "alice", "id": 501, "type": "User" },
+    "author_association": "MEMBER",
+    "performed_via_github_app": null
+  },
+  "repository": {
+    "id": 1001,
+    "full_name": "nrvo-ai/web",
+    "html_url": "https://github.com/nrvo-ai/web",
+    "default_branch": "main"
+  },
+  "installation": { "id": 42 },
+  "sender": { "login": "alice", "id": 501, "type": "User" }
+}

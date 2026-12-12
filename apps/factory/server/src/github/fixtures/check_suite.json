@@ -1,0 +1,27 @@
+{
+  "action": "completed",
+  "check_suite": {
+    "id": 7001,
+    "head_branch": "lead/login",
+    "head_sha": "aaaaaaa1111111",
+    "status": "completed",
+    "conclusion": "failure",
+    "url": "https://api.github.com/repos/nrvo-ai/web/check-suites/7001",
+    "app": { "slug": "github-actions", "name": "GitHub Actions" },
+    "pull_requests": [
+      {
+        "number": 7,
+        "head": { "ref": "lead/login", "sha": "aaaaaaa1111111" },
+        "base": { "ref": "main", "sha": "bbbbbbb2222222" }
+      }
+    ]
+  },
+  "repository": {
+    "id": 1001,
+    "full_name": "nrvo-ai/web",
+    "html_url": "https://github.com/nrvo-ai/web",
+    "default_branch": "main"
+  },
+  "installation": { "id": 42 },
+  "sender": { "login": "github-actions[bot]", "id": 41898282, "type": "Bot" }
+}

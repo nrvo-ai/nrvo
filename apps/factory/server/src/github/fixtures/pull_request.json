@@ -1,0 +1,36 @@
+{
+  "action": "closed",
+  "number": 7,
+  "pull_request": {
+    "id": 4007,
+    "number": 7,
+    "title": "Fix the login flow",
+    "body": "Fixes #12",
+    "html_url": "https://github.com/nrvo-ai/web/pull/7",
+    "state": "closed",
+    "draft": true,
+    "merged": true,
+    "mergeable": null,
+    "user": { "login": "factory[bot]", "id": 900, "type": "Bot" },
+    "author_association": "NONE",
+    "labels": [{ "name": "lead:login" }],
+    "head": {
+      "ref": "lead/login",
+      "sha": "aaaaaaa1111111",
+      "repo": { "id": 1001, "full_name": "nrvo-ai/web" }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "bbbbbbb2222222",
+      "repo": { "id": 1001, "full_name": "nrvo-ai/web" }
+    }
+  },
+  "repository": {
+    "id": 1001,
+    "full_name": "nrvo-ai/web",
+    "html_url": "https://github.com/nrvo-ai/web",
+    "default_branch": "main"
+  },
+  "installation": { "id": 42 },
+  "sender": { "login": "bob", "id": 502, "type": "User" }
+}
