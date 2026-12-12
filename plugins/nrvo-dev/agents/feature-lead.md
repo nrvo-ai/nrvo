@@ -143,9 +143,10 @@ The stack's Postgres and S3 are this worktree's own containers, shared with nobo
 feature you may drop and recreate its databases and buckets, stop its containers or change their
 settings. Running `stack up` again repairs the stack (restarts stopped containers and dead
 processes, recreates a missing database, bucket or test database, keeps the data you changed);
-`stack down` then `stack up` resets it to the fixture. Touch the containers only by
-`containers.postgres.name` / `containers.s3.name` or with `docker compose -p <project>`: never
-`docker compose` without `-p`, `docker … prune`, `$(docker ps …)` selections or any other
+`stack down` then `stack up` resets it to the fixture. Touch the containers only by name
+(`containers.postgres.name`, `containers.s3.name`): `docker stop <name>`, `docker start <name>`,
+`docker exec <name> psql …`; every other repair goes through `stack up`. Never run `docker
+compose` yourself, `docker … prune`, `$(docker ps …)` selections, or anything on another
 container. Only a task that runs alone may stop, drop or reconfigure them. Before the final test
 runs (step 6), if anything changed the containers, run `stack down` then `stack up`. A connection
 error in a test (refused, database missing) is a stack fault, not a test failure: repair with
@@ -209,9 +210,10 @@ brief names the worktree by absolute path, and has:
    from the `stack up` JSON (never `localhost:5173`, `5183`, `8790` or `18081`, which are the
    user's own stack, and never the user's containers). Run server and module tests always with
    `TEST_DATABASE_URL=<test_database_url>` in front. The worktree's containers are its own: the
-   task may drop, stop or reconfigure them to test the feature (only by
-   `containers.postgres.name` / `containers.s3.name` or `docker compose -p <project>`; never a
-   `prune`, `$(docker ps …)` or any other container; not while other tasks run in parallel); if
+   task may drop, stop or reconfigure them to test the feature (only by name:
+   `docker stop|start <containers.*.name>`, `docker exec <containers.postgres.name> psql …`;
+   never `docker compose`, a `prune`, `$(docker ps …)` or any other container; not while other
+   tasks run in parallel); if
    the stack breaks, report it (the lead re-runs `stack up` to repair it).
 4. `Don't commit, push, switch branches, stash or start agents. Report the files you changed and
    the commands you ran with their results.`

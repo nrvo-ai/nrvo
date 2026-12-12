@@ -46,7 +46,7 @@ settings file, never the main checkout, and the task, review and qa agents it st
 stay in that worktree. The only remote actions are pushing its branch and `gh pr create --draft`;
 `gh pr ready` and `gh pr merge` are never run by any agent, and the `check-follow-ups.mjs` hook
 refuses a PR body whose Follow-ups lack issue numbers. The worktree stack's data lives
-in the worktree's own Docker Compose project `nrvo-wt-<name>` (Postgres and S3 bound to
+in the worktree's own Docker Compose project `nrvo-wt-<name>-<hash>` (Postgres and S3 bound to
 127.0.0.1 on ports 20000-20999), removed with its volumes by `stack down`; it never touches the
 user's stack or containers.
 
