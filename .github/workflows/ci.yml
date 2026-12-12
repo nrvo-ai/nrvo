@@ -51,5 +51,7 @@ jobs:
         run: npm run build -w @autologger/web
       - name: Build Study web (shares packages/ui)
         run: npm run build -w @nrvo/study-web
+      - name: Build Factory web (shares packages/ui)
+        run: npm run build -w @nrvo/factory-web
       - name: Build Companion module
         run: npm run build -w companion-module-autologger

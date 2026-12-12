@@ -17,11 +17,12 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how the kernel, the modules and an ap
 
 ## Apps
 
-| App                            | What                                                                                                                                                                                    |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [AutoLogger](apps/autologger/) | Session logging for live productions: operators log timecoded events, audio is transcribed, agents build topics, dashboards and a show wiki. Its docs are served by the app at `/docs`. |
-| [Study](apps/study/)           | Research wikis from trusted documents and recordings; approved practices ship as Claude Code skills and agents.                                                                         |
-| [stt](apps/stt/)               | Self-hosted speech-to-text service (Python, GPU) the apps' transcripts module can use instead of Deepgram.                                                                              |
+| App                            | What                                                                                                                                                                                                                                   |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [AutoLogger](apps/autologger/) | Session logging for live productions: operators log timecoded events, audio is transcribed, agents build topics, dashboards and a show wiki. Its docs are served by the app at `/docs`.                                                |
+| [Factory](apps/factory/)       | A board for an agent factory: GitHub issues and PRs become cards, comments reach the right agent, and agents act on GitHub as a bot. A web board, a hold queue for outsiders' comments and an MCP surface for orchestrators and leads. |
+| [Study](apps/study/)           | Research wikis from trusted documents and recordings; approved practices ship as Claude Code skills and agents.                                                                                                                        |
+| [stt](apps/stt/)               | Self-hosted speech-to-text service (Python, GPU) the apps' transcripts module can use instead of Deepgram.                                                                                                                             |
 
 ## Platform
 
@@ -52,7 +53,8 @@ npm run dev:web                            # AutoLogger's web app on :5173, prox
 
 Open http://localhost:5173 and sign in. More, including the worker:
 [AutoLogger's README](apps/autologger/README.md). Study runs beside it:
-[apps/study/docs/study.md](apps/study/docs/study.md).
+[apps/study/docs/study.md](apps/study/docs/study.md). Factory too:
+[apps/factory/docs/factory.md](apps/factory/docs/factory.md).
 
 ## Tests
 
@@ -63,7 +65,7 @@ npm run typecheck && npm run lint
 ```
 
 Ops tests run against a real Postgres (`TEST_DATABASE_URL`, default `autologger_test` on :54329;
-the module tests use it too, and Study's create a sibling `<name>_study` database).
+the module tests use it too, and Study's and Factory's create a sibling `<name>_study` / `<name>_factory` database).
 
 ## Claude Code plugins
 
@@ -89,14 +91,16 @@ checks in CI.
 
 ## Repository
 
-| Path                 | What                                                                                    |
-| -------------------- | --------------------------------------------------------------------------------------- |
-| `packages/`          | The kernel, host, shared UI and the modules (`@nrvo/*`)                                 |
-| `apps/autologger/`   | AutoLogger: server, web, contract, Companion module, import helper, its docs and deploy |
-| `apps/study/`        | Study: server, web and its docs                                                         |
-| `apps/stt/`          | The speech-to-text service (Python; not an npm workspace)                               |
-| `plugins/`           | Claude Code plugins; `.claude-plugin/marketplace.json` is the catalogue                 |
-| `docs/developers/`   | Repo-wide developer docs: contributing, plugins, the platform and transcripts designs   |
-| `deploy/postgres/`   | The Postgres 17 + pgvector image every app's compose uses                               |
-| `compose.dev.yaml`   | Local dev dependencies (Postgres, S3, optional worker and stt)                          |
-| `compose.study.yaml` | Study's local dev dependencies                                                          |
+| Path                   | What                                                                                    |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| `packages/`            | The kernel, host, shared UI and the modules (`@nrvo/*`)                                 |
+| `apps/autologger/`     | AutoLogger: server, web, contract, Companion module, import helper, its docs and deploy |
+| `apps/study/`          | Study: server, web and its docs                                                         |
+| `apps/factory/`        | Factory: server, web and its docs                                                       |
+| `apps/stt/`            | The speech-to-text service (Python; not an npm workspace)                               |
+| `plugins/`             | Claude Code plugins; `.claude-plugin/marketplace.json` is the catalogue                 |
+| `docs/developers/`     | Repo-wide developer docs: contributing, plugins, the platform and transcripts designs   |
+| `deploy/postgres/`     | The Postgres 17 + pgvector image every app's compose uses                               |
+| `compose.dev.yaml`     | Local dev dependencies (Postgres, S3, optional worker and stt)                          |
+| `compose.study.yaml`   | Study's local dev dependencies                                                          |
+| `compose.factory.yaml` | Factory's local dev dependencies (Postgres)                                             |

@@ -53,7 +53,8 @@ work and are not transcribed. More on storage and the worker in [Self-hosting](/
   parameter properties), and relative imports end in `.ts`.
 - Schema changes: edit the owning `schema.ts` (the app's: `apps/autologger/server/src/db/schema.ts`;
   the kernel's or a module's: `packages/<name>/src/schema.ts`), then run `npx drizzle-kit generate`
-  in `apps/autologger/server`, and also in `apps/study/server` for kernel and module tables. Never
+  in `apps/autologger/server`, and also in `apps/study/server` and `apps/factory/server` for kernel and module tables (Factory
+  takes the kernel's only). Never
   edit generated migrations.
 - UI keeps the established look: see `apps/autologger/web/DESIGN.md` and the shared design system in
   `packages/ui` (its `CLAUDE.md`). The primitives are shadcn/ui components on Base UI (style
@@ -86,7 +87,7 @@ DEEPGRAM_TEST_API_KEY=<key> npm run test:deepgram -w @autologger/server
 1. Keep one concern per change, on a branch from an up-to-date `main`
    (`git switch -c <feat|fix|docs|chore|refactor>/<short-name>`).
 2. Commit messages follow the history: `<Area>: <imperative summary>`, then a blank line and the
-   why. Areas: `Core`, `Host`, `Web`, `Design`, `Media`, `MCP`, `Companion`, `Study`, `stt`, `Plugins`,
+   why. Areas: `Core`, `Host`, `Web`, `Design`, `Media`, `MCP`, `Companion`, `Study`, `Factory`, `stt`, `Plugins`,
    `Lint`, `Dev`, `Deploy`, `Docs`.
 3. Open a pull request against `main`. CI runs lint, typecheck, the tests against Postgres and the
    web and Companion builds.

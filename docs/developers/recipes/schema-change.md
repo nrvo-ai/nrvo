@@ -9,20 +9,21 @@ exception is a custom data migration (below).
 
 ## Where the table lives, and where to generate
 
-| Tables in                                              | Generate (`npx drizzle-kit generate --name <short_name>`) in          |
-| ------------------------------------------------------ | --------------------------------------------------------------------- |
-| `apps/autologger/server/src/db/schema.ts` (AutoLogger) | `apps/autologger/server`                                              |
-| `packages/kernel/src/schema.ts`                        | `apps/autologger/server` **and** `apps/study/server`                  |
-| `packages/knowledge/src/schema.ts`                     | `apps/autologger/server` **and** `apps/study/server`                  |
-| `packages/transcripts/src/schema.ts`                   | `apps/autologger/server` **and** `apps/study/server`                  |
-| `packages/media/src/schema.ts`                         | `apps/autologger/server` **and** `apps/study/server`                  |
-| `packages/documents/src/schema.ts`                     | `packages/documents` (its own migrations; AutoLogger does not use it) |
-| `apps/study/server/src/schema.ts`                      | `apps/study/server` (`npm run db:generate -w @nrvo/study-server`)     |
+| Tables in                                              | Generate (`npx drizzle-kit generate --name <short_name>`) in                |
+| ------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `apps/autologger/server/src/db/schema.ts` (AutoLogger) | `apps/autologger/server`                                                    |
+| `packages/kernel/src/schema.ts`                        | `apps/autologger/server`, `apps/study/server` **and** `apps/factory/server` |
+| `packages/knowledge/src/schema.ts`                     | `apps/autologger/server` **and** `apps/study/server`                        |
+| `packages/transcripts/src/schema.ts`                   | `apps/autologger/server` **and** `apps/study/server`                        |
+| `packages/media/src/schema.ts`                         | `apps/autologger/server` **and** `apps/study/server`                        |
+| `packages/documents/src/schema.ts`                     | `packages/documents` (its own migrations; AutoLogger does not use it)       |
+| `apps/study/server/src/schema.ts`                      | `apps/study/server` (`npm run db:generate -w @nrvo/study-server`)           |
+| `apps/factory/server/src/schema.ts`                    | `apps/factory/server` (`npm run db:generate -w @nrvo/factory-server`)       |
 
 `apps/autologger/server/drizzle.config.ts` reads only AutoLogger's `src/db/schema.ts`, which
 re-exports the kernel and module tables; `apps/study/server/drizzle.config.ts` lists the kernel,
-knowledge, media and transcripts schema files plus Study's own. A kernel or module change missed
-in one of the two leaves that app's database behind.
+knowledge, media and transcripts schema files plus Study's own; `apps/factory/server/drizzle.config.ts` lists the kernel's and Factory's own.
+A kernel or module change missed in one of them leaves that app's database behind.
 
 ## Steps
 
@@ -46,7 +47,7 @@ in one of the two leaves that app's database behind.
    be NOT NULL on existing data: add it nullable or with a default first. Moving a table between
    Postgres schemas prompts interactively ("renamed from …"); answer it, don't script around it.
 4. Apply: `npm run db:migrate` (AutoLogger; the API also migrates on boot) and
-   `npm run db:migrate -w @nrvo/study-server` when Study's set changed. Test databases
+   `npm run db:migrate -w @nrvo/study-server` (or `-w @nrvo/factory-server`) when that set changed. Test databases
    migrate themselves.
 5. Update the mappers and wire types: `apps/autologger/server/src/ops/map.ts` and
    `apps/autologger/contract/src/entities.ts` (AutoLogger), or the module's `src/contract/`; then every op
