@@ -3,7 +3,7 @@
 //
 // Trust: the hooks run a program from the checkout's node_modules without a prompt, so they only
 // do it in a checkout whose origin remote is this repo (nrvo-ai/nrvo, or an old
-// kwcantrell/autologger clone, as check-follow-ups.mjs) and whose git index tracks nothing under
+// kwcantrell/autologger clone, on github.com) and whose git index tracks nothing under
 // node_modules (a cloned repo could commit a fake node_modules/.bin/biome; npm ci installs Biome
 // from the registry with the lockfile's integrity hash).
 //
@@ -17,7 +17,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 const MARKER = join('apps', 'autologger', 'server', 'src', 'db', 'schema.ts');
-const NRVO_REMOTE = /nrvo-ai\/nrvo|autologger/i;
+const NRVO_REMOTE = /github\.com[:/](nrvo-ai\/nrvo|kwcantrell\/autologger)(\.git)?\/?$/i;
 export const GIT_TIMEOUT_MS = 2000;
 
 // git in `dir`; the trimmed stdout, or null on any failure (2 s timeout).

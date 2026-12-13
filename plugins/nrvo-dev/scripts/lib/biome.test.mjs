@@ -70,6 +70,16 @@ test('refuses a Biome under a node_modules git tracks', () => {
   assert.equal(isNrvoOrigin(dir), true);
   const fork = nrvoRepo({ biome: false, origin: 'https://github.com/example/other.git' });
   assert.equal(isNrvoOrigin(fork), false);
+  for (const [url, ok] of [
+    ['git@github.com:nrvo-ai/nrvo.git', true],
+    ['https://github.com/kwcantrell/autologger', true],
+    ['https://github.com/someone/autologger-fork.git', false],
+    ['https://github.com/nrvo-ai/nrvo-evil.git', false],
+    ['https://evil.example/nrvo-ai/nrvo.git', false],
+  ]) {
+    git(fork, 'remote', 'set-url', 'origin', url);
+    assert.equal(isNrvoOrigin(fork), ok, url);
+  }
   for (const d of [dir, fork]) rmSync(d, { recursive: true, force: true });
 });
 
