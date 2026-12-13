@@ -23,7 +23,7 @@ GitHub ── POST /hooks/github ──► verify, dedupe, queue a github_event 
 - `server/src/github/`: the webhook route, signature check, the router (`route.ts`: event to
   actions), `apply.ts` (actions to writes), the GitHub API client and the setup route.
 - `server/src/worker.ts`: runs `github_event` and `pr_check` jobs. `server/src/seed.ts`: dev data.
-- `web/`: Board, Held and Setup screens on `@nrvo/ui`.
+- `web/`: Board and Setup screens on `@nrvo/ui`.
 
 ## Decisions
 
@@ -40,7 +40,9 @@ GitHub ── POST /hooks/github ──► verify, dedupe, queue a github_event 
 - **Who is listened to.** `author_association` OWNER, MEMBER or COLLABORATOR is delivered. GitHub
   reports a private member of an organization as CONTRIBUTOR or NONE on a public repo, so for an
   organization's installation the worker asks GitHub (Members: read) whether such a person is a
-  member, and delivers a member's request too. Anyone else is held until an owner or admin approves (web only). The app's own comments are ignored.
+  member, and delivers a member's request too. Anyone else's text is dropped before it is stored. The app's own comments are ignored.
+- **Protected repos only.** `github.token` mints a token only for a repo whose default branch has a
+  ruleset requiring an approving review the App cannot bypass (checked with GitHub, cached a minute).
 - **Per-agent keys.** Nrvo sees one identity per person, so each orchestrator and lead has its own
   key (stored hashed, shown once) that every agent op takes. A lead can read only its inbox and mint
   a token only for its own repo, and only while its team's installation still holds that repo and
@@ -52,7 +54,7 @@ GitHub ── POST /hooks/github ──► verify, dedupe, queue a github_event 
   lead's repo; it is never stored or logged.
 - **Content is data.** Comment and issue text is stored and returned verbatim with its author and
   association, and the service never interprets it.
-- **Humans decide:** approving or dismissing held messages, creating cards, moving a card by hand
+- **Humans decide:** creating cards, moving a card by hand
   (`cards.setLane`), claiming installations, retiring leads and changing team membership have no
   MCP surface. No op merges a PR or marks one ready.
 

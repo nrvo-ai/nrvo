@@ -1,6 +1,5 @@
-// The inbox agents wait on and the hold queue people decide. The GitHub event router stores
-// messages (github/apply.ts); here an orchestrator or a lead long-polls for them and answers them,
-// and owners and admins approve or dismiss what the router held (an outsider's @agent).
+// The inbox agents wait on. The GitHub event router stores messages (github/apply.ts); here an
+// orchestrator or a lead long-polls for them and answers them.
 
 import {
   type Ctx,
@@ -15,9 +14,8 @@ import {
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { requireLead, requireOrchestrator } from '../agents.ts';
 import type { InboxMessage, MessageSummary } from '../contract.ts';
-import { db, type Tx } from '../db.ts';
-import { releaseCard } from '../github/apply.ts';
-import { cards, leads, messages, orchestrators } from '../schema.ts';
+import { db } from '../db.ts';
+import { leads, messages, orchestrators } from '../schema.ts';
 import { requireTeam } from '../scopes.ts';
 
 type MessageRow = typeof messages.$inferSelect;
@@ -189,8 +187,7 @@ defineOp({
 
 defineOp({
   name: 'messages.list',
-  description:
-    'A team’s agent messages, newest first (the hold queue is states ["held"]); `states` narrows to those states.',
+  description: 'A team’s agent messages, newest first; `states` narrows to those states.',
   kind: 'read',
   surfaces: ['web'],
   async run(ctx, { teamId, states }) {
@@ -207,116 +204,5 @@ defineOp({
       .orderBy(desc(messages.createdAt), desc(messages.id))
       .limit(200);
     return rows.map(messageSummary);
-  },
-});
-
-/** A held message the caller may decide (owners and admins); the message row as of now. */
-async function heldMessage(ctx: Ctx, messageId: string): Promise<MessageRow> {
-  const [row] = await ctx.db.select().from(messages).where(eq(messages.id, messageId));
-  if (!row) throw notFound('Message');
-  await requireTeam(ctx, row.teamId, 'manage');
-  if (row.state !== 'held') throw conflict('This message was already decided.');
-  return row;
-}
-
-const invalidateMessage = (ctx: Ctx, m: MessageRow) => {
-  ctx.publish(scopeTopic('team', m.teamId), { type: 'invalidate', entity: 'message', id: m.id });
-};
-
-defineOp({
-  name: 'messages.approve',
-  description:
-    'Let a held message through to its agent. Approving a held request also releases its card.',
-  kind: 'write',
-  surfaces: ['web'],
-  async run(ctx, { messageId }) {
-    const before = await heldMessage(ctx, messageId);
-    if (before.kind === 'new_request' && before.cardId) {
-      // The router's own release, written in this op and attributed to the approver.
-      await releaseCard(
-        ctx.db as unknown as Tx,
-        before.cardId,
-        ctx,
-        `${ctx.actor.user.name} on the web`,
-      );
-    }
-    const [after] = await ctx.db
-      .update(messages)
-      .set({ state: 'pending' })
-      .where(and(eq(messages.id, messageId), eq(messages.state, 'held')))
-      .returning();
-    if (after) {
-      await ctx.record({
-        entity: 'message',
-        entityId: after.id,
-        kind: 'update',
-        summary: `Approved the held ${after.kind} on ${after.repoFullName}#${after.number}`,
-        showId: null,
-        teamId: after.teamId,
-        before: snapshot(before),
-        after: snapshot(after),
-      });
-      ctx.publish(
-        after.leadId ? scopeTopic('lead', after.leadId) : scopeTopic('orchestrator', after.teamId),
-        { type: 'invalidate', entity: 'message', id: after.id },
-      );
-      invalidateMessage(ctx, after);
-    }
-    return { ok: true as const };
-  },
-});
-
-defineOp({
-  name: 'messages.dismiss',
-  description: 'Drop a held message; dismissing a held request also closes its card.',
-  kind: 'write',
-  surfaces: ['web'],
-  async run(ctx, { messageId }) {
-    const before = await heldMessage(ctx, messageId);
-    const [after] = await ctx.db
-      .update(messages)
-      .set({ state: 'dismissed' })
-      .where(and(eq(messages.id, messageId), eq(messages.state, 'held')))
-      .returning();
-    if (!after) throw conflict('This message was already decided.');
-    await ctx.record({
-      entity: 'message',
-      entityId: after.id,
-      kind: 'update',
-      summary: `Dismissed the held ${after.kind} on ${after.repoFullName}#${after.number}`,
-      showId: null,
-      teamId: after.teamId,
-      before: snapshot(before),
-      after: snapshot(after),
-    });
-    invalidateMessage(ctx, after);
-    if (after.kind === 'new_request' && after.cardId) {
-      const [card] = await ctx.db.select().from(cards).where(eq(cards.id, after.cardId));
-      if (card && card.lane === 'requested') {
-        const [closed] = await ctx.db
-          .update(cards)
-          .set({ lane: 'closed', prevLane: null, blockedReason: null, updatedAt: new Date() })
-          .where(and(eq(cards.id, card.id), eq(cards.lane, 'requested')))
-          .returning();
-        if (closed) {
-          await ctx.record({
-            entity: 'card',
-            entityId: closed.id,
-            kind: 'update',
-            summary: `Closed card ${closed.title}: its held request was dismissed`,
-            showId: closed.teamId,
-            teamId: closed.teamId,
-            before: snapshot(card),
-            after: snapshot(closed),
-          });
-          ctx.publish(scopeTopic('team', closed.teamId), {
-            type: 'invalidate',
-            entity: 'card',
-            id: closed.id,
-          });
-        }
-      }
-    }
-    return { ok: true as const };
   },
 });

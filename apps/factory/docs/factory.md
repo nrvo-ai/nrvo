@@ -29,7 +29,7 @@ and `GOOGLE_CLIENT_SECRET`. New accounts wait for a superadmin (`SUPERADMIN_EMAI
 `FACTORY_REQUIRE_APPROVAL=0`.
 
 The seed creates a team "Factory dev" owned by that email: a fake claimed installation and repo,
-one card in each lane (two with leads), and one held message. Run it as often as you like; it only
+one card in each lane (two with leads), with no messages. Run it as often as you like; it only
 adds what is missing. Its leads have keys nobody holds, so no agent can act as them. The seed is
 single-team: its installation, repo and cards have fixed ids, so seeding a second email gives that
 person an empty "Factory dev" team. Seed one person per database.
@@ -127,26 +127,27 @@ claims it from Setup.
 - Undo (`changes.revert`) restores cards and messages. Lead, installation and orchestrator changes
   cannot be undone, and a change GitHub or the service made needs an owner or admin.
 
-- Owners and admins (kernel team roles) approve or dismiss held messages, claim installations and
+- Owners and admins (kernel team roles) claim installations and
   retire leads. Members create cards and run an orchestrator, and see the board.
 - A message from an `OWNER`, `MEMBER` or `COLLABORATOR` goes straight to its agent. So does one from
   a member of the organization the App is installed on whose membership is private: GitHub reports
   them as a contributor on a public repo, so Factory asks GitHub whether they are a member. Anyone
-  else's is **held** and shows on the Held screen; approving it releases it, dismissing it drops it. Approving
-  has no MCP surface, so an agent can never release its own held messages.
+  else's text is **dropped**: the worker stores nothing from them, so nothing waits for approval.
+- **Protect each repository.** `github.token` hands a lead a token only for a repository whose
+  default branch has a ruleset requiring at least one approving review that the App cannot bypass,
+  so a person always reviews what an agent pushes. Setup shows each repository's protection state.
 - The trigger word is `@agent` (any case, whole word).
 
 ## Known limits
 
-- **Card text can be an outsider's even when the card is not held.** A card made from an
-  outsider's issue is held; when a member's `@agent` on it releases it, its title and body are still
-  the outsider's words. Agents treat every card title, card body and message as data.
+- **Card text can still be an outsider's.** When a member's `@agent` on an outsider's issue makes a
+  card, its title and body are the outsider's words. Agents treat every card title, card body and message as data.
 - **`@agent` in the body of a newly opened pull request is not routed.** Ask in a comment on the
   pull request instead.
 - **Events between install and claim are skipped.** Deliveries for an installation no team has
   claimed yet are dropped (only installation events are kept); re-mention `@agent` after claiming.
-- **Other bots' comments on a lead's pull request land in Held.** Their author association is not
-  OWNER, MEMBER or COLLABORATOR, so a person approves or dismisses them.
+- **Other bots' comments on a lead's pull request are dropped.** Their author association is not
+  OWNER, MEMBER or COLLABORATOR.
 - **The orchestrator cannot reply on GitHub yet.** `github.token` is for leads, so a `[fork]`
   request (an `@agent` on a pull request from a fork, which Factory cannot adopt) or a mention on a
   card that has no lead yet cannot be answered on GitHub by the orchestrator (nrvo-ai/nrvo#627).

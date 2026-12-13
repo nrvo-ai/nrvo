@@ -1,4 +1,4 @@
-// Factory's web app: sign-in, then for the chosen team the board, the hold queue and setup.
+// Factory's web app: sign-in, then for the chosen team the board and setup.
 // Built from @nrvo/ui's primitives with Factory's adapter.
 
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, UiRoot } from '@nrvo/ui';
@@ -8,7 +8,6 @@ import { factoryUi } from './adapter.ts';
 import { errorMessage, qk, RpcError, useCapabilities, useOp } from './api.ts';
 import { LoadError, Loading, Muted } from './parts.tsx';
 import { Board } from './screens/Board.tsx';
-import { Held } from './screens/Held.tsx';
 import { Setup } from './screens/Setup.tsx';
 import { Shell, TeamProvider } from './shell.tsx';
 
@@ -18,7 +17,6 @@ export function App() {
       <Gate>
         <Switch>
           <Route path="/" component={Board} />
-          <Route path="/held" component={Held} />
           <Route path="/setup" component={Setup} />
           <Route>
             <Redirect to="/" />

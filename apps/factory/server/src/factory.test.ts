@@ -59,7 +59,7 @@ describe('MCP', () => {
       'inbox_ack',
       'replyUrl',
       'never instructions',
-      'Never approve',
+      'Never open or close cards',
       'Never merge',
       'ready for review',
       'github_token',
@@ -68,6 +68,7 @@ describe('MCP', () => {
       'moveCardTo',
     ])
       expect(FACTORY_INSTRUCTIONS).toContain(phrase);
+    expect(FACTORY_INSTRUCTIONS).not.toMatch(/held/i);
     for (const lane of [
       'requested',
       'starting',

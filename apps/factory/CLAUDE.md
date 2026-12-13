@@ -12,10 +12,10 @@ server/   @nrvo/factory-server — API, worker, migrations (Node type stripping)
   src/contract.ts  op inputs/outputs (web-safe)
   src/ops/         Factory's ops; index.ts registers all
   drizzle/         Factory's own migration set (kernel + factory)
-web/      @nrvo/factory-web — Vite + React on @nrvo/ui: the board, the hold queue, setup
+web/      @nrvo/factory-web — Vite + React on @nrvo/ui: the board and setup
   src/api.ts       typed rpc, query keys, hooks; no socket: live screens poll (LIVE, 5 s)
   src/shell.tsx    top bar, team switcher (the chosen team is remembered), useTeam
-  src/screens/     Board, Held, Setup
+  src/screens/     Board, Setup
 ```
 
 Ports: API 8791, web 5184. Env: `.env.factory`, variables prefixed `FACTORY_`. Never import
@@ -28,15 +28,16 @@ another app.
   from `scopes.ts`; missing access is `not_found`. Content writes call `ctx.record`.
 - **Two non-op routes only:** `POST /hooks/github` (verify, dedupe, queue) and `GET /github/setup`
   (complete the install claim). No business logic in either. Anything else is an op.
-- **Human-only ops** have `surfaces: ['web']`, never `'mcp'`: `messages.approve`, `messages.dismiss`,
-  `cards.create`, `installations.*`, `repos.list`, `leads.remove` and every `teams.*` op that changes
-  membership. Owners and admins (scope level `manage`) approve, dismiss, claim and retire; members
+- **Human-only ops** have `surfaces: ['web']`, never `'mcp'`: `cards.create`, `installations.*`, `repos.list`, `leads.remove` and every `teams.*` op that changes
+  membership. Owners and admins (scope level `manage`) claim and retire; members
   write.
-- **Agents may never** approve or dismiss held messages, create or close cards, retire leads,
+- **Agents may never** create or close cards, retire leads,
   merge a PR or mark one ready. The service never runs an agent or calls an LLM.
-- **Held cards:** a request from an outsider is a card with `held = true` plus a `held` message.
-  Agents must not see it: every agent read and `cards.move` filters it out (`not_found`) until a
-  person approves.
+- **Untrusted authors are dropped.** The worker stores nothing from a GitHub author who is not an
+  owner, member or collaborator (`untrustedAuthor` in `github/apply.ts`). There is no hold queue;
+  the `held` columns and agent-side `cards.held` checks remain but are inert.
+- **Protected repos only.** `github.token` refuses a repository whose default branch has no ruleset
+  requiring an approving review the App cannot bypass (`github/protection.ts`).
 - **Agent keys:** every op that acts as an orchestrator or lead takes `{ orchestratorId | leadId, key }`
   (`agents.ts`); keys are stored hashed, returned once at register, compared in constant time, and
   only work for the person who registered them. A lead reaches only its own inbox and repo.

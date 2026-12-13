@@ -1,4 +1,4 @@
-// The dev seed: one team, a claimed installation, a card per lane, a held message; a second run
+// The dev seed: one team, a claimed installation, a card per lane; a second run
 // adds nothing.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -19,8 +19,7 @@ describe('seed', () => {
     const rows = await db.select().from(cards);
     expect(rows.map((c) => c.lane).sort()).toEqual(SEED_CARDS.map((c) => c.lane).sort());
     expect(await db.select().from(leads)).toHaveLength(2);
-    const held = await db.select().from(messages);
-    expect(held.map((m) => m.state)).toEqual(['held']);
+    expect(await db.select().from(messages)).toEqual([]);
 
     const actor = await signUp('seed@example.com');
     const board = await call(actor, 'cards.list', { teamId: first.teamId });

@@ -1,7 +1,8 @@
-// The long-poll inbox and the hold queue against real Postgres.
+// The long-poll inbox against real Postgres, and the migration that closed the hold queue.
 
-import { changes, newId, sha256, teamMembers } from '@nrvo/kernel';
-import { and, eq } from 'drizzle-orm';
+import { readFileSync } from 'node:fs';
+import { newId, sha256 } from '@nrvo/kernel';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';
 import './app.ts'; // configures the host (sign-up hooks)
@@ -82,28 +83,7 @@ async function setup(email: string) {
       ],
       { installationId: 'i' },
     );
-  /** A held message, as the router stored outsiders' text before it dropped it (Task 5 removes). */
-  const hold = async (m: { leadId?: string; cardId: string; kind?: 'comment' | 'new_request' }) => {
-    const id = newId('msg');
-    await db.insert(messages).values({
-      id,
-      teamId,
-      target: m.leadId ? 'lead' : 'orchestrator',
-      leadId: m.leadId ?? null,
-      cardId: m.cardId,
-      kind: m.kind ?? 'comment',
-      state: 'held',
-      repoFullName: `${email}/r`,
-      number: 1,
-      githubId: `gh${n++}`,
-      url: 'https://github.com/x/y/1',
-      authorLogin: 'someone',
-      authorAssociation: 'NONE',
-      body: 'please look',
-    });
-    return id;
-  };
-  return { actor, teamId, repoId, addCard, addLead, send, hold };
+  return { actor, teamId, repoId, addCard, addLead, send };
 }
 
 describe('inbox', () => {
@@ -189,103 +169,55 @@ describe('inbox', () => {
   });
 });
 
-describe('hold queue', () => {
-  it('held messages wake the lead only after approval', async () => {
+describe('no hold queue', () => {
+  it('messages.approve and messages.dismiss are gone', async () => {
     const s = await setup('d@example.com');
-    const card = await s.addCard();
-    const agent = await s.addLead(card);
-    await s.hold({ leadId: agent.leadId, cardId: card });
-    let result: { id: string }[] | null = null;
-    const waiting = call(s.actor, 'inbox.wait', { agent, waitSec: 5 }).then((r) => {
-      result = r;
-    });
-    await new Promise((r) => setTimeout(r, 200));
-    expect(result).toBeNull();
-    const [held] = await call(s.actor, 'messages.list', { teamId: s.teamId, states: ['held'] });
-    expect(held).toMatchObject({ state: 'held', authorLogin: 'someone' });
-    const t0 = Date.now();
-    expect(await call(s.actor, 'messages.approve', { messageId: held.id })).toEqual({ ok: true });
-    await waiting;
-    expect(Date.now() - t0).toBeLessThan(1000);
-    expect(result).toMatchObject([{ id: held.id }]);
+    for (const op of ['messages.approve', 'messages.dismiss'])
+      expect(await codeOf(call(s.actor, op as never, { messageId: 'x' } as never))).toBe(
+        'not_found',
+      );
   });
 
-  it('only owners and admins approve; agents never can', async () => {
-    const s = await setup('e@example.com');
-    const card = await s.addCard();
-    const agent = await s.addLead(card);
-    await s.hold({ leadId: agent.leadId, cardId: card });
-    const [msg] = await db.select().from(messages).where(eq(messages.teamId, s.teamId));
-    const member = await signUp('member@example.com');
-    await db
-      .insert(teamMembers)
-      .values({ teamId: s.teamId, userId: member.user.id, role: 'member' });
-    expect(await codeOf(call(member, 'messages.approve', { messageId: msg!.id }))).toBe(
-      'forbidden',
-    );
-    expect(await codeOf(call(member, 'messages.dismiss', { messageId: msg!.id }))).toBe(
-      'forbidden',
-    );
-    const stranger = await signUp('stranger@example.com');
-    expect(await codeOf(call(stranger, 'messages.approve', { messageId: msg!.id }))).toBe(
-      'not_found',
-    );
-    const mcp = { ...s.actor, via: 'mcp' as const };
-    expect(await codeOf(call(mcp, 'messages.approve', { messageId: msg!.id }, 'mcp'))).toBe(
-      'not_found',
-    );
-    expect(await codeOf(call(mcp, 'messages.dismiss', { messageId: msg!.id }, 'mcp'))).toBe(
-      'not_found',
-    );
-    expect(await codeOf(call(mcp, 'messages.list', { teamId: s.teamId }, 'mcp'))).toBe('not_found');
-    const [still] = await db.select().from(messages).where(eq(messages.id, msg!.id));
-    expect(still!.state).toBe('held');
-  });
-
-  it('approving a held request releases its card; dismissing closes it', async () => {
+  it('the migration closes held cards and dismisses held messages', async () => {
     const s = await setup('f@example.com');
-    // Two held requests, each on its held card, as routing stored them before it dropped them.
-    for (let i = 0; i < 2; i++) {
-      const card = await s.addCard({ held: true, lane: 'requested', source: 'issue' });
-      await s.hold({ cardId: card, kind: 'new_request' });
-    }
-    const held = await db
-      .select()
-      .from(messages)
-      .where(and(eq(messages.teamId, s.teamId), eq(messages.state, 'held')));
-    expect(held).toHaveLength(2);
-    const [a, b] = held;
-    expect(await call(s.actor, 'messages.approve', { messageId: a!.id })).toEqual({ ok: true });
-    const [cardA] = await db.select().from(cards).where(eq(cards.id, a!.cardId!));
-    expect(cardA).toMatchObject({ held: false, lane: 'requested' });
-    const [msgA] = await db.select().from(messages).where(eq(messages.id, a!.id));
-    expect(msgA!.state).toBe('pending');
-    // The change log credits the approver, on the web, for the card and the message.
-    for (const [entity, id] of [
-      ['card', a!.cardId!],
-      ['message', a!.id],
-    ] as const) {
-      const rows = await db
-        .select()
-        .from(changes)
-        .where(
-          and(eq(changes.entity, entity), eq(changes.entityId, id), eq(changes.kind, 'update')),
-        );
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({
-        actorId: s.actor.user.id,
-        via: 'web',
-        op: 'messages.approve',
+    const heldMessage = async (cardId: string, kind: 'new_request' | 'comment') => {
+      const id = newId('msg');
+      await db.insert(messages).values({
+        id,
+        teamId: s.teamId,
+        target: 'orchestrator',
+        cardId,
+        kind,
+        state: 'held',
+        repoFullName: 'o/r',
+        number: 1,
+        githubId: `gh-held-${id}`,
+        url: 'https://github.com/o/r/1',
+        authorLogin: 'someone',
+        authorAssociation: 'NONE',
+        body: 'please look',
       });
-      expect(rows[0]!.summary).not.toContain('GitHub');
+      return id;
+    };
+    const requested = await s.addCard({ held: true, lane: 'requested', source: 'issue' });
+    const merged = await s.addCard({ held: true, lane: 'merged' });
+    const open = await s.addCard({ held: false, lane: 'requested' });
+    const msgRequested = await heldMessage(requested, 'new_request');
+    const msgMerged = await heldMessage(merged, 'comment');
+    const sqlText = readFileSync(
+      new URL('../drizzle/0005_close_held.sql', import.meta.url),
+      'utf8',
+    );
+    for (const statement of sqlText.split('--> statement-breakpoint'))
+      if (statement.trim()) await db.execute(sql.raw(statement));
+    const row = async (id: string) => (await db.select().from(cards).where(eq(cards.id, id)))[0];
+    expect(await row(requested)).toMatchObject({ lane: 'closed', held: false });
+    expect(await row(merged)).toMatchObject({ lane: 'merged', held: false });
+    expect(await row(open)).toMatchObject({ lane: 'requested', held: false });
+    for (const id of [msgRequested, msgMerged]) {
+      const [m] = await db.select().from(messages).where(eq(messages.id, id));
+      expect(m!.state).toBe('dismissed');
     }
-    expect(await call(s.actor, 'messages.dismiss', { messageId: b!.id })).toEqual({ ok: true });
-    const [cardB] = await db.select().from(cards).where(eq(cards.id, b!.cardId!));
-    expect(cardB).toMatchObject({ lane: 'closed' });
-    const [msgB] = await db.select().from(messages).where(eq(messages.id, b!.id));
-    expect(msgB!.state).toBe('dismissed');
-    // Decided messages cannot be decided again.
-    expect(await codeOf(call(s.actor, 'messages.approve', { messageId: b!.id }))).toBe('conflict');
   });
 });
 

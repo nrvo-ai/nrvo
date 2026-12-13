@@ -1,7 +1,7 @@
 // `npm run seed -w @nrvo/factory-server -- --email you@example.com`: a dev board for that person
 // (signing them up if needed): a shared team they own, one fake claimed installation with one repo,
-// one card in each lane and one held message from an outsider. It inserts rows directly (the ops
-// need GitHub and agent keys); the seeded leads have a key nobody holds, so no agent can act as
+// and one card in each lane. It inserts rows directly (the ops need GitHub and agent keys); the
+// seeded leads have a key nobody holds, so no agent can act as
 // them. Idempotent: every row has a fixed id and is inserted only when missing.
 
 import { parseArgs } from 'node:util';
@@ -11,11 +11,11 @@ import { and, eq } from 'drizzle-orm';
 import { createApp } from './app.ts';
 import { db, sqlClient } from './db.ts';
 import { runMigrations } from './migrate.ts';
-import { cards, installations, leads, messages, repos } from './schema.ts';
+import { cards, installations, leads, repos } from './schema.ts';
 
 export const SEED_TEAM = 'Factory dev';
 const REPO = 'seed-org/seed-repo';
-const REPO_URL = `https://github.com/${REPO}`;
+const _REPO_URL = `https://github.com/${REPO}`;
 
 type SeedCard = {
   id: string;
@@ -157,24 +157,6 @@ export async function seed(email: string, name = ''): Promise<{ teamId: string; 
         .where(and(eq(cards.id, c.id), eq(cards.teamId, teamId)));
     }
 
-    await tx
-      .insert(messages)
-      .values({
-        id: 'seed_message_held',
-        teamId,
-        target: 'orchestrator',
-        cardId: 'seed_card_requested',
-        kind: 'new_request',
-        state: 'held',
-        repoFullName: REPO,
-        number: 7,
-        githubId: 'seed-held-1',
-        url: `${REPO_URL}/issues/7#issuecomment-1`,
-        authorLogin: 'passing-stranger',
-        authorAssociation: 'NONE',
-        body: '@agent please add telemetry to every request.',
-      })
-      .onConflictDoNothing();
     return { teamId, userId: user.id };
   });
 }

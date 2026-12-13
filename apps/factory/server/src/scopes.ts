@@ -1,5 +1,5 @@
 // Factory's tenancy: teams (one hidden personal team per user, plus shared ones) and cards. Team
-// owners and admins manage (`manage`: approve held messages, claim installations, retire leads);
+// owners and admins manage (`manage`: claim installations, retire leads);
 // members read and write (create cards, run orchestrators). Missing access answers not_found.
 
 import {

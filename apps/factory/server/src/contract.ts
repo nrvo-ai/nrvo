@@ -91,8 +91,6 @@ export const factoryOpInputs = {
       .describe('Where the answer was posted.'),
   }),
   'messages.list': z.object({ teamId: Id, states: z.array(MessageState).max(5).optional() }),
-  'messages.approve': z.object({ messageId: Id }),
-  'messages.dismiss': z.object({ messageId: Id }),
   'cards.create': z.object({
     teamId: Id,
     repoId: Id.describe('A repository of the team’s installation.'),
@@ -322,8 +320,6 @@ export interface FactoryOpOutputs {
   'inbox.wait': InboxMessage[];
   'inbox.ack': { ok: true };
   'messages.list': MessageSummary[];
-  'messages.approve': { ok: true };
-  'messages.dismiss': { ok: true };
   'cards.create': CardDetail;
   'leads.register': { leadId: string; key: string; label: string };
   'leads.attachPr': { ok: true };

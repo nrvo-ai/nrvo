@@ -111,6 +111,9 @@ dev one:
   user authorization (OAuth) during installation** turned on.
 - The same repository and organization permissions and the same events.
 - **Only on this account**, so only that organization can install it.
+- Protect each repository before installing the App on it (a ruleset on the default branch
+  requiring one approving review the App can't bypass). Factory refuses tokens for repositories
+  that are not protected.
 
 The agent-factory plugin's `create-github-app` tool does this through GitHub's manifest flow. The
 private key, client secret and webhook secret go into the settings above. Then install the App from
