@@ -68,12 +68,33 @@ work and are not transcribed. More on storage and the worker in [Self-hosting](/
 docker exec <postgres> createdb -U autologger autologger_test   # once
 npm test            # all workspaces
 npm run typecheck
-npm run lint        # Biome; npx biome check --write <files> fixes formatting
+npm run lint        # Biome, as CI runs it; npx biome check --write . fixes formatting
 ```
 
 Ops tests run against a real Postgres (`TEST_DATABASE_URL`, default `autologger_test` on :54329).
 Keep them lean: the happy path, a permission failure, and undo for content writes. For UI changes,
 also run `npx vite build` in `apps/autologger/web` and check the page in a browser, at phone width too.
+
+### Pre-push hook
+
+`npm install` points git at [`.githooks/`](https://github.com/nrvo-ai/nrvo/tree/main/.githooks)
+(`core.hooksPath`), so every push first runs
+[`.githooks/pre-push`](https://github.com/nrvo-ai/nrvo/blob/main/.githooks/pre-push): it
+exports each pushed commit to a temporary folder and runs `biome check .` there, the same check
+as CI's lint, so uncommitted, untracked and ignored files don't count. It blocks the push when
+Biome reports an error. It lets the push through, printing `lint not checked`, when Biome is not
+installed or is not the version `package-lock.json` pins (`run npm ci`), or a commit can't be
+exported; it skips delete-only pushes. Bypass it with `git push --no-verify` or
+`NRVO_SKIP_LINT=1`.
+
+- It runs only while the checked-out branch has `.githooks/`. CI lints the pull request merged
+  into the current `main`, so a `main` that moved on can still fail CI: rebase on `origin/main`.
+- The setting covers every worktree of the clone and replaces any hooks in `.git/hooks`. An
+  existing clone needs one `npm install` to turn it on. `npm install` leaves a `core.hooksPath`
+  you already set alone, in any scope (husky, or a global hooks folder in `~/.gitconfig`), and
+  prints `pre-push lint not installed`; run `git -c core.hooksPath=.githooks push` to use the hook
+  anyway, or chain `.githooks/pre-push` from your own hooks. Undo it with
+  `git config --unset core.hooksPath` (the next `npm install` sets it again).
 
 A live Deepgram check (a paid call of well under a cent) is skipped unless you opt in:
 
