@@ -23,5 +23,5 @@ export function clearProtectionCache(): void {
 }
 
 export function notProtectedMessage(fullName: string, reason: string): string {
-  return `${fullName} is not protected: ${reason}. Add a ruleset on its default branch that requires at least one approving review and that the Factory App cannot bypass.`;
+  return `${fullName} is not protected: ${reason}. Add a ruleset on its default branch that requires at least one approving review, dismisses stale approvals (or requires approval of the last push), and that the Factory App cannot bypass.`;
 }

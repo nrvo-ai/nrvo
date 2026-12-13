@@ -42,7 +42,8 @@ GitHub ── POST /hooks/github ──► verify, dedupe, queue a github_event 
   organization's installation the worker asks GitHub (Members: read) whether such a person is a
   member, and delivers a member's request too. Anyone else's text is dropped before it is stored. The app's own comments are ignored.
 - **Protected repos only.** `github.token` mints a token only for a repo whose default branch has a
-  ruleset requiring an approving review the App cannot bypass (checked with GitHub, cached a minute).
+  ruleset requiring a fresh approving review (stale approvals dismissed or last push approved) the
+  App cannot bypass (checked with GitHub, cached a minute).
 - **Per-agent keys.** Nrvo sees one identity per person, so each orchestrator and lead has its own
   key (stored hashed, shown once) that every agent op takes. A lead can read only its inbox and mint
   a token only for its own repo, and only while its team's installation still holds that repo and

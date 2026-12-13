@@ -135,7 +135,8 @@ claims it from Setup.
   else's text is **dropped**: the worker stores nothing from them, so nothing waits for approval.
 - **Protect each repository.** `github.token` hands a lead a token only for a repository whose
   default branch has a ruleset requiring at least one approving review that the App cannot bypass,
-  so a person always reviews what an agent pushes. Setup shows each repository's protection state.
+  and that dismisses stale approvals or requires approval of the last push, so a person always
+  reviews what an agent pushes. Setup shows each repository's protection state.
 - The trigger word is `@agent` (any case, whole word).
 
 ## Known limits

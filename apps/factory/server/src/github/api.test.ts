@@ -142,11 +142,17 @@ describe('GitHub API client', () => {
   });
 
   describe('branchProtection', () => {
-    const pr = (id: number, count = 1) => ({
+    const pr = (
+      id: number,
+      count = 1,
+      fresh: { dismiss_stale_reviews_on_push?: boolean; require_last_push_approval?: boolean } = {
+        dismiss_stale_reviews_on_push: true,
+      },
+    ) => ({
       type: 'pull_request',
       ruleset_id: id,
       ruleset_source_type: 'Organization',
-      parameters: { required_approving_review_count: count },
+      parameters: { required_approving_review_count: count, ...fresh },
     });
     function protectionApi(
       rules: unknown[],
@@ -194,6 +200,34 @@ describe('GitHub API client', () => {
           protected: false,
           reason,
         });
+      }
+    });
+
+    it('branchProtection: an approval must be fresh (stale dismissed or last push approved)', async () => {
+      const stale = {
+        dismiss_stale_reviews_on_push: false,
+        require_last_push_approval: false,
+      };
+      for (const rules of [[pr(7, 1, stale)], [pr(7, 1, {})], [pr(7, 2, stale), pr(8, 0)]]) {
+        const { api } = protectionApi(rules, {
+          7: { status: 200, bypass: 'never' },
+          8: { status: 200, bypass: 'never' },
+        });
+        expect(await api.branchProtection('42', 'acme/web')).toEqual({
+          protected: false,
+          reason:
+            'no ruleset on trunk requires a fresh approving review (dismiss stale approvals or require approval of the last push)',
+        });
+      }
+      for (const fresh of [
+        { require_last_push_approval: true },
+        { dismiss_stale_reviews_on_push: true, require_last_push_approval: false },
+      ]) {
+        const { api } = protectionApi([pr(7, 1, stale), pr(8, 1, fresh)], {
+          7: { status: 200, bypass: 'never' },
+          8: { status: 200, bypass: 'never' },
+        });
+        expect(await api.branchProtection('42', 'acme/web')).toEqual({ protected: true });
       }
     });
 

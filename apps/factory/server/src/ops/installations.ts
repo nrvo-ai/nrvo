@@ -74,7 +74,7 @@ defineOp({
 defineOp({
   name: 'repos.protection',
   description:
-    'Web: for each repository of a team’s installations, whether its default branch is protected by a ruleset that requires an approving review and that the Factory App cannot bypass (protected: false comes with the reason). Leads work only on protected repositories. Same order as repos.list; answers are cached for a minute.',
+    'Web: for each repository of a team’s installations, whether its default branch is protected by a ruleset that requires a fresh approving review (stale approvals dismissed or the last push approved) and that the Factory App cannot bypass (protected: false comes with the reason). Leads work only on protected repositories. Same order as repos.list; answers are cached for a minute.',
   kind: 'read',
   surfaces: ['web'],
   async prepare(actor, { teamId }) {
