@@ -154,11 +154,14 @@ describe('installations', () => {
     await db.insert(repos).values([
       { id: '7', installationId: '42', fullName: 'acme/api' },
       { id: '8', installationId: '42', fullName: 'acme/web' },
+      { id: '9', installationId: '42', fullName: 'acme/www' },
     ]);
     gh.protection.set('acme/web', { protected: false, reason: 'no approval rule' });
+    gh.protection.set('acme/www', { protected: false, unknown: true, reason: 'GitHub: rules' });
     expect(await call(a.actor, 'repos.protection', { teamId: a.teamId })).toEqual([
-      { repoId: '7', protected: true, reason: null },
-      { repoId: '8', protected: false, reason: 'no approval rule' },
+      { repoId: '7', protected: true, unknown: false, reason: null },
+      { repoId: '8', protected: false, unknown: false, reason: 'no approval rule' },
+      { repoId: '9', protected: false, unknown: true, reason: 'GitHub: rules' },
     ]);
     expect(await codeOf(call(b.actor, 'repos.protection', { teamId: a.teamId }))).toBe('not_found');
   });

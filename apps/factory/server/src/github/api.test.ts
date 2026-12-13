@@ -245,14 +245,35 @@ describe('GitHub API client', () => {
       });
     });
 
-    it('branchProtection: a GitHub error is unprotected, never a throw', async () => {
+    it('branchProtection: a GitHub error is unknown (not protected), never a throw', async () => {
       const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       const { api } = protectionApi([pr(7)], { 7: { status: 500 } });
       const r = await api.branchProtection('42', 'acme/web');
-      expect(r.protected).toBe(false);
-      expect(!r.protected && r.reason).toMatch(/^GitHub could not be asked/);
+      expect(r).toEqual({ protected: false, unknown: true, reason: 'GitHub: rulesets' });
       expect(JSON.stringify(r)).not.toContain('ghs_p');
+      expect(log.mock.calls.flat().join(' ')).not.toContain('ghs_p');
       log.mockRestore();
+    });
+
+    it('branchProtection: a missing field is unknown', async () => {
+      const noBypass = protectionApi([pr(7)], { 7: { status: 200 } });
+      expect(await noBypass.api.branchProtection('42', 'acme/web')).toEqual({
+        protected: false,
+        unknown: true,
+        reason: 'GitHub: rulesets',
+      });
+      const notList = protectionApi({ message: 'odd' } as unknown as unknown[], {});
+      expect(await notList.api.branchProtection('42', 'acme/web')).toEqual({
+        protected: false,
+        unknown: true,
+        reason: 'GitHub: rules',
+      });
+      // One ruleset the App can't bypass is enough, whatever another one answers.
+      const mixed = protectionApi([pr(7), pr(8)], {
+        7: { status: 200 },
+        8: { status: 200, bypass: 'never' },
+      });
+      expect(await mixed.api.branchProtection('42', 'acme/web')).toEqual({ protected: true });
     });
   });
 

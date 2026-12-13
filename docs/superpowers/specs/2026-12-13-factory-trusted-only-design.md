@@ -45,13 +45,17 @@ Factory refuses such repos.
 A repo is **protected** when, for its default branch, both hold:
 
 1. `GET /repos/{owner}/{repo}/rules/branches/{default}` (active rulesets only, org rulesets
-   included) returns a `pull_request` rule with `required_approving_review_count >= 1`.
+   included) returns a `pull_request` rule with `required_approving_review_count >= 1` and a
+   fresh approval: `dismiss_stale_reviews_on_push` or `require_last_push_approval` is true, so an
+   approval given before a later push doesn't count.
 2. For at least one ruleset that supplies such a rule, `GET /repos/{owner}/{repo}/rulesets/{id}`
    (with `includes_parents=true`, so org rulesets resolve) answers
    `current_user_can_bypass: "never"` when asked with the App's installation token.
 
-Anything else is **unprotected**: no such rule, every such ruleset bypassable by the App, a
-private repo on a plan without rulesets, or a GitHub error. The default branch comes from
+Anything else is **unprotected**: no such rule (an approval rule that keeps stale approvals has its
+own reason), every such ruleset bypassable by the App, or a private repo on a plan without
+rulesets. A GitHub error or a missing field is **unknown**: also refused, with a "could not
+confirm" message. The default branch comes from
 `GET /repos/{owner}/{repo}`.
 
 Verified on 2026-12-13 with the dev App on `kwcantrell/factory-smoke`: an installation token with
@@ -76,6 +80,7 @@ makes no card and no message, and its text is not stored. The worker's job resul
 `skipped: author <login> not trusted` and nothing else.
 
 Unchanged:
+
 - Kinds that report what happened to a PR (`merged`, `closed`, `reopened`, `ci_failed`,
   `conflict`) are never about who wrote something, and still reach the lead.
 - A trusted person's `@agent` on an issue or PR an outsider opened makes a card. Its title and
@@ -83,6 +88,7 @@ Unchanged:
 - Other bots' comments (CI, codecov) are untrusted and dropped.
 
 Removed:
+
 - The Held screen and its nav count, the board's Held badge, the `messages.approve` and
   `messages.dismiss` ops, the `release` routing action and `releaseCard`. MCP instructions and
   docs drop the hold queue.
@@ -111,19 +117,22 @@ are a separate GitHub setting.
 **Factory (nrvo, `apps/factory`):**
 
 - `GitHubApi.branchProtection(installationId, repoFullName)` returns
-  `{ protected: true } | { protected: false; reason: string }`. It mints one token (metadata
-  read, that repo only), reads the repo, the branch's rules and each candidate ruleset, and
-  applies the rule above. A GitHub error answers `{ protected: false, reason: 'GitHub could not
-  be asked …' }`, never a throw that a caller could mistake for a pass.
-- A per-process cache keyed by repo id, 60 seconds for either answer. Tokens are minted on every
+  `{ protected: true } | { protected: false; reason: string; unknown?: true }`. It mints one
+  token (metadata read, that repo only), reads the repo, the branch's rules and each candidate
+  ruleset, and applies the rule above. A GitHub error or missing field answers
+  `{ protected: false, unknown: true, reason: 'GitHub: <step>' }`, never a throw that a caller
+  could mistake for a pass.
+- A per-process cache keyed by repo id, 60 seconds for a yes or no, 10 seconds for unknown. Tokens are minted on every
   git and `gh` call, and a person who fixes a repo's rules should see leads work again within a
   minute.
 - `github.token` checks before minting. For an unprotected repo it throws `forbidden` with the
   message `<owner/repo> is not protected: <reason>. Add a ruleset on its default branch that
-  requires at least one approving review and that the Factory App cannot bypass.`
+  requires at least one approving review, dismisses stale approvals (or requires approval of the
+  last push), and that the Factory App cannot bypass.` For unknown it throws `forbidden` with
+  `Factory could not confirm <owner/repo> is protected (GitHub: <step>); try again in a minute.`
 - `repos.protection` (web, read): a team's repos with `{ repoId, protected, reason }`, through the
-  same check and cache. Setup shows a "protected" or "unprotected" badge per repo, with the
-  reason on the unprotected ones.
+  same check and cache. Setup shows a "protected", "unprotected" or "unknown" badge per repo,
+  with the reason on the others.
 - Docs: `apps/factory/docs/factory.md` (who may do what, and a setup step), `docs/deploy.md`
   ("Register the GitHub App": protect each repo before installing on it), `ARCHITECTURE.md`.
 

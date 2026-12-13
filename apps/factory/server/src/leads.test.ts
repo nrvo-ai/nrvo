@@ -226,6 +226,39 @@ describe('leads', () => {
     expect(gh.calls.some((c) => c.method === 'installationToken')).toBe(false);
   });
 
+  it('github.token says when protection could not be confirmed', async () => {
+    const s = await setup('u@example.com');
+    gh.protection.set(s.fullName, { protected: false, unknown: true, reason: 'GitHub: rules' });
+    const lead = await s.register(await s.claimed());
+    const err = await call(
+      s.mcp,
+      'github.token',
+      { lead: { leadId: lead.leadId, key: lead.key } },
+      'mcp',
+    ).then(
+      () => null,
+      (e: { code?: string; message?: string }) => e,
+    );
+    expect(err?.code).toBe('forbidden');
+    expect(err?.message).toBe(
+      `Factory could not confirm ${s.fullName} is protected (GitHub: rules); try again in a minute.`,
+    );
+    expect(gh.calls.some((c) => c.method === 'installationToken')).toBe(false);
+  });
+
+  it('an unknown protection answer is cached for 10 seconds only', async () => {
+    const s = await setup('v@example.com');
+    gh.protection.set(s.fullName, { protected: false, unknown: true, reason: 'GitHub: rules' });
+    const repo = { id: s.repoId, installationId: s.installationId, fullName: s.fullName };
+    const asked = () => gh.calls.filter((c) => c.method === 'branchProtection').length;
+    const t = Date.now();
+    await repoProtection(repo, t);
+    await repoProtection(repo, t + 9_000);
+    expect(asked()).toBe(1);
+    await repoProtection(repo, t + 10_001);
+    expect(asked()).toBe(2);
+  });
+
   it('protection answers are cached for a minute', async () => {
     const s = await setup('q@example.com');
     const lead = await s.register(await s.claimed());

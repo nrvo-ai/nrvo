@@ -31,7 +31,10 @@ export const DEFAULT_PERMISSIONS: Permissions = {
 };
 
 /** Whether a repo's default branch needs a fresh approving review the Factory App cannot bypass. */
-export type Protection = { protected: true } | { protected: false; reason: string };
+export type Protection =
+  | { protected: true }
+  /** unknown: GitHub erred or left out a field, so Factory could not tell (still refused). */
+  | { protected: false; reason: string; unknown?: true };
 
 export interface GitHubApi {
   installationToken(
@@ -288,11 +291,12 @@ export function createGitHubApi(
           `${repoUrl}/rules/branches/${encodeURIComponent(branch)}`,
           auth,
         );
+        if (!Array.isArray(rules.json)) throw new Error('rules are not a list');
         // A candidate rule asks for at least one approval that a later push can't carry over:
         // stale approvals are dismissed, or the last push itself must be approved.
         const candidates = new Set<number>();
         let approvals = false;
-        for (const r of (rules.json as unknown[] | null) ?? []) {
+        for (const r of rules.json as unknown[]) {
           const rule = r as {
             type?: string;
             ruleset_id?: number;
@@ -323,6 +327,7 @@ export function createGitHubApi(
               : `no ruleset on ${branch} requires an approving review`,
           };
         step = 'rulesets';
+        let unanswered = false;
         for (const id of candidates) {
           const rs = await send(
             `read ruleset ${id} in ${repoFullName}`,
@@ -330,21 +335,18 @@ export function createGitHubApi(
             `${repoUrl}/rulesets/${id}?includes_parents=true`,
             auth,
           );
-          if (
-            (rs.json as { current_user_can_bypass?: string } | null)?.current_user_can_bypass ===
-            'never'
-          )
-            return { protected: true };
+          const bypass = (rs.json as { current_user_can_bypass?: string } | null)
+            ?.current_user_can_bypass;
+          if (bypass === 'never') return { protected: true };
+          if (typeof bypass !== 'string') unanswered = true;
         }
+        if (unanswered) throw new Error('no current_user_can_bypass');
         return {
           protected: false,
           reason: `the Factory App can bypass every ruleset on ${branch} that requires an approving review`,
         };
       } catch {
-        return {
-          protected: false,
-          reason: `GitHub could not be asked about ${repoFullName} (${step})`,
-        };
+        return { protected: false, unknown: true, reason: `GitHub: ${step}` };
       }
     },
 

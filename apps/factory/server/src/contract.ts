@@ -329,7 +329,13 @@ export interface FactoryOpOutputs {
   'installations.start': { installUrl: string };
   'installations.list': InstallationSummary[];
   'repos.list': RepoSummary[];
-  'repos.protection': { repoId: string; protected: boolean; reason: string | null }[];
+  'repos.protection': {
+    repoId: string;
+    protected: boolean;
+    /** True when GitHub could not be asked; reason then names the step. */
+    unknown: boolean;
+    reason: string | null;
+  }[];
   'github.token': { token: string; expiresAt: string; repoFullName: string };
 }
 export type FactoryCompactOpOutputs = Record<never, never>;
