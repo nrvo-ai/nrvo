@@ -71,7 +71,9 @@ services:
   # Dials out to Cloudflare and forwards the tunnel's public hostname to http://app:8791.
   # The hostname and its route are set on the tunnel in the Cloudflare dashboard.
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    # Pinned (tag and multi-arch digest) so a restart never pulls an untested release. To update,
+    # pick a release and run: docker buildx imagetools inspect cloudflare/cloudflared:<tag>
+    image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
     restart: unless-stopped
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
