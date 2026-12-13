@@ -1,6 +1,13 @@
-# Factory: refuse leads on repos a person doesn't guard
+# Factory: only trusted people reach it, and only guarded repos get leads
 
 Date: 2026-12-13. Status: approved in conversation; short design.
+
+Two changes, shipped together before the production App is unsuspended:
+
+1. **Protection check:** Factory refuses lead tokens for repos whose default branch a person
+   doesn't guard.
+2. **Drop, don't hold:** GitHub text from anyone but an owner, member or collaborator is dropped,
+   not held for approval. This replaces the hold queue (decision C in the board-service spec).
 
 ## Why
 
@@ -52,6 +59,40 @@ the App's current permissions reads both endpoints (200). For a ruleset whose by
 repository role, GitHub answered `current_user_can_bypass: "never"` for the App and hid the
 bypass list itself.
 
+## Drop, don't hold
+
+**Why.** The person doesn't want anyone outside the organization's owners, members and
+collaborators to reach Factory at all. The hold queue still stored an outsider's text and let a
+person release it to the agents. Nobody should have to triage outsiders' requests.
+
+GitHub still sends outsiders' comments on public repos: the App can't choose which deliveries it
+gets. Factory makes them do nothing.
+
+**Rule.** A delivery's author is trusted when `author_association` is OWNER, MEMBER or
+COLLABORATOR, or when they are a member of the installation's organization (the private-member
+check, `withPrivateMembers`). For every kind that carries what a person wrote (`@agent` on an
+issue or PR, `comment`, `review`, `review_comment`, `mention`), an untrusted author's delivery
+makes no card and no message, and its text is not stored. The worker's job result records
+`skipped: author <login> not trusted` and nothing else.
+
+Unchanged:
+- Kinds that report what happened to a PR (`merged`, `closed`, `reopened`, `ci_failed`,
+  `conflict`) are never about who wrote something, and still reach the lead.
+- A trusted person's `@agent` on an issue or PR an outsider opened makes a card. Its title and
+  body are the outsider's words: card text stays data to agents.
+- Other bots' comments (CI, codecov) are untrusted and dropped.
+
+Removed:
+- The Held screen, the `messages.approve` and `messages.dismiss` ops, the `release` routing
+  action, and the hold checks in `cards.claim`, the inbox and the board. MCP instructions and
+  docs drop the hold queue.
+- The `held` columns stay (migrations only add), always false. A data migration closes what is
+  held today: held messages become `dismissed`, and held cards `closed`.
+
+Not part of this: `FACTORY_REQUIRE_APPROVAL`, which is about who may sign in to Factory, not
+about GitHub authors. GitHub's own interaction limits (who may comment at all on a public repo)
+are a separate GitHub setting.
+
 ## Approaches
 
 1. **Check in `github.token`, rulesets only (chosen).** Every token goes through it, so nothing
@@ -62,7 +103,7 @@ bypass list itself.
 3. **Check at claim time only.** It's cheaper, but a repo can lose its protection while a lead is
    working, and a token minted later would still be issued.
 
-## Design
+## Design (protection check)
 
 **Factory (nrvo, `apps/factory`):**
 
