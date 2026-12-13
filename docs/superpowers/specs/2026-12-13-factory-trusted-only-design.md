@@ -83,9 +83,12 @@ Unchanged:
 - Other bots' comments (CI, codecov) are untrusted and dropped.
 
 Removed:
-- The Held screen, the `messages.approve` and `messages.dismiss` ops, the `release` routing
-  action, and the hold checks in `cards.claim`, the inbox and the board. MCP instructions and
+- The Held screen and its nav count, the board's Held badge, the `messages.approve` and
+  `messages.dismiss` ops, the `release` routing action and `releaseCard`. MCP instructions and
   docs drop the hold queue.
+- Kept: the agent-side checks on `cards.held` (`cards.claim`, `cards.move`, the lead ops). Nothing
+  can be held any more, so they never fire, and removing them would change no behaviour (builder's
+  call).
 - The `held` columns stay (migrations only add), always false. A data migration closes what is
   held today: held messages become `dismissed`, and held cards `closed`.
 
