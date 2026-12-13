@@ -130,6 +130,7 @@ export const factoryOpInputs = {
   'installations.start': z.object({ teamId: Id }),
   'installations.list': z.object({ teamId: Id }),
   'repos.list': z.object({ teamId: Id }),
+  'repos.protection': z.object({ teamId: Id }),
   'github.token': z.object({ lead: z.object({ leadId: Id, key: Key }) }),
 };
 
@@ -332,6 +333,7 @@ export interface FactoryOpOutputs {
   'installations.start': { installUrl: string };
   'installations.list': InstallationSummary[];
   'repos.list': RepoSummary[];
+  'repos.protection': { repoId: string; protected: boolean; reason: string | null }[];
   'github.token': { token: string; expiresAt: string; repoFullName: string };
 }
 export type FactoryCompactOpOutputs = Record<never, never>;

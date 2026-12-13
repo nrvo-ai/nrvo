@@ -9,6 +9,7 @@ import { env } from './env.ts';
 import './app.ts'; // configures the host (sign-up hooks)
 import { useGitHub } from './github/api.ts';
 import { type FakeGitHub, fakeGitHub } from './github/fake.ts';
+import { clearProtectionCache } from './github/protection.ts';
 import { handleGitHubSetup } from './github/setup.ts';
 import './ops/index.ts';
 import { installations, installStates, repos } from './schema.ts';
@@ -24,6 +25,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  clearProtectionCache();
   gh = fakeGitHub();
   useGitHub(gh);
   await db.delete(installations);
@@ -137,6 +139,28 @@ describe('installations', () => {
     );
     const [row] = await db.select().from(installations).where(eq(installations.id, '42'));
     expect(row!.teamId).toBe(a.teamId);
+  });
+
+  it('repos.protection reports each repo, and only to the team', async () => {
+    const a = await teamOf('prot-a@x.io');
+    const b = await teamOf('prot-b@x.io');
+    await db.insert(installations).values({
+      id: '42',
+      teamId: a.teamId,
+      accountLogin: 'acme',
+      accountType: 'Organization',
+      claimedBy: a.actor.user.id,
+    });
+    await db.insert(repos).values([
+      { id: '7', installationId: '42', fullName: 'acme/api' },
+      { id: '8', installationId: '42', fullName: 'acme/web' },
+    ]);
+    gh.protection.set('acme/web', { protected: false, reason: 'no approval rule' });
+    expect(await call(a.actor, 'repos.protection', { teamId: a.teamId })).toEqual([
+      { repoId: '7', protected: true, reason: null },
+      { repoId: '8', protected: false, reason: 'no approval rule' },
+    ]);
+    expect(await codeOf(call(b.actor, 'repos.protection', { teamId: a.teamId }))).toBe('not_found');
   });
 
   it('needs the admin role to start and the team to list', async () => {

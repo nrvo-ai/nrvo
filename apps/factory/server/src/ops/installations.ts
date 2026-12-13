@@ -1,9 +1,11 @@
 // Installations and repos, the web half: an admin starts the GitHub App install for a team (the
 // claim itself completes in github/setup.ts) and the team's members see what is connected.
 
-import { defineOp, newSecret, unavailable } from '@nrvo/kernel';
+import { type Ctx, defineOp, newSecret, unavailable } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
+import { preparing } from '../agents.ts';
 import { env } from '../env.ts';
+import { repoProtection } from '../github/protection.ts';
 import { installations, installStates, repos } from '../schema.ts';
 import { requireTeam } from '../scopes.ts';
 
@@ -49,19 +51,43 @@ defineOp({
   },
 });
 
+async function teamRepos(ctx: Ctx, teamId: string) {
+  await requireTeam(ctx, teamId, 'read');
+  return ctx.db
+    .select({ id: repos.id, installationId: repos.installationId, fullName: repos.fullName })
+    .from(repos)
+    .innerJoin(installations, eq(installations.id, repos.installationId))
+    .where(eq(installations.teamId, teamId))
+    .orderBy(repos.fullName);
+}
+
 defineOp({
   name: 'repos.list',
   description: 'Web: the repositories of a team’s installations.',
   kind: 'read',
   surfaces: ['web'],
   async run(ctx, { teamId }) {
+    return teamRepos(ctx, teamId);
+  },
+});
+
+defineOp({
+  name: 'repos.protection',
+  description:
+    'Web: for each repository of a team’s installations, whether its default branch is protected by a ruleset that requires an approving review and that the Factory App cannot bypass (protected: false comes with the reason). Leads work only on protected repositories. Same order as repos.list; answers are cached for a minute.',
+  kind: 'read',
+  surfaces: ['web'],
+  async prepare(actor, { teamId }) {
+    const rows = await teamRepos(preparing(actor), teamId);
+    return Promise.all(
+      rows.map(async (r) => {
+        const p = await repoProtection(r);
+        return { repoId: r.id, protected: p.protected, reason: p.protected ? null : p.reason };
+      }),
+    );
+  },
+  async run(ctx, { teamId }, prepared) {
     await requireTeam(ctx, teamId, 'read');
-    const rows = await ctx.db
-      .select({ id: repos.id, installationId: repos.installationId, fullName: repos.fullName })
-      .from(repos)
-      .innerJoin(installations, eq(installations.id, repos.installationId))
-      .where(eq(installations.teamId, teamId))
-      .orderBy(repos.fullName);
-    return rows;
+    return prepared;
   },
 });

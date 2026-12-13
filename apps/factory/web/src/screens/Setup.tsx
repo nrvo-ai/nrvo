@@ -86,6 +86,8 @@ function GitHubSection() {
   const { team } = useTeam();
   const installs = useOp(qk.installations(team.id), 'installations.list', { teamId: team.id });
   const repos = useOp(qk.repos(team.id), 'repos.list', { teamId: team.id });
+  const protection = useOp(qk.repoProtection(team.id), 'repos.protection', { teamId: team.id });
+  const protectionOf = (id: string) => protection.data?.find((p) => p.repoId === id);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<unknown>(null);
   const install = async () => {
@@ -137,13 +139,25 @@ function GitHubSection() {
                 ) : !repos.data ? (
                   <Loading />
                 ) : own.length ? (
-                  <ul className="mt-2 flex flex-col gap-1 text-sm">
-                    {own.map((r) => (
-                      <li key={r.id} className="break-all text-si-muted">
-                        {r.fullName}
-                      </li>
-                    ))}
-                  </ul>
+                  <>
+                    <Muted>Leads work only on protected repositories.</Muted>
+                    <ul className="mt-2 flex flex-col gap-1 text-sm">
+                      {own.map((r) => (
+                        <li key={r.id} className="break-all text-si-muted">
+                          <span className="mr-2">{r.fullName}</span>
+                          {protectionOf(r.id) &&
+                            (protectionOf(r.id)?.protected ? (
+                              <Badge variant="outline">protected</Badge>
+                            ) : (
+                              <>
+                                <Badge variant="destructive">unprotected</Badge>
+                                <Muted>{protectionOf(r.id)?.reason}</Muted>
+                              </>
+                            ))}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
                 ) : (
                   <p className="mt-2 text-sm text-si-dim">No repositories selected.</p>
                 )}
