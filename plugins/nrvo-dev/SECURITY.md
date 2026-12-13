@@ -17,20 +17,32 @@ checkouts only, and one when a subagent stops:
   files, and by `react-expert` or `ui-designer` while the checkout is on its default branch.
 - `check-follow-ups.mjs` (Bash): blocks `gh pr create`/`edit` when the body's Follow-ups section
   lists an item without an issue number.
-- `check-lint.mjs` (Bash): on `git push` and `gh pr create` only, reads git state and runs Biome
-  read-only on the files changed since the `origin/main` merge-base; blocks (exit 2) on Biome
-  errors, lets warnings pass, and prints one line instead when Biome is not installed.
-- `format-on-write.mjs` (after Edit/Write): formats and applies Biome's safe fixes to the edited
-  file only (the whole file), with the checkout's own Biome (or the main checkout's when its version
-  matches the lockfile). It never blocks and exits 0 on any error.
+- `check-lint.mjs` (Bash): on a `git push` or `gh pr create` that starts a command (not text in
+  quotes, heredocs or comments; `--dry-run` and branch deletions pass), exports the files changed
+  between the `origin/main` merge-base and HEAD, as committed, with `biome.json` to a temp folder
+  and runs Biome there read-only; blocks (exit 2) on Biome errors, lets warnings pass, and prints
+  one line instead when Biome is not installed, refused or fails. It lints HEAD even when the push
+  names another branch, and passes when there is no merge-base.
+- `format-on-write.mjs` (after Edit/Write): runs `biome format --write` (no lint fixes) on the
+  edited file only (the whole file), when its real path is inside the checkout and git does not
+  ignore it. It never blocks and exits 0 on any error.
 - `end-review-gate.mjs` (SubagentStop): blocks a `feature-lead` from stopping while its worktree
   has commits after `end_reviewed` (at most twice, counted in `gate_blocks`; then it lets the
   agent stop with `status: blocked`). It exits 0 silently for every other agent, missing settings
   and non-git dirs, and only writes the worktree's own settings file.
 
-All five read only the hook input, local files and local git state, and run only the local Biome
-(only `format-on-write.mjs` writes a file other than settings: the one just edited); none uses the
-network. CI tests all five (`.github/workflows/plugins.yml`).
+All five read only the hook input, local files and local git state; none uses the network. Only
+`format-on-write.mjs` writes a file other than settings: the one just edited (and `check-lint.mjs`
+its temp folder, removed afterwards). CI tests all five (`.github/workflows/plugins.yml`).
+
+The two Biome hooks run a program from the checkout's `node_modules` without a prompt, so they
+trust a checkout only when its `origin` remote is this repo (`nrvo-ai/nrvo`, as
+`check-follow-ups.mjs`) and git tracks nothing under its `node_modules` (`npm ci` installs Biome
+from the registry, checked against the lockfile's integrity hash; a repo could commit a fake
+`node_modules/.bin/biome`). They run the platform's native Biome binary directly when installed,
+in its own process group, and kill the group after 3 s. A linked worktree without `node_modules`
+uses the main checkout's Biome only when that checkout passes the same checks and its version is
+the one the worktree's `package-lock.json` pins.
 
 ## Grants
 

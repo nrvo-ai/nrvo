@@ -144,6 +144,10 @@ jobs:
           expect '' "$bare/x.md"
           [ -z "$out" ] || { echo "expected no output without Biome, got '$out'"; exit 1; }
           expect '' "$repo/missing.md"
+          [ -z "$out" ] || { echo "expected no output for a missing file, got '$out'"; exit 1; }
+          printf 'UNFORMATTED FIXABLE\n' > "$repo/b.mjs"
+          expect 'Biome reformatted b.mjs' "$repo/b.mjs"
+          grep -qx 'formatted FIXABLE' "$repo/b.mjs" || { echo "format-on-write applied lint fixes"; exit 1; }
           echo "format-on-write hook ok"
       - name: Test the lint gate hook
         run: |
@@ -152,18 +156,33 @@ jobs:
           bare=$(node plugins/nrvo-dev/scripts/lib/biome-stub.mjs --no-biome)
           other=$(mktemp -d)
           git -C "$other" init -q
+          commit() { git -C "$1" -c user.email=t@t -c user.name=t commit -qam "$2"; }
           expect() {
             code=0
-            echo "{\"cwd\":\"$2\",\"tool_input\":{\"command\":\"$3\"}}" | node "$hook" >/dev/null 2>&1 || code=$?
+            jq -nc --arg cwd "$2" --arg cmd "$3" '{cwd: $cwd, tool_input: {command: $cmd}}' | node "$hook" >/dev/null 2>&1 || code=$?
             if [ "$code" != "$1" ]; then echo "expected exit $1 for '$3' in $2, got $code"; exit 1; fi
           }
           expect 0 "$repo" "git push -u origin feat/x"
           printf 'LINT_ERROR\n' > "$repo/a.mjs"
+          expect 0 "$repo" "git push -u origin feat/x"   # uncommitted: not part of the push
+          commit "$repo" "error"
           printf 'LINT_ERROR\n' > "$bare/a.mjs"
+          commit "$bare" "error"
           expect 2 "$repo" "git push -u origin feat/x"
           expect 2 "$repo" "gh pr create --draft -t x -F body.md"
           expect 2 "$other" "git -C $repo push"
           expect 2 "$other" "cd $repo && gh pr create --draft"
+          expect 2 "$other" "cd $repo; git push"
+          expect 2 "$other" "$(printf 'cd %s\ngit push' "$repo")"
+          expect 0 "$repo" "cd $other; git push"
+          printf 'export const a = 3;\n' > "$repo/a.mjs"
+          expect 2 "$repo" "git push"   # fixed only in the working tree: the commit still fails
+          expect 0 "$repo" 'git commit -m "then git push it"'
+          expect 0 "$repo" 'echo "git push"'
+          expect 0 "$repo" 'grep -r "gh pr create" docs'
+          expect 0 "$repo" 'gh issue create --body "...gh pr create..." -t x'
+          expect 0 "$repo" "git push --dry-run"
+          expect 0 "$repo" "git push -n"
           expect 0 "$repo" "git push origin --delete feat/x"
           expect 0 "$repo" "git status"
           expect 0 "$bare" "git push"

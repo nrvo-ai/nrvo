@@ -12,7 +12,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { findNrvoRoot, lockfileBiomeVersion, resolveBiome, runBiome } from './biome.mjs';
+import {
+  findNrvoRoot,
+  isNrvoOrigin,
+  lockfileBiomeVersion,
+  resolveBiome,
+  runBiome,
+} from './biome.mjs';
 import { git, installStub, nrvoRepo } from './biome-stub.mjs';
 
 const REAL_BIOME = fileURLToPath(new URL('../../../../node_modules/.bin/biome', import.meta.url));
@@ -56,23 +62,36 @@ test("a worktree falls back to the main checkout's Biome only on the pinned vers
   rmSync(main, { recursive: true, force: true });
 });
 
-test('runBiome never throws', () => {
-  const r = runBiome('/nonexistent/biome', ['--version'], { cwd: tmpdir() });
+test('refuses a Biome under a node_modules git tracks', () => {
+  const dir = nrvoRepo();
+  git(dir, 'add', '-f', 'node_modules');
+  git(dir, 'commit', '-qm', 'vendor');
+  assert.match(resolveBiome(dir).refused, /tracked by git/);
+  assert.equal(isNrvoOrigin(dir), true);
+  const fork = nrvoRepo({ biome: false, origin: 'https://github.com/example/other.git' });
+  assert.equal(isNrvoOrigin(fork), false);
+  for (const d of [dir, fork]) rmSync(d, { recursive: true, force: true });
+});
+
+test('runBiome never throws', async () => {
+  const r = await runBiome('/nonexistent/biome', ['--version'], { cwd: tmpdir() });
   assert.equal(r.status, null);
   assert.ok(r.error);
 });
 
 test("the repo's real Biome accepts the hooks' flags", {
   skip: !existsSync(REAL_BIOME) && 'no node_modules/.bin/biome',
-}, () => {
+}, async () => {
   const dir = nrvoRepo({ biome: false });
   copyFileSync(REPO_BIOME_JSON, join(dir, 'biome.json'));
   const md = join(dir, 'table.md');
   writeFileSync(md, '# T\n\n|a|b|\n|-|-|\n|1|22|\n');
   const before = readFileSync(md, 'utf8');
   const write = ['--write', '--files-ignore-unknown=true', '--no-errors-on-unmatched'];
-  assert.equal(runBiome(REAL_BIOME, ['format', ...write, md], { cwd: dir }).status, 0);
-  assert.equal(runBiome(REAL_BIOME, ['check', ...write, md], { cwd: dir }).status, 0);
+  assert.equal(
+    (await runBiome(REAL_BIOME, ['format', ...write, '--', md], { cwd: dir })).status,
+    0,
+  );
   assert.notEqual(readFileSync(md, 'utf8'), before);
 
   const flags = [
@@ -84,10 +103,13 @@ test("the repo's real Biome accepts the hooks' flags", {
   writeFileSync(join(dir, 'x.unknown'), '???\n');
   mkdirSync(join(dir, '.claude'));
   writeFileSync(join(dir, '.claude', 'ignored.mjs'), 'debugger;\n');
-  const bad = runBiome(REAL_BIOME, ['check', ...flags, join(dir, 'bad.mjs')], { cwd: dir });
+  const bad = await runBiome(REAL_BIOME, ['check', ...flags, '--', 'bad.mjs'], { cwd: dir });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr + bad.stdout, /noDebugger/);
   const skipped = ['x.unknown', join('.claude', 'ignored.mjs')].map((f) => join(dir, f));
-  assert.equal(runBiome(REAL_BIOME, ['check', ...flags, ...skipped], { cwd: dir }).status, 0);
+  assert.equal(
+    (await runBiome(REAL_BIOME, ['check', ...flags, '--', ...skipped], { cwd: dir })).status,
+    0,
+  );
   rmSync(dir, { recursive: true, force: true });
 });
