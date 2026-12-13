@@ -88,9 +88,10 @@ in the critique remains that DESIGN.md would agree with, or after three rounds; 
 
 ## Finish
 
-`npm run typecheck`, `node_modules/.bin/biome check --write <changed files>`, the web tests and
-`npm run build -w @autologger/web` (and `-w @nrvo/study-web` if you touched Study or
-`packages/ui`) must pass. Delete your test data as the sandbox reference says.
+`npm run typecheck`, `npx biome check --write .` and `npm run lint` (whole repo, as CI and the
+pre-push hook run it), the web tests and `npm run build -w @autologger/web` (and
+`-w @nrvo/study-web` if you touched Study or `packages/ui`) must pass. Delete your test data as
+the sandbox reference says.
 
 Report: the branch and worktree path, what changed and why (one line per decision), before/after
 screenshot paths at each width, the critique and audit findings you fixed and the ones you

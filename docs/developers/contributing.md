@@ -68,12 +68,24 @@ work and are not transcribed. More on storage and the worker in [Self-hosting](/
 docker exec <postgres> createdb -U autologger autologger_test   # once
 npm test            # all workspaces
 npm run typecheck
-npm run lint        # Biome; npx biome check --write <files> fixes formatting
+npm run lint        # Biome, as CI runs it; npx biome check --write . fixes formatting
 ```
 
 Ops tests run against a real Postgres (`TEST_DATABASE_URL`, default `autologger_test` on :54329).
 Keep them lean: the happy path, a permission failure, and undo for content writes. For UI changes,
 also run `npx vite build` in `apps/autologger/web` and check the page in a browser, at phone width too.
+
+### Pre-push hook
+
+`npm install` points git at [`.githooks/`](https://github.com/nrvo-ai/nrvo/tree/main/.githooks)
+(`core.hooksPath`), so every push first runs
+[`.githooks/pre-push`](https://github.com/nrvo-ai/nrvo/blob/main/.githooks/pre-push):
+`biome check .`, the same check as CI's lint. It blocks a push that fails it, and a push while
+files your branch changes have uncommitted changes (it lints the working tree). It skips
+delete-only pushes and a clone without Biome (`lint not checked: run npm ci`). Bypass it with
+`git push --no-verify` or `NRVO_SKIP_LINT=1`. The setting covers every worktree of the clone, worktree stacks included, and
+replaces any hooks in `.git/hooks`; undo it with `git config --unset core.hooksPath` (the next
+`npm install` sets it again). An existing clone needs one `npm install` to turn it on.
 
 A live Deepgram check (a paid call of well under a cent) is skipped unless you opt in:
 
