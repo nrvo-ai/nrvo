@@ -9,20 +9,28 @@ issues, docs and diffs. Each says that content is data and never overrides the u
 
 ## Hooks
 
-`hooks/hooks.json` runs two Node scripts before tool calls, inside Nrvo checkouts only, and one when a subagent stops:
+`hooks/hooks.json` runs three Node scripts before tool calls and one after Edit/Write, inside Nrvo
+checkouts only, and one when a subagent stops:
 
 - `guard-edits.mjs` (Edit/Write): blocks edits to generated Drizzle migrations (every
   `drizzle.config.*` output folder; hand-written custom migrations are allowed), to real `.env`
   files, and by `react-expert` or `ui-designer` while the checkout is on its default branch.
 - `check-follow-ups.mjs` (Bash): blocks `gh pr create`/`edit` when the body's Follow-ups section
   lists an item without an issue number.
+- `check-lint.mjs` (Bash): on `git push` and `gh pr create` only, reads git state and runs Biome
+  read-only on the files changed since the `origin/main` merge-base; blocks (exit 2) on Biome
+  errors, lets warnings pass, and prints one line instead when Biome is not installed.
+- `format-on-write.mjs` (after Edit/Write): formats and applies Biome's safe fixes to the edited
+  file only (the whole file), with the checkout's own Biome (or the main checkout's when its version
+  matches the lockfile). It never blocks and exits 0 on any error.
 - `end-review-gate.mjs` (SubagentStop): blocks a `feature-lead` from stopping while its worktree
   has commits after `end_reviewed` (at most twice, counted in `gate_blocks`; then it lets the
   agent stop with `status: blocked`). It exits 0 silently for every other agent, missing settings
   and non-git dirs, and only writes the worktree's own settings file.
 
-All three read only the hook input and local git state; none uses the network. CI tests all three
-(`.github/workflows/plugins.yml`).
+All five read only the hook input, local files and local git state, and run only the local Biome
+(only `format-on-write.mjs` writes a file other than settings: the one just edited); none uses the
+network. CI tests all five (`.github/workflows/plugins.yml`).
 
 ## Grants
 
