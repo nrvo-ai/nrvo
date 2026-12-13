@@ -44,9 +44,9 @@ another app.
 - Comment and issue text is stored and returned verbatim with its provenance and is never
   interpreted by the service; the MCP instructions tell agents to treat it as data.
 - Installation tokens are GitHub's one-hour tokens scoped to one repo: never stored, never logged.
-- Trigger word `@agent` (case-insensitive, whole word). Senders `OWNER`/`MEMBER`/`COLLABORATOR` skip
-  the hold, and so does a person GitHub reports otherwise who is a member of the installation's
-  organization (private membership; `withPrivateMembers` in `github/apply.ts` asks GitHub). Lead labels are `lead:<feature>` with `^[a-z0-9][a-z0-9-]{0,40}$`.
+- Trigger word `@agent` (case-insensitive, whole word). Senders `OWNER`/`MEMBER`/`COLLABORATOR` are
+  delivered, and so is a person GitHub reports otherwise who is a member of the installation's
+  organization (private membership; `withPrivateMembers` in `github/apply.ts` asks GitHub). Everyone else is dropped. Lead labels are `lead:<feature>` with `^[a-z0-9][a-z0-9-]{0,40}$`.
 - Schema changes: edit `server/src/schema.ts`, then `npm run db:generate -w @nrvo/factory-server`
   (a kernel schema change regenerates here too). Never edit generated migrations.
 - Tests need Postgres: `TEST_DATABASE_URL=… npm test -w @nrvo/factory-server` (sibling `_factory`

@@ -80,7 +80,7 @@ export const qk = {
 };
 
 /**
- * Factory has no socket in the browser (like Study): the board, the hold queue and the
+ * Factory has no socket in the browser (like Study): the board and the
  * orchestrator's status poll every few seconds so agents' moves and new messages show up.
  */
 export const LIVE = { refetchInterval: 5_000, staleTime: 0 } as const;

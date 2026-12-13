@@ -2,8 +2,9 @@
 
 A board service for an agent factory, built on the Nrvo kernel and host. GitHub issues and pull
 requests become cards on a web board; a comment that mentions `@agent` (or any comment on a lead's
-PR) reaches the right agent through a long-poll inbox; comments from outsiders wait in a hold queue
-for a person; agents act on GitHub as a bot with short-lived tokens scoped to one repo.
+PR) reaches the right agent through a long-poll inbox; Factory drops text from
+anyone but owners, members and collaborators; and it works only on protected repositories, where
+agents act on GitHub as a bot with short-lived tokens scoped to one repo.
 
 ```bash
 docker compose -f compose.factory.yaml up -d     # Postgres :54349

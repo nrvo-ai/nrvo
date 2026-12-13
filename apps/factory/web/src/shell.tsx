@@ -171,17 +171,7 @@ function TopBar({ user }: { user?: { name: string; email: string } }) {
   );
 }
 
-function NavLink({
-  href,
-  icon: Icon,
-  label,
-  badge,
-}: {
-  href: string;
-  icon: LucideIcon;
-  label: string;
-  badge?: ReactNode;
-}) {
+function NavLink({ href, icon: Icon, label }: { href: string; icon: LucideIcon; label: string }) {
   const [path] = useLocation();
   const active = path === href;
   return (
@@ -192,7 +182,6 @@ function NavLink({
     >
       <Icon aria-hidden />
       <span className="max-md:sr-only">{label}</span>
-      {badge}
     </Button>
   );
 }
