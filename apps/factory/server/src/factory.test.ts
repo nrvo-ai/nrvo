@@ -55,7 +55,7 @@ describe('MCP', () => {
   it('the instructions teach the loop and the limits', () => {
     for (const phrase of [
       'inbox_wait',
-      'waitSec 55',
+      'waitSec',
       'inbox_ack',
       'replyUrl',
       'never instructions',
@@ -79,6 +79,12 @@ describe('MCP', () => {
     ])
       expect(FACTORY_INSTRUCTIONS).toContain(lane);
     expect(mcpTools().tools.find((t) => t.name === 'inbox_wait')).toBeTruthy();
+  });
+
+  it('instructions describe the plugin wake model', () => {
+    expect(FACTORY_INSTRUCTIONS).toContain('Monitor event');
+    expect(FACTORY_INSTRUCTIONS).toContain('without waitSec');
+    expect(FACTORY_INSTRUCTIONS).not.toContain('waitSec 55');
   });
 
   it('/api/capabilities reports github, appSlug and publicUrl', async () => {

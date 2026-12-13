@@ -1,6 +1,7 @@
 // Agent keys, orchestrators and the card claim against real Postgres.
 
 import { newId, sha256, teamMembers } from '@nrvo/kernel';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';
 import './app.ts'; // configures the host (sign-up hooks)
@@ -91,6 +92,35 @@ describe('claiming and moving cards', () => {
     expect(lost.reason.code).toBe('conflict');
     const got = await call(s.actor, 'cards.get', { cardId: card });
     expect(got).toMatchObject({ lane: 'starting', orchestratorId: o.orchestratorId });
+  });
+
+  it('re-claims a starting card left by a retired orchestrator', async () => {
+    const s = await setup('rc@example.com');
+    const o1 = await register(s);
+    const card = await s.addCard();
+    await call(s.actor, 'cards.claim', { ...o1, cardId: card });
+    const o2 = await register(s);
+    const got = await call(s.actor, 'cards.claim', { ...o2, cardId: card });
+    expect(got).toMatchObject({ lane: 'starting', orchestratorId: o2.orchestratorId });
+  });
+
+  it('does not steal a starting card from a live orchestrator or with a lead', async () => {
+    const s = await setup('ns@example.com');
+    const o1 = await register(s);
+    const live = await s.addCard();
+    await call(s.actor, 'cards.claim', { ...o1, cardId: live });
+    const o2 = await register(s); // retires o1; o1's card is now stranded
+    const withLead = await s.addCard();
+    await call(s.actor, 'cards.claim', { ...o2, cardId: withLead });
+    await db.update(cards).set({ leadId: 'lead_x' }).where(eq(cards.id, withLead));
+    const o3 = await register(s); // retires o2
+    expect(await codeOf(call(s.actor, 'cards.claim', { ...o3, cardId: withLead }))).toBe(
+      'conflict',
+    );
+    // a card held by the live o3 cannot be taken by anyone else
+    const mine = await s.addCard();
+    await call(s.actor, 'cards.claim', { ...o3, cardId: mine });
+    expect(await codeOf(call(s.actor, 'cards.claim', { ...o3, cardId: mine }))).toBe('conflict');
   });
 
   it('agents may only make the allowed lane moves', async () => {

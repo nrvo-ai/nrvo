@@ -11,11 +11,11 @@ import {
   scopeTopic,
   snapshot,
 } from '@nrvo/kernel';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { preparing, requireLead, requireOrchestrator } from '../agents.ts';
 import type { BoardCard, CardDetail, CardLane, CardSummary } from '../contract.ts';
 import { github } from '../github/api.ts';
-import { cards, issueLinks, leads, messages, pulls, repos } from '../schema.ts';
+import { cards, issueLinks, leads, messages, orchestrators, pulls, repos } from '../schema.ts';
 import { type CardRow, requireCard, requireTeam, teamOfRepo } from '../scopes.ts';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -186,7 +186,7 @@ defineOp({
 defineOp({
   name: 'cards.claim',
   description:
-    'Orchestrator: take a requested card (cardId from cards_list) and start working it; the card moves to starting. Answers conflict when another claim won.',
+    'Orchestrator: take a requested card (cardId from cards_list) and start working it; the card moves to starting. Also re-claims a starting card with no lead whose orchestrator was retired (a stranded card). Answers conflict when another claim won.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
   async run(ctx, { orchestratorId, key, cardId }) {
@@ -197,7 +197,26 @@ defineOp({
     const [after] = await ctx.db
       .update(cards)
       .set({ lane: 'starting', orchestratorId: orchestrator.id, updatedAt: new Date() })
-      .where(and(eq(cards.id, cardId), eq(cards.lane, 'requested'), eq(cards.held, false)))
+      .where(
+        and(
+          eq(cards.id, cardId),
+          eq(cards.held, false),
+          or(
+            eq(cards.lane, 'requested'),
+            and(
+              eq(cards.lane, 'starting'),
+              isNull(cards.leadId),
+              inArray(
+                cards.orchestratorId,
+                ctx.db
+                  .select({ id: orchestrators.id })
+                  .from(orchestrators)
+                  .where(isNotNull(orchestrators.retiredAt)),
+              ),
+            ),
+          ),
+        ),
+      )
       .returning();
     if (!after) throw conflict('This card is no longer requested.');
     await recordMove(ctx, before, after, `Claimed card ${after.title}`);
