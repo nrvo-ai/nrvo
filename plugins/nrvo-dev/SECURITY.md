@@ -36,9 +36,9 @@ All five read only the hook input, local files and local git state; none uses th
 its temp folder, removed afterwards). CI tests all five (`.github/workflows/plugins.yml`).
 
 The two Biome hooks run a program from the checkout's `node_modules` without a prompt, so they
-trust a checkout only when its `origin` remote is this repo (exactly
-`github.com/nrvo-ai/nrvo`, or an old `kwcantrell/autologger` clone) and git tracks nothing under its `node_modules` (`npm ci` installs Biome
-from the registry, checked against the lockfile's integrity hash; a repo could commit a fake
+trust a checkout only when its `origin` remote is exactly `github.com/nrvo-ai/nrvo` (or an old
+`kwcantrell/autologger` clone) and git tracks nothing under its `node_modules` (`npm ci` installs
+Biome from the registry, checked against the lockfile's integrity hash; a repo could commit a fake
 `node_modules/.bin/biome`). They run the platform's native Biome binary directly when installed,
 in its own process group, and kill the group after 3 s. A linked worktree without `node_modules`
 uses the main checkout's Biome only when that checkout passes the same checks and its version is

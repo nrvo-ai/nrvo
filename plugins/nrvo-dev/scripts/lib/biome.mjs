@@ -17,7 +17,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 const MARKER = join('apps', 'autologger', 'server', 'src', 'db', 'schema.ts');
-const NRVO_REMOTE = /github\.com[:/](nrvo-ai\/nrvo|kwcantrell\/autologger)(\.git)?\/?$/i;
+const NRVO_REMOTE =
+  /^(https?:\/\/([^/@]+@)?|ssh:\/\/git@|git@)github\.com[:/](nrvo-ai\/nrvo|kwcantrell\/autologger)(\.git)?\/?$/i;
 export const GIT_TIMEOUT_MS = 2000;
 
 // git in `dir`; the trimmed stdout, or null on any failure (2 s timeout).

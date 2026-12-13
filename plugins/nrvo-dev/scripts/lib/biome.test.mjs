@@ -76,6 +76,8 @@ test('refuses a Biome under a node_modules git tracks', () => {
     ['https://github.com/someone/autologger-fork.git', false],
     ['https://github.com/nrvo-ai/nrvo-evil.git', false],
     ['https://evil.example/nrvo-ai/nrvo.git', false],
+    ['https://evil.example/github.com/nrvo-ai/nrvo.git', false],
+    ['ssh://git@github.com/nrvo-ai/nrvo.git', true],
   ]) {
     git(fork, 'remote', 'set-url', 'origin', url);
     assert.equal(isNrvoOrigin(fork), ok, url);
