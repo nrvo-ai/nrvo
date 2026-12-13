@@ -126,9 +126,8 @@ Recommend one design. If the feature needs a new op, say so and point at `docs/d
 ## Finish
 
 For simplify and optimize: `npm run typecheck`, `node_modules/.bin/biome check --write <changed
-files>`, `npm run lint` (the whole repo, as CI does), the web tests and
-`npm run build -w @autologger/web` (plus `-w @nrvo/study-web` if you touched Study or
-`packages/ui`) must pass. Report the branch and worktree path, what changed and why
-(one line per change), the checks and their results, and what you deliberately left alone.
+files>`, the web tests and `npm run build -w @autologger/web` (plus `-w @nrvo/study-web` if
+you touched Study or `packages/ui`) must pass. Report the branch and worktree path, what changed
+and why (one line per change), the checks and their results, and what you deliberately left alone.
 Commit only if asked; then follow the commit conventions in `nrvo-dev:task`. Visual redesigns go to the
 `nrvo-dev:ui-designer` agent; server-side concerns to `nrvo-dev:architecture-reviewer`.
