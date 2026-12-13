@@ -1,0 +1,99 @@
+# Factory: refuse leads on repos a person doesn't guard
+
+Date: 2026-12-13. Status: approved in conversation; short design.
+
+## Why
+
+The agent factory's real guarantee against an agent merging its own work is GitHub's: the
+default branch requires a person's approving review, and the App's bot can't approve or bypass.
+The plugin's refusals (`gh-factory`, deny rules) are a second line, not the guarantee.
+
+Factory doesn't check that guarantee today. It mints a lead a write token for any repo the App
+is installed on. The first production run found the gap: with the App on every nrvo-ai repo,
+`nrvo` required 0 approvals (the bot could merge its own PR once CI passed), and `agent-factory`
+had no protection at all (the bot could push straight to `main`). The App was suspended until
+Factory refuses such repos.
+
+## Goals
+
+- Factory never gives a lead a GitHub token for a repo whose default branch lets the App's bot
+  merge without a person's approval.
+- A person sees why: the card is blocked with a reason that names the repo and what's missing,
+  and Setup shows each repo as protected or not before anyone writes `@agent` there.
+
+## Non-goals
+
+- Fixing a repo's rules for the person. Factory only reports.
+- Classic branch protection. Reading it needs the App's Administration: read permission, which is
+  too broad for an agent-facing App. Only rulesets count (decided in conversation).
+- Checking branches other than the default branch. Leads merge into it.
+- Holding or refusing cards at claim time. The token is the capability; that's where to check.
+
+## Anti-goals
+
+- Failing open. "Can't tell" counts as unprotected, the same as "not protected".
+
+## The rule
+
+A repo is **protected** when, for its default branch, both hold:
+
+1. `GET /repos/{owner}/{repo}/rules/branches/{default}` (active rulesets only, org rulesets
+   included) returns a `pull_request` rule with `required_approving_review_count >= 1`.
+2. For at least one ruleset that supplies such a rule, `GET /repos/{owner}/{repo}/rulesets/{id}`
+   (with `includes_parents=true`, so org rulesets resolve) answers
+   `current_user_can_bypass: "never"` when asked with the App's installation token.
+
+Anything else is **unprotected**: no such rule, every such ruleset bypassable by the App, a
+private repo on a plan without rulesets, or a GitHub error. The default branch comes from
+`GET /repos/{owner}/{repo}`.
+
+Verified on 2026-12-13 with the dev App on `kwcantrell/factory-smoke`: an installation token with
+the App's current permissions reads both endpoints (200). For a ruleset whose bypass list names a
+repository role, GitHub answered `current_user_can_bypass: "never"` for the App and hid the
+bypass list itself.
+
+## Approaches
+
+1. **Check in `github.token`, rulesets only (chosen).** Every token goes through it, so nothing
+   can get around it, and it needs no new permission. The cost is that classic protection is
+   ignored: repos must use a ruleset.
+2. **Also read classic protection.** It needs Administration: read on the App and the person's
+   re-approval of the App's permissions. That's broader access than the check is worth.
+3. **Check at claim time only.** It's cheaper, but a repo can lose its protection while a lead is
+   working, and a token minted later would still be issued.
+
+## Design
+
+**Factory (nrvo, `apps/factory`):**
+
+- `GitHubApi.branchProtection(installationId, repoFullName)` returns
+  `{ protected: true } | { protected: false; reason: string }`. It mints one token (metadata
+  read, that repo only), reads the repo, the branch's rules and each candidate ruleset, and
+  applies the rule above. A GitHub error answers `{ protected: false, reason: 'GitHub could not
+  be asked …' }`, never a throw that a caller could mistake for a pass.
+- A per-process cache keyed by repo id, 60 seconds for either answer. Tokens are minted on every
+  git and `gh` call, and a person who fixes a repo's rules should see leads work again within a
+  minute.
+- `github.token` checks before minting. For an unprotected repo it throws `forbidden` with the
+  message `<owner/repo> is not protected: <reason>. Add a ruleset on its default branch that
+  requires at least one approving review and that the Factory App cannot bypass.`
+- `repos.protection` (web, read): a team's repos with `{ repoId, protected, reason }`, through the
+  same check and cache. Setup shows a "protected" or "unprotected" badge per repo, with the
+  reason on the unprotected ones.
+- Docs: `apps/factory/docs/factory.md` (who may do what, and a setup step), `docs/deploy.md`
+  ("Register the GitHub App": protect each repo before installing on it), `ARCHITECTURE.md`.
+
+**Plugin (nrvo-ai/agent-factory), a separate small PR:**
+
+- The launcher blocks the card with Factory's message when `github.token` answers `forbidden`,
+  instead of the bare `launch failed: getting a GitHub token`.
+- `gh-factory` and `git-credential-factory` print Factory's message for `forbidden` (they print
+  only the code today).
+- The lead skill: a token refused as "not protected" means block the card with that reason and
+  stop; don't retry.
+
+## Left to the builder
+
+- The exact wording of the Setup badge and reason.
+- Whether `repos.protection` loads with the repo list or on demand.
+- Test fakes for the three GitHub calls.
