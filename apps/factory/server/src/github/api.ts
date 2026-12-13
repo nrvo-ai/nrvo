@@ -30,6 +30,9 @@ export const DEFAULT_PERMISSIONS: Permissions = {
   metadata: 'read',
 };
 
+/** Whether a repo's default branch needs an approving review the Factory App cannot bypass. */
+export type Protection = { protected: true } | { protected: false; reason: string };
+
 export interface GitHubApi {
   installationToken(
     installationId: string,
@@ -63,6 +66,8 @@ export interface GitHubApi {
   userAdministers(userToken: string, installationId: string): Promise<boolean>;
   /** Whether `login` belongs to the organization `org`, private membership included. */
   isOrgMember(installationId: string, org: string, login: string): Promise<boolean>;
+  /** Reads the repo's rulesets on its default branch. Never throws for a GitHub error: that is unprotected. */
+  branchProtection(installationId: string, repoFullName: string): Promise<Protection>;
 }
 
 const NOT_SET_UP =
@@ -264,6 +269,68 @@ export function createGitHubApi(
         [404],
       );
       return status === 204;
+    },
+
+    async branchProtection(installationId, repoFullName) {
+      let step = 'token';
+      try {
+        const { token } = await mint(installationId, repoFullName, { metadata: 'read' });
+        const auth = `Bearer ${token}`;
+        const repoUrl = `${cfg.apiUrl}/repos/${repoFullName}`;
+        step = 'repository';
+        const repo = await send(`read ${repoFullName}`, 'GET', repoUrl, auth);
+        const branch = (repo.json as { default_branch?: string } | null)?.default_branch;
+        if (!branch) throw new Error('no default branch');
+        step = 'rules';
+        const rules = await send(
+          `read rules on ${branch} in ${repoFullName}`,
+          'GET',
+          `${repoUrl}/rules/branches/${encodeURIComponent(branch)}`,
+          auth,
+        );
+        const candidates = new Set<number>();
+        for (const r of (rules.json as unknown[] | null) ?? []) {
+          const rule = r as {
+            type?: string;
+            ruleset_id?: number;
+            parameters?: { required_approving_review_count?: number };
+          };
+          if (
+            rule.type === 'pull_request' &&
+            typeof rule.ruleset_id === 'number' &&
+            (rule.parameters?.required_approving_review_count ?? 0) >= 1
+          )
+            candidates.add(rule.ruleset_id);
+        }
+        if (candidates.size === 0)
+          return {
+            protected: false,
+            reason: `no ruleset on ${branch} requires an approving review`,
+          };
+        step = 'rulesets';
+        for (const id of candidates) {
+          const rs = await send(
+            `read ruleset ${id} in ${repoFullName}`,
+            'GET',
+            `${repoUrl}/rulesets/${id}?includes_parents=true`,
+            auth,
+          );
+          if (
+            (rs.json as { current_user_can_bypass?: string } | null)?.current_user_can_bypass ===
+            'never'
+          )
+            return { protected: true };
+        }
+        return {
+          protected: false,
+          reason: `the Factory App can bypass every ruleset on ${branch} that requires an approving review`,
+        };
+      } catch {
+        return {
+          protected: false,
+          reason: `GitHub could not be asked about ${repoFullName} (${step})`,
+        };
+      }
     },
 
     async getPull(installationId, repoFullName, number) {

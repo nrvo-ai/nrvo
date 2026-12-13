@@ -141,6 +141,87 @@ describe('GitHub API client', () => {
     await expect(api.isOrgMember('42', 'acme', 'carol')).rejects.toThrow(/membership of carol/);
   });
 
+  describe('branchProtection', () => {
+    const pr = (id: number, count = 1) => ({
+      type: 'pull_request',
+      ruleset_id: id,
+      ruleset_source_type: 'Organization',
+      parameters: { required_approving_review_count: count },
+    });
+    function protectionApi(
+      rules: unknown[],
+      rulesets: Record<number, { status: number; bypass?: string }>,
+    ) {
+      const reqs: Req[] = [];
+      const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+        reqs.push({
+          url,
+          method: init.method ?? 'GET',
+          headers: init.headers as Record<string, string>,
+          body: init.body ? JSON.parse(init.body as string) : undefined,
+        });
+        const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+        if (url.endsWith('/access_tokens')) return json({ token: 'ghs_p' }, 201);
+        if (url === 'https://gh.test/repos/acme/web') return json({ default_branch: 'trunk' });
+        if (url === 'https://gh.test/repos/acme/web/rules/branches/trunk') return json(rules);
+        const m = url.match(/\/repos\/acme\/web\/rulesets\/(\d+)\?includes_parents=true$/);
+        const rs = m ? rulesets[Number(m[1])] : undefined;
+        if (rs) {
+          return json(
+            rs.status === 200 ? { id: Number(m![1]), current_user_can_bypass: rs.bypass } : {},
+            rs.status,
+          );
+        }
+        return json({}, 599);
+      }) as unknown as typeof fetch;
+      return { reqs, api: createGitHubApi(cfg, fetchImpl) };
+    }
+
+    it('branchProtection: an approval rule the App cannot bypass is protected', async () => {
+      const { reqs, api } = protectionApi([pr(7), { type: 'deletion', ruleset_id: 7 }], {
+        7: { status: 200, bypass: 'never' },
+      });
+      expect(await api.branchProtection('42', 'acme/web')).toEqual({ protected: true });
+      expect(reqs[0]!.body).toEqual({ repositories: ['web'], permissions: { metadata: 'read' } });
+      for (const r of reqs.slice(1)) expect(r.headers.Authorization).toBe('Bearer ghs_p');
+    });
+
+    it('branchProtection: 0 approvals, or no pull_request rule, is unprotected', async () => {
+      const reason = 'no ruleset on trunk requires an approving review';
+      for (const rules of [[pr(7, 0)], [{ type: 'deletion', ruleset_id: 7 }], []]) {
+        const { api } = protectionApi(rules, { 7: { status: 200, bypass: 'never' } });
+        expect(await api.branchProtection('42', 'acme/web')).toEqual({
+          protected: false,
+          reason,
+        });
+      }
+    });
+
+    it("branchProtection: bypassable rulesets don't count, one that isn't does", async () => {
+      const both = protectionApi([pr(7), pr(8)], {
+        7: { status: 200, bypass: 'always' },
+        8: { status: 200, bypass: 'never' },
+      });
+      expect(await both.api.branchProtection('42', 'acme/web')).toEqual({ protected: true });
+      const only = protectionApi([pr(7)], { 7: { status: 200, bypass: 'always' } });
+      expect(await only.api.branchProtection('42', 'acme/web')).toEqual({
+        protected: false,
+        reason:
+          'the Factory App can bypass every ruleset on trunk that requires an approving review',
+      });
+    });
+
+    it('branchProtection: a GitHub error is unprotected, never a throw', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { api } = protectionApi([pr(7)], { 7: { status: 500 } });
+      const r = await api.branchProtection('42', 'acme/web');
+      expect(r.protected).toBe(false);
+      expect(!r.protected && r.reason).toMatch(/^GitHub could not be asked/);
+      expect(JSON.stringify(r)).not.toContain('ghs_p');
+      log.mockRestore();
+    });
+  });
+
   it('a GitHub error becomes unavailable without echoing the token', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { fetchImpl } = stub({

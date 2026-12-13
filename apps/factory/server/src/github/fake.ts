@@ -1,7 +1,7 @@
 // A GitHubApi for tests: records every call and returns deterministic values. Tests only.
 
 import { unavailable } from '@nrvo/kernel';
-import type { GitHubApi, PullSnapshot } from './api.ts';
+import type { GitHubApi, Protection, PullSnapshot } from './api.ts';
 
 export type FakeGitHub = GitHubApi & {
   calls: { method: string; args: unknown[] }[];
@@ -18,6 +18,8 @@ export type FakeGitHub = GitHubApi & {
   orgMembers: Set<string>;
   /** When true, isOrgMember fails as if GitHub could not be reached. */
   orgMembersDown: boolean;
+  /** What branchProtection answers per repo full name (default for an unseeded repo: protected). */
+  protection: Map<string, Protection>;
 };
 
 export function fakeGitHub(): FakeGitHub {
@@ -38,6 +40,7 @@ export function fakeGitHub(): FakeGitHub {
     userToken: null,
     orgMembers: new Set<string>(),
     orgMembersDown: false,
+    protection: new Map<string, Protection>(),
     async installationToken(...args) {
       rec('installationToken', args);
       return { token: `fake-token-${args[0]}`, expiresAt: '2099-01-01T00:00:00Z' };
@@ -81,6 +84,10 @@ export function fakeGitHub(): FakeGitHub {
       rec('isOrgMember', [installationId, org, login]);
       if (fake.orgMembersDown) throw unavailable('GitHub could not be reached (fake).');
       return fake.orgMembers.has(`${org}:${login}`);
+    },
+    async branchProtection(installationId, repoFullName) {
+      rec('branchProtection', [installationId, repoFullName]);
+      return fake.protection.get(repoFullName) ?? { protected: true };
     },
     async userAdministers(userToken, installationId) {
       rec('userAdministers', [userToken, installationId]);
