@@ -141,21 +141,35 @@ function GitHubSection() {
                 ) : own.length ? (
                   <>
                     <Muted>Leads work only on protected repositories.</Muted>
+                    {protection.error ? (
+                      <ErrorText error={protection.error} />
+                    ) : (
+                      !protection.data && <Loading label="Checking protection…" />
+                    )}
                     <ul className="mt-2 flex flex-col gap-1 text-sm">
-                      {own.map((r) => (
-                        <li key={r.id} className="break-all text-si-muted">
-                          <span className="mr-2">{r.fullName}</span>
-                          {protectionOf(r.id) &&
-                            (protectionOf(r.id)?.protected ? (
-                              <Badge variant="outline">protected</Badge>
-                            ) : (
-                              <>
-                                <Badge variant="destructive">unprotected</Badge>
-                                <Muted>{protectionOf(r.id)?.reason}</Muted>
-                              </>
-                            ))}
-                        </li>
-                      ))}
+                      {own.map((r) => {
+                        const p = protectionOf(r.id);
+                        return (
+                          <li key={r.id} className="break-all text-si-muted">
+                            <span className="mr-2">{r.fullName}</span>
+                            {p &&
+                              (p.protected ? (
+                                <Badge variant="outline">protected</Badge>
+                              ) : (
+                                <>
+                                  <Badge variant={p.unknown ? 'secondary' : 'destructive'}>
+                                    {p.unknown ? 'unknown' : 'unprotected'}
+                                  </Badge>
+                                  <Muted>
+                                    {p.unknown
+                                      ? `Factory could not confirm it is protected (${p.reason}); leads get no token until it can.`
+                                      : p.reason}
+                                  </Muted>
+                                </>
+                              ))}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </>
                 ) : (

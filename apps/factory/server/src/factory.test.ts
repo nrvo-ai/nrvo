@@ -66,6 +66,8 @@ describe('MCP', () => {
       'one hour',
       'stop',
       'moveCardTo',
+      'owners, members and collaborators (of the organization or the repository)',
+      'block the card with that message',
     ])
       expect(FACTORY_INSTRUCTIONS).toContain(phrase);
     expect(FACTORY_INSTRUCTIONS).not.toMatch(/held/i);

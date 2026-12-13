@@ -15,7 +15,6 @@ import { cards, installations, leads, repos } from './schema.ts';
 
 export const SEED_TEAM = 'Factory dev';
 const REPO = 'seed-org/seed-repo';
-const _REPO_URL = `https://github.com/${REPO}`;
 
 type SeedCard = {
   id: string;

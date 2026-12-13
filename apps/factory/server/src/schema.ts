@@ -140,7 +140,7 @@ export const cards = factory.table(
     sourceNumber: integer('source_number'),
     issueNumber: integer('issue_number'),
     lane: text('lane', { enum: CARD_LANES }).notNull().default('requested'),
-    /** An outsider's request: hidden from agents until a person approves it. */
+    /** Legacy (the old hold queue, closed by migration 0005): nothing sets it any more; agents never see a held card. */
     held: boolean('held').notNull().default(false),
     prevLane: text('prev_lane', { enum: CARD_LANES }),
     blockedReason: text('blocked_reason'),

@@ -137,7 +137,9 @@ claims it from Setup.
 - **Protect each repository.** `github.token` hands a lead a token only for a repository whose
   default branch has a ruleset requiring at least one approving review that the App cannot bypass,
   and that dismisses stale approvals or requires approval of the last push, so a person always
-  reviews what an agent pushes. Setup shows each repository's protection state.
+  reviews what an agent pushes. Setup shows each repository's protection state: protected,
+  unprotected (with the reason) or unknown (GitHub could not be asked; tokens are refused until it
+  can).
 - The trigger word is `@agent` (any case, whole word).
 
 ## Known limits

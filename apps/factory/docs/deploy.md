@@ -69,9 +69,11 @@ Then open the public URL and sign in with a `SUPERADMIN_EMAILS` address.
 
 ## Update it
 
-Deploy a reviewed commit of `main`:
+Deploy a reviewed commit of `main`. Stop the worker before deploying a commit with new migrations,
+so an old worker can't write rows the migration already closed (`up` starts the new one):
 
 ```bash
+docker compose -f apps/factory/compose.yaml --env-file .env.factory stop worker   # new migrations only
 git fetch origin && git checkout --detach <sha>
 docker compose -f apps/factory/compose.yaml --env-file .env.factory up -d --build
 ```
