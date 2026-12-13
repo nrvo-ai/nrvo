@@ -187,6 +187,39 @@ describe('applying routed events', () => {
     expect(JSON.stringify(after)).not.toContain(body.issue.title);
   });
 
+  it('an outsider editing their issue to name a lead does not link it', async () => {
+    await setup();
+    const result = await event(
+      'issues',
+      fx('issues', (p) => {
+        p.action = 'edited';
+        p.issue.author_association = 'NONE';
+        p.issue.labels = [{ name: 'lead:login' }];
+        p.issue.body = 'Fixes #7';
+      }),
+    );
+    expect(result).toBe('skipped: author alice not trusted');
+    expect(await db.select().from(issueLinks)).toEqual([]);
+    expect(await db.select().from(messages)).toEqual([]);
+  });
+
+  it('an outsider’s review or review comment on a lead PR is dropped', async () => {
+    await setup();
+    for (const name of ['pull_request_review', 'pull_request_review_comment']) {
+      const item = name === 'pull_request_review' ? 'review' : 'comment';
+      const result = await event(
+        name,
+        fx(name, (p) => {
+          p[item].user = { login: 'mallory', id: 666, type: 'User' };
+          p[item].author_association = 'NONE';
+        }),
+      );
+      expect(result).toBe('skipped: author mallory not trusted');
+    }
+    expect(await db.select().from(messages)).toEqual([]);
+    expect(await db.select().from(changes)).toEqual([]);
+  });
+
   it('a member’s @agent comment on an outsider’s issue makes a card', async () => {
     await setup(false);
     await event(

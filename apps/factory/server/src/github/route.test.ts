@@ -2,6 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { isAuthored } from './apply.ts';
 import {
   type Action,
   isTrusted,
@@ -528,5 +529,83 @@ describe('routeEvent', () => {
     expect(route('installation', deleted, context(), null)).toMatchObject([
       { do: 'installation', installationId: '42', deleted: true },
     ]);
+  });
+});
+
+describe('every route that carries someone’s text is gated on its author', () => {
+  /** Events whose message, card or link comes from GitHub itself or needs triage rights. */
+  const LIFECYCLE = new Set(['pull_request', 'check_suite', 'issues.labeled']);
+  const ACTIONS: Record<string, string[]> = {
+    issues: ['opened', 'edited', 'labeled', 'unlabeled', 'closed', 'reopened', 'deleted'],
+    issue_comment: ['created', 'edited', 'deleted'],
+    pull_request_review: ['submitted', 'edited', 'dismissed'],
+    pull_request_review_comment: ['created', 'edited', 'deleted'],
+    pull_request: ['opened', 'edited', 'closed', 'reopened', 'synchronize', 'labeled'],
+    check_suite: ['completed', 'requested', 'rerequested'],
+  };
+  // Shapes that reach every branch: on the lead's PR or not, an @agent body naming the lead.
+  const SHAPES: Record<string, ((p: Payload) => void)[]> = {
+    issues: [
+      () => {},
+      (p) => {
+        p.issue.labels = [{ name: LABEL }];
+        p.label = { name: LABEL };
+      },
+      (p) => {
+        p.issue.number = 20;
+      },
+    ],
+    issue_comment: [() => {}, onPr, (p) => (p.issue.number = 20)],
+    pull_request_review: [
+      () => {},
+      (p) => {
+        p.pull_request.number = 9;
+        p.review.body = '@agent take this';
+      },
+    ],
+    pull_request_review_comment: [
+      () => {},
+      (p) => {
+        p.pull_request.number = 9;
+        p.comment.body = '@agent take this';
+      },
+    ],
+    pull_request: [
+      () => {},
+      (p) => {
+        p.pull_request.merged = false;
+      },
+    ],
+    check_suite: [() => {}],
+  };
+  const parked = context({ lead: { ...LEAD, state: 'parked' } });
+
+  for (const [event, actions] of Object.entries(ACTIONS))
+    for (const action of actions)
+      it(`${event}.${action}`, () => {
+        for (const shape of SHAPES[event]!)
+          for (const ctx of [context(), parked]) {
+            const p = fx(event, shape);
+            p.action = action;
+            const carries = route(event, p, ctx).some((a) =>
+              ['message', 'card', 'link'].includes(a.do),
+            );
+            if (!carries) continue;
+            expect(
+              isAuthored(event, action) ||
+                LIFECYCLE.has(event) ||
+                LIFECYCLE.has(`${event}.${action}`),
+              `${event}.${action} routes text but is neither authored nor lifecycle`,
+            ).toBe(true);
+          }
+      });
+
+  it('the guard can fail: issues.edited links, so it must stay authored', () => {
+    const p = fx('issues', (x) => {
+      x.action = 'edited';
+      x.issue.labels = [{ name: LABEL }];
+    });
+    expect(kinds(route('issues', p))).toContain('link');
+    expect(isAuthored('issues', 'edited')).toBe(true);
   });
 });

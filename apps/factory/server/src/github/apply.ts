@@ -551,13 +551,24 @@ async function loadContext(
   };
 }
 
-/** Where each routed event names what someone wrote, with its author and author_association. */
-const AUTHORED: Record<string, { action: string; item: 'comment' | 'issue' | 'review' }> = {
-  issue_comment: { action: 'created', item: 'comment' },
-  issues: { action: 'opened', item: 'issue' },
-  pull_request_review: { action: 'submitted', item: 'review' },
-  pull_request_review_comment: { action: 'created', item: 'comment' },
+/**
+ * Where each routed event names what someone wrote, with its author and author_association: the
+ * actions whose text (or, for an edited issue, its lead link) must come from a trusted author.
+ */
+export const AUTHORED: Record<
+  string,
+  { actions: readonly string[]; item: 'comment' | 'issue' | 'review' }
+> = {
+  issue_comment: { actions: ['created'], item: 'comment' },
+  issues: { actions: ['opened', 'edited'], item: 'issue' },
+  pull_request_review: { actions: ['submitted'], item: 'review' },
+  pull_request_review_comment: { actions: ['created'], item: 'comment' },
 };
+
+/** Whether an event's action is one AUTHORED gates on its author. */
+export function isAuthored(event: string, action: unknown): boolean {
+  return AUTHORED[event]?.actions.includes(String(action)) ?? false;
+}
 
 /**
  * GitHub reports an organization member whose membership is private as CONTRIBUTOR, NONE or a
@@ -572,7 +583,7 @@ async function withPrivateMembers(
   inst: { id: string; accountLogin: string; accountType: string },
 ): Promise<Json> {
   const authored = AUTHORED[event];
-  if (!authored || body.action !== authored.action || inst.accountType !== 'Organization')
+  if (!authored || !isAuthored(event, body.action) || inst.accountType !== 'Organization')
     return body;
   const item = body[authored.item];
   const login = item?.user?.login;
@@ -585,7 +596,7 @@ async function withPrivateMembers(
 /** The login of an authored item's author who is not trusted (null when trusted or not authored). */
 function untrustedAuthor(event: string, body: Json): string | null {
   const authored = AUTHORED[event];
-  if (!authored || body.action !== authored.action) return null;
+  if (!authored || !isAuthored(event, body.action)) return null;
   const item = body[authored.item];
   if (isTrusted(String(item?.author_association ?? ''))) return null;
   return String(item?.user?.login ?? '');
