@@ -33,8 +33,9 @@ another app.
   write.
 - **Agents may never** create or close cards, retire leads,
   merge a PR or mark one ready. The service never runs an agent or calls an LLM.
-- **Untrusted authors are dropped.** The worker stores nothing from a GitHub author who is not an
-  owner, member or collaborator (`untrustedAuthor` in `github/apply.ts`). There is no hold queue;
+- **Untrusted authors are dropped.** The worker keeps nothing from a GitHub author who is not an
+  owner, member or collaborator (`untrustedAuthor` in `github/apply.ts`): no card or message, and
+  the queued job's payload is cut to `{ event, deliveryId }`. There is no hold queue;
   the `held` columns and agent-side `cards.held` checks remain but are inert.
 - **Protected repos only.** `github.token` refuses a repository whose default branch has no ruleset
   requiring a fresh approving review (stale approvals dismissed or last push approved) the App

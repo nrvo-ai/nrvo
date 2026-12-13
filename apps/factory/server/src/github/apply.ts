@@ -617,7 +617,14 @@ export async function runGitHubEvent(job: JobRow): Promise<string> {
   const routed = await withPrivateMembers(event, body, inst);
   // Only owners, members and collaborators reach Factory: anyone else's text is not stored.
   const untrusted = untrustedAuthor(event, routed);
-  if (untrusted !== null) return `skipped: author ${untrusted} not trusted`;
+  if (untrusted !== null) {
+    // Keep none of their text, not even in the job row: only what identifies the delivery.
+    await db
+      .update(jobs)
+      .set({ payload: { event, deliveryId: deliveryId ?? null } })
+      .where(eq(jobs.id, job.id));
+    return `skipped: author ${untrusted} not trusted`;
+  }
   const ctx = await loadContext(inst.teamId, installationId, repo, event, routed);
   const actions = routeEvent(event, routed, inst.teamId, ctx);
   await applyActions(db, actions, { installationId, deliveryId });

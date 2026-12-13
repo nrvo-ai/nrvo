@@ -132,7 +132,8 @@ claims it from Setup.
 - A message from an `OWNER`, `MEMBER` or `COLLABORATOR` goes straight to its agent. So does one from
   a member of the organization the App is installed on whose membership is private: GitHub reports
   them as a contributor on a public repo, so Factory asks GitHub whether they are a member. Anyone
-  else's text is **dropped**: the worker stores nothing from them, so nothing waits for approval.
+  else's text is **dropped**: Factory keeps nothing from them (once the worker skips the queued
+  delivery, its job keeps only the event name and delivery id), so nothing waits for approval.
 - **Protect each repository.** `github.token` hands a lead a token only for a repository whose
   default branch has a ruleset requiring at least one approving review that the App cannot bypass,
   and that dismisses stale approvals or requires approval of the last push, so a person always

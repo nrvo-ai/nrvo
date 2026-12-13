@@ -40,7 +40,10 @@ GitHub ── POST /hooks/github ──► verify, dedupe, queue a github_event 
 - **Who is listened to.** `author_association` OWNER, MEMBER or COLLABORATOR is delivered. GitHub
   reports a private member of an organization as CONTRIBUTOR or NONE on a public repo, so for an
   organization's installation the worker asks GitHub (Members: read) whether such a person is a
-  member, and delivers a member's request too. Anyone else's text is dropped before it is stored. The app's own comments are ignored.
+  member, and delivers a member's request too. Anyone else's text is dropped: the webhook queues
+  every delivery as a job, and when the worker skips an untrusted author it cuts that job's payload
+  down to `{ event, deliveryId }`, so none of their text is kept. The app's own comments are
+  ignored.
 - **Protected repos only.** `github.token` mints a token only for a repo whose default branch has a
   ruleset requiring a fresh approving review (stale approvals dismissed or last push approved) the
   App cannot bypass (checked with GitHub, cached a minute).

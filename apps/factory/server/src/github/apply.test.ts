@@ -164,6 +164,29 @@ describe('applying routed events', () => {
     expect(heard).toEqual([]);
   });
 
+  it('a skipped outsider’s delivery keeps no text in its job row', async () => {
+    await setup(false);
+    const id = newId('job');
+    const body = fx('issues', (p) => {
+      p.issue.author_association = 'NONE';
+    });
+    const [row] = await db
+      .insert(jobs)
+      .values({
+        id,
+        kind: 'github_event',
+        showId: null,
+        payload: { event: 'issues', deliveryId: 'd-out', body },
+        actorId: null,
+      })
+      .returning();
+    expect(await runGitHubEvent(row!)).toBe('skipped: author alice not trusted');
+    const [after] = await db.select().from(jobs).where(eq(jobs.id, id));
+    expect(after!.payload).toEqual({ event: 'issues', deliveryId: 'd-out' });
+    expect(JSON.stringify(after)).not.toContain(body.issue.body);
+    expect(JSON.stringify(after)).not.toContain(body.issue.title);
+  });
+
   it('a member’s @agent comment on an outsider’s issue makes a card', async () => {
     await setup(false);
     await event(
