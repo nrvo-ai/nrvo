@@ -164,6 +164,94 @@ describe('applying routed events', () => {
     expect(heard).toEqual([]);
   });
 
+  it('a private org member reported as CONTRIBUTOR is checked with GitHub and not held', async () => {
+    await setup(false);
+    // GitHub reports a member whose membership is private as CONTRIBUTOR (or NONE) on a public
+    // repo. The App reads the org's members (Members: read) and finds alice there.
+    gh.orgMembers.add('nrvo-ai:alice');
+    await event(
+      'issues',
+      fx('issues', (p) => {
+        p.issue.author_association = 'CONTRIBUTOR';
+      }),
+    );
+    const [card] = await db.select().from(cards);
+    expect(card).toMatchObject({ held: false, lane: 'requested' });
+    const [msg] = await db.select().from(messages);
+    expect(msg).toMatchObject({ kind: 'new_request', state: 'pending' });
+    expect(gh.calls.filter((c) => c.method === 'isOrgMember')).toEqual([
+      { method: 'isOrgMember', args: ['42', 'nrvo-ai', 'alice'] },
+    ]);
+  });
+
+  it('a comment by a private org member on a lead PR reaches the lead unheld', async () => {
+    const lead = (await setup())!;
+    gh.orgMembers.add('nrvo-ai:alice');
+    await event(
+      'issue_comment',
+      fx('issue_comment', (p) => {
+        p.issue.number = 7;
+        p.issue.pull_request = { url: 'x' };
+        p.comment.author_association = 'NONE';
+      }),
+    );
+    const [msg] = await db.select().from(messages);
+    expect(msg).toMatchObject({ leadId: lead.leadId, kind: 'comment', state: 'pending' });
+  });
+
+  it('a non-member reported as CONTRIBUTOR is still held', async () => {
+    await setup(false);
+    await event(
+      'issues',
+      fx('issues', (p) => {
+        p.issue.author_association = 'CONTRIBUTOR';
+      }),
+    );
+    const [msg] = await db.select().from(messages);
+    expect(msg).toMatchObject({ kind: 'new_request', state: 'held' });
+    expect(gh.calls.filter((c) => c.method === 'isOrgMember')).toHaveLength(1);
+  });
+
+  it('trusted associations, bots and user-owned installations are not looked up', async () => {
+    await setup(false);
+    await event('issues', fx('issues'));
+    await event(
+      'issues',
+      fx('issues', (p) => {
+        p.issue.id = 2003;
+        p.issue.number = 14;
+        p.issue.author_association = 'NONE';
+        p.issue.user = { login: 'some-bot[bot]', id: 9, type: 'Bot' };
+      }),
+    );
+    await db.update(installations).set({ accountType: 'User' }).where(eq(installations.id, '42'));
+    await event(
+      'issues',
+      fx('issues', (p) => {
+        p.issue.id = 2004;
+        p.issue.number = 15;
+        p.issue.author_association = 'NONE';
+      }),
+    );
+    expect(gh.calls.filter((c) => c.method === 'isOrgMember')).toEqual([]);
+    const held = await db.select().from(messages).where(eq(messages.state, 'held'));
+    expect(held).toHaveLength(2);
+  });
+
+  it('a membership lookup GitHub cannot answer fails the job, so it is retried', async () => {
+    await setup(false);
+    gh.orgMembersDown = true;
+    await expect(
+      event(
+        'issues',
+        fx('issues', (p) => {
+          p.issue.author_association = 'CONTRIBUTOR';
+        }),
+      ),
+    ).rejects.toThrow(/GitHub could not be reached/);
+    expect(await db.select().from(cards)).toEqual([]);
+  });
+
   it('an outsider’s @agent card is held and cannot be claimed', async () => {
     await setup(false);
     await event(

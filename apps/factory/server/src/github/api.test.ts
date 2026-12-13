@@ -115,6 +115,32 @@ describe('GitHub API client', () => {
     expect(await createGitHubApi(cfg, other.fetchImpl).userAdministers('utok', '1')).toBe(false);
   });
 
+  it('isOrgMember: an org-only Members token, 204 is a member, 404 is not', async () => {
+    const reqs: Req[] = [];
+    const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+      reqs.push({
+        url,
+        method: init.method ?? 'GET',
+        headers: init.headers as Record<string, string>,
+        body: init.body ? JSON.parse(init.body as string) : undefined,
+      });
+      if (url.endsWith('/access_tokens'))
+        return new Response(JSON.stringify({ token: 'ghs_m', expires_at: 'x' }), { status: 201 });
+      if (url === 'https://gh.test/orgs/acme/members/alice')
+        return new Response(null, { status: 204 });
+      if (url === 'https://gh.test/orgs/acme/members/bob')
+        return new Response('{"message":"Not Found"}', { status: 404 });
+      return new Response('{}', { status: 599 });
+    }) as unknown as typeof fetch;
+    const api = createGitHubApi(cfg, fetchImpl);
+    expect(await api.isOrgMember('42', 'acme', 'alice')).toBe(true);
+    expect(await api.isOrgMember('42', 'acme', 'bob')).toBe(false);
+    // The token covers no repository and can only read members.
+    expect(reqs[0]!.body).toEqual({ permissions: { members: 'read' } });
+    expect(reqs[1]!.headers.Authorization).toBe('Bearer ghs_m');
+    await expect(api.isOrgMember('42', 'acme', 'carol')).rejects.toThrow(/membership of carol/);
+  });
+
   it('a GitHub error becomes unavailable without echoing the token', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { fetchImpl } = stub({

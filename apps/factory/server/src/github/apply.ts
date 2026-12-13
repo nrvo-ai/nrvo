@@ -23,6 +23,7 @@ import { github } from './api.ts';
 import { upsertRepos } from './repos.ts';
 import {
   type Action,
+  isTrusted,
   type LeadRef,
   type MessageKind,
   type MessageSource,
@@ -637,6 +638,37 @@ async function loadContext(
 }
 
 /** The github_event job: one webhook delivery, routed and written. */
+/** Where each routed event names what someone wrote, with its author and author_association. */
+const AUTHORED: Record<string, { action: string; item: 'comment' | 'issue' | 'review' }> = {
+  issue_comment: { action: 'created', item: 'comment' },
+  issues: { action: 'opened', item: 'issue' },
+  pull_request_review: { action: 'submitted', item: 'review' },
+  pull_request_review_comment: { action: 'created', item: 'comment' },
+};
+
+/**
+ * GitHub reports an organization member whose membership is private as CONTRIBUTOR, NONE or a
+ * first-timer on a public repo, so routing alone would hold their requests. For an untrusted
+ * person (not a bot) on an organization's installation, ask GitHub whether they are a member,
+ * and route a member as MEMBER. The payload is copied, never changed. A lookup GitHub can't
+ * answer throws, so the job is retried rather than the request held by mistake.
+ */
+async function withPrivateMembers(
+  event: string,
+  body: Json,
+  inst: { id: string; accountLogin: string; accountType: string },
+): Promise<Json> {
+  const authored = AUTHORED[event];
+  if (!authored || body.action !== authored.action || inst.accountType !== 'Organization')
+    return body;
+  const item = body[authored.item];
+  const login = item?.user?.login;
+  if (typeof login !== 'string' || !login || item.user.type !== 'User') return body;
+  if (isTrusted(String(item.author_association ?? ''))) return body;
+  if (!(await github().isOrgMember(inst.id, inst.accountLogin, login))) return body;
+  return { ...body, [authored.item]: { ...item, author_association: 'MEMBER' } };
+}
+
 export async function runGitHubEvent(job: JobRow): Promise<string> {
   const { event, body, deliveryId } = (job.payload ?? {}) as {
     event?: string;
@@ -659,8 +691,9 @@ export async function runGitHubEvent(job: JobRow): Promise<string> {
   const [known] = await db.select().from(repos).where(eq(repos.id, repo.id));
   if (known?.fullName !== repo.fullName || known?.installationId !== installationId)
     await db.transaction((tx) => upsertRepos(tx, installationId, [repo]));
-  const ctx = await loadContext(inst.teamId, installationId, repo, event, body);
-  const actions = routeEvent(event, body, inst.teamId, ctx);
+  const routed = await withPrivateMembers(event, body, inst);
+  const ctx = await loadContext(inst.teamId, installationId, repo, event, routed);
+  const actions = routeEvent(event, routed, inst.teamId, ctx);
   await applyActions(db, actions, { installationId, deliveryId });
   return `${event}${body.action ? `.${body.action}` : ''}: ${actions.map((a) => a.do).join(', ') || 'nothing to do'}`;
 }

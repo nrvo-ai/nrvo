@@ -129,8 +129,10 @@ claims it from Setup.
 
 - Owners and admins (kernel team roles) approve or dismiss held messages, claim installations and
   retire leads. Members create cards and run an orchestrator, and see the board.
-- A message from an `OWNER`, `MEMBER` or `COLLABORATOR` goes straight to its agent. Anyone else's is
-  **held** and shows on the Held screen; approving it releases it, dismissing it drops it. Approving
+- A message from an `OWNER`, `MEMBER` or `COLLABORATOR` goes straight to its agent. So does one from
+  a member of the organization the App is installed on whose membership is private: GitHub reports
+  them as a contributor on a public repo, so Factory asks GitHub whether they are a member. Anyone
+  else's is **held** and shows on the Held screen; approving it releases it, dismissing it drops it. Approving
   has no MCP surface, so an agent can never release its own held messages.
 - The trigger word is `@agent` (any case, whole word).
 

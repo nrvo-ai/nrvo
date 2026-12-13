@@ -61,6 +61,8 @@ export interface GitHubApi {
   getPull(installationId: string, repoFullName: string, number: number): Promise<PullSnapshot>;
   exchangeUserCode(code: string): Promise<string>;
   userAdministers(userToken: string, installationId: string): Promise<boolean>;
+  /** Whether `login` belongs to the organization `org`, private membership included. */
+  isOrgMember(installationId: string, org: string, login: string): Promise<boolean>;
 }
 
 const NOT_SET_UP =
@@ -247,6 +249,21 @@ export function createGitHubApi(
         { body },
       );
       return { url: (json as { html_url: string }).html_url };
+    },
+
+    async isOrgMember(installationId, org, login) {
+      // A token for the organization only (Members: read), not for any repo. 204 is a member;
+      // 404 is not one. Private members count: the App reads the org's members itself.
+      const { token } = await mint(installationId, null, { members: 'read' });
+      const { status } = await send(
+        `membership of ${login} in ${org}`,
+        'GET',
+        `${cfg.apiUrl}/orgs/${encodeURIComponent(org)}/members/${encodeURIComponent(login)}`,
+        `Bearer ${token}`,
+        undefined,
+        [404],
+      );
+      return status === 204;
     },
 
     async getPull(installationId, repoFullName, number) {

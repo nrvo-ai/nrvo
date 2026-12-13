@@ -1,5 +1,6 @@
 // A GitHubApi for tests: records every call and returns deterministic values. Tests only.
 
+import { unavailable } from '@nrvo/kernel';
 import type { GitHubApi, PullSnapshot } from './api.ts';
 
 export type FakeGitHub = GitHubApi & {
@@ -13,6 +14,10 @@ export type FakeGitHub = GitHubApi & {
   installationRepos: Map<string, { id: string; fullName: string }[]>;
   /** What exchangeUserCode returns; null keeps `user-token-<code>`. */
   userToken: string | null;
+  /** "<org>:<login>" entries for which isOrgMember is true. */
+  orgMembers: Set<string>;
+  /** When true, isOrgMember fails as if GitHub could not be reached. */
+  orgMembersDown: boolean;
 };
 
 export function fakeGitHub(): FakeGitHub {
@@ -31,6 +36,8 @@ export function fakeGitHub(): FakeGitHub {
     installations,
     installationRepos,
     userToken: null,
+    orgMembers: new Set<string>(),
+    orgMembersDown: false,
     async installationToken(...args) {
       rec('installationToken', args);
       return { token: `fake-token-${args[0]}`, expiresAt: '2099-01-01T00:00:00Z' };
@@ -69,6 +76,11 @@ export function fakeGitHub(): FakeGitHub {
     async exchangeUserCode(code) {
       rec('exchangeUserCode', [code]);
       return fake.userToken ?? `user-token-${code}`;
+    },
+    async isOrgMember(installationId, org, login) {
+      rec('isOrgMember', [installationId, org, login]);
+      if (fake.orgMembersDown) throw unavailable('GitHub could not be reached (fake).');
+      return fake.orgMembers.has(`${org}:${login}`);
     },
     async userAdministers(userToken, installationId) {
       rec('userAdministers', [userToken, installationId]);

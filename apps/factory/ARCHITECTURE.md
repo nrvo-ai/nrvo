@@ -37,8 +37,10 @@ GitHub ── POST /hooks/github ──► verify, dedupe, queue a github_event 
 - **The claim is bound to a person.** Starting an install stores a single-use state naming the
   person and team; the setup route needs that person's session, and GitHub's OAuth code proves they
   can administer the installation. A webhook for an unclaimed installation is parked.
-- **Who is listened to.** `author_association` OWNER, MEMBER or COLLABORATOR is delivered; anyone
-  else is held until an owner or admin approves (web only). The app's own comments are ignored.
+- **Who is listened to.** `author_association` OWNER, MEMBER or COLLABORATOR is delivered. GitHub
+  reports a private member of an organization as CONTRIBUTOR or NONE on a public repo, so for an
+  organization's installation the worker asks GitHub (Members: read) whether such a person is a
+  member, and delivers a member's request too. Anyone else is held until an owner or admin approves (web only). The app's own comments are ignored.
 - **Per-agent keys.** Nrvo sees one identity per person, so each orchestrator and lead has its own
   key (stored hashed, shown once) that every agent op takes. A lead can read only its inbox and mint
   a token only for its own repo, and only while its team's installation still holds that repo and
