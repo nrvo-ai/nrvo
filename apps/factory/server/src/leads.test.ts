@@ -7,6 +7,7 @@ import { db, sqlClient } from './db.ts';
 import './app.ts'; // configures the host (sign-up hooks)
 import { useGitHub } from './github/api.ts';
 import { type FakeGitHub, fakeGitHub } from './github/fake.ts';
+import { clearProtectionCache, notProtectedMessage, repoProtection } from './github/protection.ts';
 import './ops/index.ts';
 import { cards, installations, leads, messages, repos } from './schema.ts';
 import { call, codeOf, resetDb, signUp } from './test/helpers.ts';
@@ -18,6 +19,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  clearProtectionCache();
   gh = fakeGitHub();
   useGitHub(gh);
 });
@@ -203,6 +205,38 @@ describe('leads', () => {
     expect(await codeOf(call(s.actor, 'github.token', { lead: agent }, 'web'))).toBe('not_found');
     await db.update(leads).set({ state: 'parked' }).where(eq(leads.id, lead.leadId));
     expect(await codeOf(call(s.mcp, 'github.token', { lead: agent }, 'mcp'))).toBe('not_found');
+  });
+
+  it('github.token is refused for an unprotected repo, with the reason', async () => {
+    const s = await setup('p@example.com');
+    const reason = 'no ruleset on main requires an approving review';
+    gh.protection.set(s.fullName, { protected: false, reason });
+    const lead = await s.register(await s.claimed());
+    const err = await call(
+      s.mcp,
+      'github.token',
+      { lead: { leadId: lead.leadId, key: lead.key } },
+      'mcp',
+    ).then(
+      () => null,
+      (e: { code?: string; message?: string }) => e,
+    );
+    expect(err?.code).toBe('forbidden');
+    expect(err?.message).toBe(notProtectedMessage(s.fullName, reason));
+    expect(gh.calls.some((c) => c.method === 'installationToken')).toBe(false);
+  });
+
+  it('protection answers are cached for a minute', async () => {
+    const s = await setup('q@example.com');
+    const lead = await s.register(await s.claimed());
+    const agent = { leadId: lead.leadId, key: lead.key };
+    await call(s.mcp, 'github.token', { lead: agent }, 'mcp');
+    await call(s.mcp, 'github.token', { lead: agent }, 'mcp');
+    const asked = () => gh.calls.filter((c) => c.method === 'branchProtection').length;
+    expect(asked()).toBe(1);
+    const repo = { id: s.repoId, installationId: s.installationId, fullName: s.fullName };
+    await repoProtection(repo, Date.now() + 60_001);
+    expect(asked()).toBe(2);
   });
 
   it('removing a lead sends it stop and requeues the card', async () => {

@@ -7,6 +7,7 @@ import {
   type Ctx,
   conflict,
   defineOp,
+  forbidden,
   newId,
   notFound,
   scopeTopic,
@@ -22,6 +23,7 @@ import {
   requireOrchestrator,
 } from '../agents.ts';
 import { DEFAULT_PERMISSIONS, github } from '../github/api.ts';
+import { notProtectedMessage, repoProtection } from '../github/protection.ts';
 import { cards, issueLinks, leads, messages, repos } from '../schema.ts';
 import { type CardRow, repoIsLive, requireCard, requireTeam } from '../scopes.ts';
 
@@ -397,6 +399,8 @@ defineOp({
 });
 
 async function tokenFor(repo: RepoRow) {
+  const protection = await repoProtection(repo);
+  if (!protection.protected) throw forbidden(notProtectedMessage(repo.fullName, protection.reason));
   const { token, expiresAt } = await github().installationToken(
     repo.installationId,
     repo.fullName,
