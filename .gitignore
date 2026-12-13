@@ -14,6 +14,9 @@ plugins/*/evals/results/
 # Study run-time data: local export repositories (STUDY_EXPORT_DIR, default data/exports)
 apps/study/server/data/
 
+# Factory run-time data
+apps/factory/server/data/
+
 
 # YouTube cookies and other deploy secrets mounted by compose (apps/autologger/secrets/)
 secrets/

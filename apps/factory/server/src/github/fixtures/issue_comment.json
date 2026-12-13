@@ -1,0 +1,30 @@
+{
+  "action": "created",
+  "issue": {
+    "id": 2001,
+    "number": 12,
+    "title": "Login button does nothing",
+    "body": "Clicking it on Safari has no effect.",
+    "html_url": "https://github.com/nrvo-ai/web/issues/12",
+    "state": "open",
+    "labels": [],
+    "user": { "login": "alice", "id": 501, "type": "User" },
+    "author_association": "MEMBER"
+  },
+  "comment": {
+    "id": 3001,
+    "html_url": "https://github.com/nrvo-ai/web/issues/12#issuecomment-3001",
+    "body": "@agent please fix this",
+    "user": { "login": "alice", "id": 501, "type": "User" },
+    "author_association": "MEMBER",
+    "performed_via_github_app": null
+  },
+  "repository": {
+    "id": 1001,
+    "full_name": "nrvo-ai/web",
+    "html_url": "https://github.com/nrvo-ai/web",
+    "default_branch": "main"
+  },
+  "installation": { "id": 42 },
+  "sender": { "login": "alice", "id": 501, "type": "User" }
+}

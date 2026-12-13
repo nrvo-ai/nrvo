@@ -5,10 +5,10 @@
 // local bare repository under STUDY_EXPORT_DIR (the dev default).
 
 import { execFile } from 'node:child_process';
-import { createSign } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { appJwt } from '@nrvo/host';
 import { badRequest, db, unavailable } from '@nrvo/kernel';
 import { type ExportRelease, gitPushExport } from '@nrvo/knowledge';
 import { eq } from 'drizzle-orm';
@@ -16,16 +16,6 @@ import { env, githubConfigured } from './env.ts';
 import { spaces } from './schema.ts';
 
 const run = promisify(execFile);
-const b64url = (b: Buffer | string) => Buffer.from(b).toString('base64url');
-
-/** A GitHub App JWT (RS256, 9 minutes, backdated 60 s for clock skew). */
-export function appJwt(appId: string, privateKeyPem: string, now = Date.now()): string {
-  const iat = Math.floor(now / 1000) - 60;
-  const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-  const body = b64url(JSON.stringify({ iat, exp: iat + 540, iss: appId }));
-  const sig = createSign('RSA-SHA256').update(`${head}.${body}`).sign(privateKeyPem);
-  return `${head}.${body}.${b64url(sig)}`;
-}
 
 /** Agents can read job errors: details go to the server log, the job gets this. */
 const NOT_SET_UP =

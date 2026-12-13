@@ -3,8 +3,8 @@
 Nrvo is a kernel for building agent-native apps; this monorepo holds the platform and the apps
 built on it. Read ARCHITECTURE.md first. Shared code is in `packages/` (`@nrvo/*`: kernel, host,
 ui and the knowledge, transcripts, media and documents modules). Each app lives in one folder
-with its own `CLAUDE.md`: AutoLogger in `apps/autologger/`, Study in `apps/study/`, the stt
-service in `apps/stt/`. Read the `CLAUDE.md` of the app or package you change. The rules that keep
+with its own `CLAUDE.md`: AutoLogger in `apps/autologger/`, Study in `apps/study/`, Factory in
+`apps/factory/`, the stt service in `apps/stt/`. Read the `CLAUDE.md` of the app or package you change. The rules that keep
 this codebase clean:
 
 - **One op per capability.** New behaviour = a new op (`defineOp`) in the app's or module's ops
@@ -12,10 +12,10 @@ this codebase clean:
   `apps/autologger/server/src/ops/<domain>.ts` and `apps/autologger/contract/src/ops.ts`). Do not
   add bespoke REST routes; HTTP RPC, MCP and sockets all dispatch through the registry. The only
   non-op routes are auth, OAuth, MCP transport, file transfers (exports, wiki body uploads),
-  WebSockets and the stt service's signed job callbacks (`/hooks/stt/:jobId`, handled by the
-  transcripts module).
+  WebSockets, the stt service's signed job callbacks (`/hooks/stt/:jobId`, handled by the
+  transcripts module) and Factory's `POST /hooks/github` and `GET /github/setup`.
 - **Authorize inside the op** with the app's wrappers over the kernel's `requireScope`
-  (AutoLogger: `requireShow` / `requireSession` / `requireTeamRole`; Study: `requireSpace`).
+  (AutoLogger: `requireShow` / `requireSession` / `requireTeamRole`; Study: `requireSpace`; Factory: `requireTeam`, `requireCard`).
   Missing access answers `not_found`.
 - **`packages/kernel` knows no app nouns** (no show, session, space, wiki) and imports nothing from
   `apps/*` (lint enforces it). Apps plug in through `apps/<app>/server/src/kernel.ts` and the

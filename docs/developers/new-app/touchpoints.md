@@ -12,7 +12,7 @@ whatever the sweep finds to this file.
 - `biome.json`: the app's `overrides` block (`includes: ["apps/<name>/**"]`, `noRestrictedImports`
   forbidding other apps' packages and paths), and every package's block that forbids importing apps
   (the path group `**/apps/**` and package names such as `@autologger/server`,
-  `@autologger/web`, `@autologger/contract`, `@nrvo/study-server`).
+  `@autologger/web`, `@autologger/contract`, `@nrvo/study-server`, `@nrvo/factory-server`).
 - `tsconfig.base.json` / project references, if any name app paths.
 - Packages that read an app's files: `packages/documents/test/db.ts` and
   `packages/knowledge/test/db.ts` apply AutoLogger's migrations (`apps/autologger/server/drizzle`)
@@ -23,20 +23,28 @@ whatever the sweep finds to this file.
 - Dev: `compose.<name>.yaml` at the root (own project name, ports, volumes) or the app's
   services in `compose.dev.yaml` (`working_dir`, bind mounts, build targets).
 - Deploy: `apps/<name>/compose.yaml` (run from the repo root with `-f apps/<name>/compose.yaml`,
-  so its build context is `../..`) and `apps/<name>/Dockerfile`, like AutoLogger's.
+  so its build context is `../..`) and `apps/<name>/Dockerfile`, like AutoLogger's and Factory's.
 - `Dockerfile`: `COPY <app>/package.json` lines in the deps stage (every workspace!), the web build
   stage, `WEB_DIST`, `WORKDIR`, files the server reads at runtime (e.g. the import helper). Also
   check every **package** the server imports is copied (an image once lacked
   `packages/host` until the move); build the `runtime` target and start it (`/healthz`).
 - `.github/workflows/*.yml`: build/test steps (by workspace name), path filters, and the
-  `plugins.yml` hook tests that create fake `apps/…/drizzle` trees.
+  `plugins.yml` hook tests that create fake `apps/…/drizzle` trees. A new web app gets a build
+  step in `ci.yml` (Study's and Factory's share `packages/ui`); `npm test` already covers every
+  workspace.
 - `.gitignore`: the app's local data folders (`apps/<name>/server/data/`).
+- `.claude/settings.json` permission rules for the app's compose file and workspace commands
+  (`docker compose -f compose.<name>.yaml`, `npm test -w @nrvo/<name>-server`…).
 - `.env.example` / `.env.<name>`: documented variables; the server's `env.ts` defaults.
 
 ## Agents and docs
 
-- Root `README.md` (apps table), `ARCHITECTURE.md` (layout), `CLAUDE.md` (app list, if it
-  names apps). The app's own `README.md`, `ARCHITECTURE.md` and `docs/` stay in `apps/<name>/`.
+- Root `README.md` (apps table, the repository table, the test-database note), `ARCHITECTURE.md`
+  (layout, the list of non-op routes, the per-app migration sets), `CLAUDE.md` (app list, the
+  non-op routes, the authorization wrappers). A new non-op route is listed in all three places. The app's own `README.md`, `ARCHITECTURE.md` and `docs/` stay in `apps/<name>/`.
+- `docs/developers/contributing.md` (where to generate migrations, the commit areas) and
+  `docs/developers/recipes/schema-change.md` (which apps a kernel or module schema change
+  regenerates: every app whose `drizzle.config.ts` lists it).
 - `docs/developers/*.md` (platform docs; AutoLogger's `/docs` site publishes files with front
   matter from both `apps/autologger/docs/` and `docs/`),
   `docs/developers/platform-modules.md` (module map), user guides that name paths

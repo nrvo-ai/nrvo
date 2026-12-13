@@ -1,0 +1,32 @@
+{
+  "name": "@nrvo/factory-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./contract": "./src/contract.ts"
+  },
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=../../../.env.factory src/main.ts",
+    "start": "node src/main.ts",
+    "worker": "node src/worker.ts",
+    "dev:worker": "node --watch --env-file-if-exists=../../../.env.factory src/worker.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node --env-file-if-exists=../../../.env.factory src/migrate.ts",
+    "seed": "node --env-file-if-exists=../../../.env.factory src/seed.ts",
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@nrvo/host": "*",
+    "@nrvo/kernel": "*",
+    "@hono/node-server": "^1.19.0",
+    "drizzle-orm": "^0.45.0",
+    "hono": "^4.10.0",
+    "postgres": "^3.4.7",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.31.0"
+  }
+}

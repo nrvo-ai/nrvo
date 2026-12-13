@@ -1,0 +1,6 @@
+/*
+ * Factory's CSS entry: the shared theme from @nrvo/ui (which scans its own package) plus this
+ * app's sources.
+ */
+@import "@nrvo/ui/styles.css";
+@source "./";

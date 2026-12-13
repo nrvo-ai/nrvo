@@ -1,0 +1,34 @@
+{
+  "action": "submitted",
+  "review": {
+    "id": 5001,
+    "body": "Please rename the helper.",
+    "state": "changes_requested",
+    "html_url": "https://github.com/nrvo-ai/web/pull/7#pullrequestreview-5001",
+    "user": { "login": "bob", "id": 502, "type": "User" },
+    "author_association": "COLLABORATOR"
+  },
+  "pull_request": {
+    "id": 4007,
+    "number": 7,
+    "title": "Fix the login flow",
+    "html_url": "https://github.com/nrvo-ai/web/pull/7",
+    "state": "open",
+    "draft": true,
+    "labels": [{ "name": "lead:login" }],
+    "head": {
+      "ref": "lead/login",
+      "sha": "aaaaaaa1111111",
+      "repo": { "id": 1001, "full_name": "nrvo-ai/web" }
+    },
+    "base": { "ref": "main", "repo": { "id": 1001, "full_name": "nrvo-ai/web" } }
+  },
+  "repository": {
+    "id": 1001,
+    "full_name": "nrvo-ai/web",
+    "html_url": "https://github.com/nrvo-ai/web",
+    "default_branch": "main"
+  },
+  "installation": { "id": 42 },
+  "sender": { "login": "bob", "id": 502, "type": "User" }
+}

@@ -1,0 +1,20 @@
+# Factory on this machine (apps/factory/docs/factory.md):
+#   docker compose -f compose.factory.yaml up -d
+# Its own Postgres on port 54349. Run the server, worker and web app from the repo
+# (npm run dev / dev:worker -w @nrvo/factory-server, npm run dev -w @nrvo/factory-web), with
+# FACTORY_DATABASE_URL in .env.factory. Factory needs no object storage or stt service.
+name: factory
+services:
+  postgres:
+    # postgres:17 with pgvector, the same image AutoLogger's compose builds (deploy/postgres).
+    build: deploy/postgres
+    image: nrvo-postgres:17-pgvector
+    environment:
+      POSTGRES_USER: autologger
+      POSTGRES_PASSWORD: ${FACTORY_POSTGRES_PASSWORD:-autologger}
+      POSTGRES_DB: factory
+    ports: ["127.0.0.1:54349:5432"]
+    volumes: [factorydata:/var/lib/postgresql/data]
+
+volumes:
+  factorydata:

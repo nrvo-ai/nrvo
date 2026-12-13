@@ -1,0 +1,15 @@
+{
+  "action": "added",
+  "installation": {
+    "id": 42,
+    "account": { "login": "nrvo-ai", "id": 801, "type": "Organization" },
+    "repository_selection": "selected",
+    "app_slug": "factory"
+  },
+  "repository_selection": "selected",
+  "repositories_added": [
+    { "id": 1002, "name": "api", "full_name": "nrvo-ai/api", "private": true }
+  ],
+  "repositories_removed": [],
+  "sender": { "login": "alice", "id": 501, "type": "User" }
+}

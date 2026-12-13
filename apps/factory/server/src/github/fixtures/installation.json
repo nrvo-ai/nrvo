@@ -1,0 +1,11 @@
+{
+  "action": "created",
+  "installation": {
+    "id": 42,
+    "account": { "login": "nrvo-ai", "id": 801, "type": "Organization" },
+    "repository_selection": "selected",
+    "app_slug": "factory"
+  },
+  "repositories": [{ "id": 1001, "name": "web", "full_name": "nrvo-ai/web", "private": true }],
+  "sender": { "login": "alice", "id": 501, "type": "User" }
+}
