@@ -218,7 +218,10 @@ defineOp({
         ),
       )
       .returning();
-    if (!after) throw conflict('This card is no longer requested.');
+    if (!after)
+      throw conflict(
+        'This card cannot be claimed: another claim won, or it moved on or has a lead.',
+      );
     await recordMove(ctx, before, after, `Claimed card ${after.title}`);
     return cardDetail(ctx.db, after);
   },

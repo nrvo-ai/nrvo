@@ -121,6 +121,14 @@ describe('claiming and moving cards', () => {
     const mine = await s.addCard();
     await call(s.actor, 'cards.claim', { ...o3, cardId: mine });
     expect(await codeOf(call(s.actor, 'cards.claim', { ...o3, cardId: mine }))).toBe('conflict');
+    // The conflict says what happened without claiming the card left requested: a stranded card
+    // never was in requested.
+    const err = await call(s.actor, 'cards.claim', { ...o3, cardId: withLead }).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err?.message).not.toMatch(/no longer requested/);
+    expect(err?.message).toMatch(/another claim|cannot be claimed/);
   });
 
   it('agents may only make the allowed lane moves', async () => {

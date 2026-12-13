@@ -81,6 +81,17 @@ describe('MCP', () => {
     expect(mcpTools().tools.find((t) => t.name === 'inbox_wait')).toBeTruthy();
   });
 
+  it('instructions match the plugin on merged, closed and stopped leads', () => {
+    expect(FACTORY_INSTRUCTIONS).not.toContain('merged or closed the lead calls leads_deregister');
+    expect(FACTORY_INSTRUCTIONS).toContain(
+      'When the card is merged the lead calls leads_deregister and exits',
+    );
+    expect(FACTORY_INSTRUCTIONS).toContain('the card is blocked and the lead is parked');
+    expect(FACTORY_INSTRUCTIONS).toContain(
+      'comments "stopped" on the pull request if gh still works',
+    );
+  });
+
   it('instructions describe the plugin wake model', () => {
     expect(FACTORY_INSTRUCTIONS).toContain('Monitor event');
     expect(FACTORY_INSTRUCTIONS).toContain('without waitSec');
