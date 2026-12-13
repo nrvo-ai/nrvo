@@ -401,8 +401,8 @@ real shows, main vs branch).
   `arxiv.org`, `doi.org`, `youtube.com`, `stackoverflow.com`, `*.stackexchange.com`,
   `lesswrong.com`, `alignmentforum.org` and `wikipedia.org` never merge (`publisherOf`) — and the issue says
   "community citations all from one publisher (…): count as one source"), `checked` older than
-  `claimStaleDays`, a cited document changed after `checked`, more than 3 citations (reported
-  only), `superseded` without a `superseded by [[Page#claim-M]]` link, a figure in the claim's
+  `claimStaleDays`, a cited document changed after `checked`, more than 3 citations (lint reports it;
+  `strictCitations` on wiki_upsert and wiki_patch refuses the save, naming the claim), `superseded` without a `superseded by [[Page#claim-M]]` link, a figure in the claim's
   text (percentages, money, "N of M", decimals, numbers of two or more digits; formatting
   tolerated, number words, scales such as "1.2 million" and fractions in quotes read; model names,
   versions, dates, non-ratio N/M such as 24/7 and ranges such as 40-60% skipped; it can still

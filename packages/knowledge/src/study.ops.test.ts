@@ -250,6 +250,21 @@ describe('document citations and claims', () => {
       ),
     ).toContain('invalid_value');
   });
+
+  it('citationCount and lint counts.citations include document citations', async () => {
+    const { agent, page } = await setup();
+    expect(page.citationCount).toBe(2);
+    const patched = await call(
+      agent,
+      'wiki.patch',
+      { pageId: page.id, append: 'Also [errors](@doc:doc_retry#"529 overloaded errors").' },
+      'mcp',
+    );
+    expect(patched.citationCount).toBe(3);
+    const r = await call(agent, 'wiki.lint', { showId: COURSE });
+    expect(r.study.counts.docCitations).toBe(3);
+    expect(r.counts.citations).toBe(3);
+  });
 });
 
 describe('wiki.search by meaning', () => {
@@ -496,6 +511,71 @@ describe('strict writes', () => {
         'mcp',
       ),
     ).toMatchObject({ revision: 2 });
+  });
+});
+
+describe('appendTo and the claim citation cap', () => {
+  it('wiki.patch appendTo lands in that section; a missing heading saves nothing (#600)', async () => {
+    const { agent } = await setup();
+    const source = await call(
+      agent,
+      'wiki.upsert',
+      {
+        showId: COURSE,
+        kind: 'source',
+        title: 'Handling API errors',
+        bodyMd: '## Summary\nErrors.\n\n## Supports\n- [[Retries]]\n\n## Contradicts\nNone found.',
+      },
+      'mcp',
+    );
+    await call(
+      agent,
+      'wiki.patch',
+      { pageId: source.id, append: '- [[Retries#claim-2]]', appendTo: '## Supports' },
+      'mcp',
+    );
+    const err = await call(
+      agent,
+      'wiki.patch',
+      { pageId: source.id, append: '- x', appendTo: '## Claims' },
+      'mcp',
+    ).catch((e: Error) => e);
+    expect(err).toMatchObject({ code: 'bad_request' });
+    expect((err as Error).message).toContain(
+      'its headings: ## Summary, ## Supports, ## Contradicts',
+    );
+    const now = await call(agent, 'wiki.get', { pageId: source.id }, 'mcp');
+    expect(now.revision).toBe(2);
+    expect(now.bodyMd).toBe(
+      '## Summary\nErrors.\n\n## Supports\n- [[Retries]]\n- [[Retries#claim-2]]\n\n## Contradicts\nNone found.',
+    );
+  });
+
+  it('strictCitations refuses a claim pushed past 3 citations, naming it (#601)', async () => {
+    const { agent, page } = await setup();
+    const cite = '[errors](@doc:doc_retry#"529 overloaded errors")';
+    const end = 'retry with exponential backoff")';
+    await call(
+      agent,
+      'wiki.patch',
+      {
+        pageId: page.id,
+        edits: [{ find: end, replace: `${end} ${cite} ${cite}` }],
+        strictCitations: true,
+      },
+      'mcp',
+    );
+    const fourth = { pageId: page.id, edits: [{ find: end, replace: `${end} ${cite}` }] };
+    const err = await call(agent, 'wiki.patch', { ...fourth, strictCitations: true }, 'mcp').catch(
+      (e: Error) => e,
+    );
+    expect(err).toMatchObject({ code: 'bad_request' });
+    expect((err as Error).message).toMatch(
+      /1 claim has more than 3 citations: claim claim-1 \("Retry 529s with exponential backoff and jitter"\): 4 citations/,
+    );
+    expect((await call(agent, 'wiki.get', { pageId: page.id }, 'mcp')).revision).toBe(2);
+    // Without the flag it saves, and lint reports the crowded claim.
+    expect(await call(agent, 'wiki.patch', fourth, 'mcp')).toMatchObject({ revision: 3 });
   });
 });
 

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { knowledgeOpInputs, knowledgeOpInputsFor, WIKI_KINDS } from './ops.ts';
 import {
   claimRefs,
+  crowdedClaims,
   docCitations,
   longQuotes,
   parseClaims,
@@ -158,5 +159,13 @@ describe('skill pages', () => {
     const agent = good.replace('allowed-tools:', 'tools:');
     expect(skillIssues(agent, 'agent', lookup)).toEqual([]);
     expect(skillIssues(good, 'agent', lookup).map((i) => i.gate)).toEqual(['privilege']);
+  });
+});
+
+describe('crowdedClaims', () => {
+  const cite = (n: number) => `[s${n}](@doc:doc_${n}#"quote ${n}")`;
+  it('lists claims over 3 citations only', () => {
+    const body = `## Claims\n- Three is fine — status: consensus; checked: 2026-12-01; ${cite(1)} ${cite(2)} ${cite(3)}\n- Four is not {#claim-7} — status: consensus; checked: 2026-12-01; ${cite(1)} ${cite(2)} ${cite(3)} ${cite(4)}\n`;
+    expect(crowdedClaims(body)).toEqual([{ anchor: 'claim-7', text: 'Four is not', citations: 4 }]);
   });
 });

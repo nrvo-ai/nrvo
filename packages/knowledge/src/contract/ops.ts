@@ -121,6 +121,11 @@ export const knowledgeOpInputs = {
       append: z.string().max(100_000).optional(),
       /** Instead of append: a file PUT to the uploadUrl of wiki.createUpload. */
       appendUploadId: id.optional(),
+      /**
+       * Append at the end of this section instead of the end of the page: "## Name" (that level)
+       * or "Name" (any level); a missing or ambiguous heading is bad_request.
+       */
+      appendTo: z.string().trim().min(1).max(200).optional(),
       /** Replaces the page's aliases ([] removes them all); the body is left as it is. */
       aliases: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
       /** The revision the edit started from; a page that moved on since fails with conflict. */
@@ -131,7 +136,13 @@ export const knowledgeOpInputs = {
     })
     .refine((v) => v.append === undefined || v.appendUploadId === undefined, {
       message: 'Pass at most one of append or appendUploadId',
-    }),
+    })
+    .refine(
+      (v) => v.appendTo === undefined || v.append !== undefined || v.appendUploadId !== undefined,
+      {
+        message: 'appendTo needs append or appendUploadId',
+      },
+    ),
   'wiki.createUpload': z
     .object({
       showId: id.optional(),

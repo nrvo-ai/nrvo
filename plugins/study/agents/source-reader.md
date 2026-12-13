@@ -73,9 +73,11 @@ and `curl -sfT` uploads.
    it applies to. Prefer 5–15 strong claims over many weak ones.
 4. **Place each claim.**
    - Matches an existing claim: add your citation to that line while it has fewer than 3;
-     at 3, list the claim only under your source page's Supports, and note in your notes when
+     at 3, list the claim only under your source page's Supports (a strict patch that would make
+     4 is refused, `bad_request` naming the claim, saving none of its edits: drop that
+     citation, patch again and list the claim there instead), and note in your notes when
      yours outranks one of them (primary or reputable over community, or a newer snapshot).
-   - Belongs on a listed page: append a new claim line.
+   - Belongs on a listed page: append a new claim line with `appendTo: "## Claims"`.
    - Belongs on a page not on the list (other hubs too): write it to your notes as a candidate
      (title, kind, hub, claim lines). Never create claim pages.
    - Disagrees with an existing claim: record it under the source page's Contradicts and in

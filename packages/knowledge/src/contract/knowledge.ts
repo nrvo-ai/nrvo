@@ -172,6 +172,43 @@ export function sectionExcerpt(
     markdown: bodyMd.split('\n').slice(o.from, o.to).join('\n').replace(/\s+$/, ''),
   };
 }
+
+/**
+ * wiki.patch `appendTo`: `text` on a new line at the end of the section under `heading` (after
+ * its last non-blank line, subsections included; blank lines before the next heading kept).
+ * `heading` is "## Name" (that level) or "Name" (any level), case and spacing ignored; headings
+ * in code fences don't count. `error` says why not when no heading or several match.
+ */
+export function appendToSection(
+  bodyMd: string,
+  heading: string,
+  text: string,
+): { bodyMd: string } | { error: string } {
+  const h = parseHeading(heading.trim());
+  const level = h ? h[1].length : null;
+  const want = normHeading(h ? h[2] : heading);
+  const outline = pageOutline(bodyMd);
+  const found = outline.filter(
+    (o) => (level === null || o.level === level) && normHeading(o.trail.at(-1)!) === want,
+  );
+  const shown = `"${heading.trim()}"`;
+  if (found.length !== 1) {
+    if (found.length > 1)
+      return {
+        error: `appendTo ${shown} matches ${found.length} headings of the page; name one that occurs once (with its #s for the level). Nothing was saved.`,
+      };
+    const names = outline.slice(0, 20).map((o) => `${'#'.repeat(o.level)} ${o.trail.at(-1)}`);
+    return {
+      error: `appendTo ${shown}: the page has no such heading${names.length ? ` (its headings: ${names.join(', ')}${outline.length > 20 ? ', …' : ''})` : ' (it has no headings)'}. Nothing was saved.`,
+    };
+  }
+  const o = found[0]!;
+  const lines = bodyMd.split('\n');
+  let last = o.to - 1;
+  while (last > o.from && !lines[last]!.trim()) last--;
+  lines.splice(last + 1, 0, ...text.replace(/\n+$/, '').split('\n'));
+  return { bodyMd: lines.join('\n') };
+}
 const LIST_ITEM = /^\s*(?:[-*+]|\d{1,3}[.)])\s+/;
 
 /** What a block is: a list item, a table row or a paragraph. */
