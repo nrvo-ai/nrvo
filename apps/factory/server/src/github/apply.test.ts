@@ -1,7 +1,7 @@
 // Routing applied to the database: cards, messages, lanes, the PR mirror and pr_check.
 
 import { readFileSync } from 'node:fs';
-import { type Actor, changes, type JobRow, jobs, newId, scopeTopic, subscribe } from '@nrvo/kernel';
+import { changes, type JobRow, jobs, newId, scopeTopic, subscribe } from '@nrvo/kernel';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import '../app.ts'; // configures the host (sign-up hooks)
@@ -9,7 +9,7 @@ import '../ops/index.ts';
 import { db, sqlClient } from '../db.ts';
 import { env } from '../env.ts';
 import { cards, installations, issueLinks, leads, messages, pulls, repos } from '../schema.ts';
-import { call, codeOf, resetDb, signUp } from '../test/helpers.ts';
+import { call, resetDb, signUp } from '../test/helpers.ts';
 import { useGitHub } from './api.ts';
 import { runGitHubEvent, runPrCheck } from './apply.ts';
 import { type FakeGitHub, fakeGitHub } from './fake.ts';
@@ -32,7 +32,6 @@ const event = (name: string, body: Payload, deliveryId = `d${++seq}`) =>
 let gh: FakeGitHub;
 let teamId: string;
 let userId: string;
-let person: Actor;
 const REPO = '1001';
 
 /** Installation 42 claimed by team T with nrvo-ai/web; a lead on PR 7 when `withLead`. */
@@ -40,7 +39,6 @@ async function setup(withLead = true) {
   await resetDb();
   const actor = await signUp('t@example.com');
   userId = actor.user.id;
-  person = actor;
   const [team] = await call(actor, 'teams.list', {});
   teamId = team.id;
   await db
@@ -148,20 +146,61 @@ describe('applying routed events', () => {
     expect(heard).toEqual([{ type: 'invalidate', entity: 'message', id: rows[0]!.id }]);
   });
 
-  it('an outsider’s @agent issue makes a card whose request is held', async () => {
+  it('an outsider’s @agent issue makes no card and stores nothing', async () => {
     await setup(false);
     const heard: unknown[] = [];
-    const stop = subscribe(scopeTopic('orchestrator', teamId), (m) => heard.push(m));
-    await event(
+    const stop = subscribe(scopeTopic('team', teamId), (m) => heard.push(m));
+    const result = await event(
       'issues',
       fx('issues', (p) => {
         p.issue.author_association = 'NONE';
       }),
     );
     stop();
-    const [msg] = await db.select().from(messages);
-    expect(msg).toMatchObject({ kind: 'new_request', state: 'held' });
+    expect(result).toBe('skipped: author alice not trusted');
+    expect(await db.select().from(cards)).toEqual([]);
+    expect(await db.select().from(messages)).toEqual([]);
+    expect(await db.select().from(changes)).toEqual([]);
     expect(heard).toEqual([]);
+  });
+
+  it('a member’s @agent comment on an outsider’s issue makes a card', async () => {
+    await setup(false);
+    await event(
+      'issue_comment',
+      fx('issue_comment', (p) => {
+        p.issue.user = { login: 'mallory', id: 666, type: 'User' };
+        p.issue.author_association = 'NONE';
+      }),
+    );
+    const all = await db.select().from(cards);
+    expect(all).toMatchObject([
+      { lane: 'requested', held: false, title: 'Login button does nothing' },
+    ]);
+    const sent = await db.select().from(messages);
+    expect(sent).toMatchObject([
+      { kind: 'new_request', state: 'pending', authorLogin: 'alice', cardId: all[0]!.id },
+    ]);
+  });
+
+  it('an outsider’s comment on a lead PR is dropped; its CI failure still reaches the lead', async () => {
+    const lead = (await setup())!;
+    const result = await event(
+      'issue_comment',
+      fx('issue_comment', (p) => {
+        p.issue.number = 7;
+        p.issue.pull_request = { url: 'x' };
+        p.comment.user = { login: 'mallory', id: 666, type: 'User' };
+        p.comment.author_association = 'NONE';
+      }),
+    );
+    expect(result).toBe('skipped: author mallory not trusted');
+    expect(await db.select().from(messages)).toEqual([]);
+    await event('check_suite', fx('check_suite'));
+    const sent = await db.select().from(messages);
+    expect(sent).toMatchObject([
+      { kind: 'ci_failed', state: 'pending', target: 'lead', leadId: lead.leadId, number: 7 },
+    ]);
   });
 
   it('a private org member reported as CONTRIBUTOR is checked with GitHub and not held', async () => {
@@ -199,43 +238,51 @@ describe('applying routed events', () => {
     expect(msg).toMatchObject({ leadId: lead.leadId, kind: 'comment', state: 'pending' });
   });
 
-  it('a non-member reported as CONTRIBUTOR is still held', async () => {
+  it('a non-member reported as CONTRIBUTOR is dropped', async () => {
     await setup(false);
-    await event(
+    const result = await event(
       'issues',
       fx('issues', (p) => {
         p.issue.author_association = 'CONTRIBUTOR';
       }),
     );
-    const [msg] = await db.select().from(messages);
-    expect(msg).toMatchObject({ kind: 'new_request', state: 'held' });
+    expect(result).toBe('skipped: author alice not trusted');
+    expect(await db.select().from(cards)).toEqual([]);
+    expect(await db.select().from(messages)).toEqual([]);
     expect(gh.calls.filter((c) => c.method === 'isOrgMember')).toHaveLength(1);
   });
 
   it('trusted associations, bots and user-owned installations are not looked up', async () => {
     await setup(false);
     await event('issues', fx('issues'));
-    await event(
-      'issues',
-      fx('issues', (p) => {
-        p.issue.id = 2003;
-        p.issue.number = 14;
-        p.issue.author_association = 'NONE';
-        p.issue.user = { login: 'some-bot[bot]', id: 9, type: 'Bot' };
-      }),
-    );
+    const trusted = await db.select().from(cards);
+    expect(
+      await event(
+        'issues',
+        fx('issues', (p) => {
+          p.issue.id = 2003;
+          p.issue.number = 14;
+          p.issue.author_association = 'NONE';
+          p.issue.user = { login: 'some-bot[bot]', id: 9, type: 'Bot' };
+        }),
+      ),
+    ).toBe('skipped: author some-bot[bot] not trusted');
     await db.update(installations).set({ accountType: 'User' }).where(eq(installations.id, '42'));
-    await event(
-      'issues',
-      fx('issues', (p) => {
-        p.issue.id = 2004;
-        p.issue.number = 15;
-        p.issue.author_association = 'NONE';
-      }),
-    );
+    expect(
+      await event(
+        'issues',
+        fx('issues', (p) => {
+          p.issue.id = 2004;
+          p.issue.number = 15;
+          p.issue.author_association = 'NONE';
+        }),
+      ),
+    ).toBe('skipped: author alice not trusted');
     expect(gh.calls.filter((c) => c.method === 'isOrgMember')).toEqual([]);
-    const held = await db.select().from(messages).where(eq(messages.state, 'held'));
-    expect(held).toHaveLength(2);
+    // The member's issue made its card; the two untrusted ones stored nothing.
+    expect(await db.select().from(cards)).toEqual(trusted);
+    expect(trusted).toHaveLength(1);
+    expect(await db.select().from(messages)).toMatchObject([{ githubId: 'issue:2002' }]);
   });
 
   it('a membership lookup GitHub cannot answer fails the job, so it is retried', async () => {
@@ -250,29 +297,6 @@ describe('applying routed events', () => {
       ),
     ).rejects.toThrow(/GitHub could not be reached/);
     expect(await db.select().from(cards)).toEqual([]);
-  });
-
-  it('an outsider’s @agent card is held and cannot be claimed', async () => {
-    await setup(false);
-    await event(
-      'issues',
-      fx('issues', (p) => {
-        p.issue.author_association = 'NONE';
-      }),
-    );
-    const [card] = await db.select().from(cards);
-    expect(card).toMatchObject({ lane: 'requested', held: true });
-    const agent: Actor = { ...person, via: 'mcp', clientName: 'Test Agent' };
-    const orchestrator = await call(agent, 'orchestrator.register', { teamId, host: 'box' }, 'mcp');
-    expect(
-      await codeOf(call(agent, 'cards.claim', { ...orchestrator, cardId: card!.id }, 'mcp')),
-    ).toBe('conflict');
-    expect(await call(agent, 'cards.list', { teamId }, 'mcp')).toEqual([]);
-    expect(await codeOf(call(agent, 'cards.get', { cardId: card!.id }, 'mcp'))).toBe('not_found');
-    // People on the web board see it, marked held.
-    const board = await call(person, 'cards.list', { teamId });
-    expect(board).toMatchObject([{ id: card!.id, held: true }]);
-    expect(await call(person, 'cards.get', { cardId: card!.id })).toMatchObject({ held: true });
   });
 
   it('two @agent comments on one issue make one card', async () => {
@@ -292,36 +316,6 @@ describe('applying routed events', () => {
       ['new_request', 'orchestrator', all[0]!.id],
       ['mention', 'orchestrator', all[0]!.id],
     ]);
-  });
-
-  it('a member’s @agent on an outsider’s held card approves it', async () => {
-    await setup(false);
-    await event(
-      'issues',
-      fx('issues', (p) => {
-        p.issue.author_association = 'NONE';
-      }),
-    );
-    const heard: unknown[] = [];
-    const stop = subscribe(scopeTopic('orchestrator', teamId), (m) => heard.push(m));
-    await event(
-      'issue_comment',
-      fx('issue_comment', (p) => {
-        p.issue.number = 13;
-        p.comment.body = '@agent go ahead';
-      }),
-    );
-    stop();
-    const all = await db.select().from(cards);
-    expect(all).toMatchObject([{ held: false, lane: 'requested' }]);
-    const sent = await db.select().from(messages).orderBy(messages.createdAt);
-    expect(sent.map((m) => [m.kind, m.state])).toEqual([
-      ['new_request', 'pending'],
-      ['mention', 'pending'],
-    ]);
-    expect(heard).toHaveLength(2);
-    const logged = await db.select().from(changes).where(eq(changes.entityId, all[0]!.id));
-    expect(logged.map((c) => c.kind)).toEqual(['create', 'update']);
   });
 
   it('the same pull_request delivery run twice sends one merged message', async () => {

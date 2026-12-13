@@ -112,7 +112,6 @@ describe('changes.revert', () => {
           do: 'message',
           to: { orchestrator: { teamId, cardId: claimedCard } },
           kind: 'mention',
-          held: false,
           source: {
             repoFullName: 'acme/web',
             number: 1,

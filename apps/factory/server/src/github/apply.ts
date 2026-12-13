@@ -81,7 +81,6 @@ async function insertMessage(
     leadId: string | null;
     cardId: string | null;
     kind: MessageKind;
-    held: boolean;
     source: MessageSource;
   },
 ): Promise<string | null> {
@@ -94,7 +93,7 @@ async function insertMessage(
       leadId: m.leadId,
       cardId: m.cardId,
       kind: m.kind,
-      state: m.held ? 'held' : 'pending',
+      state: 'pending',
       ...m.source,
     })
     .onConflictDoNothing()
@@ -105,20 +104,18 @@ async function insertMessage(
     entity: 'message',
     entityId: row.id,
     kind: 'create',
-    summary: `${row.kind} on ${row.repoFullName}#${row.number}${from}${m.held ? ' (held)' : ''}`,
+    summary: `${row.kind} on ${row.repoFullName}#${row.number}${from}`,
     showId: null,
     teamId: row.teamId,
     after: snapshot(row),
   });
   invalidate(w, scopeTopic('team', row.teamId), 'message', row.id);
-  // Held messages wait for a person; the agent hears of them once approved.
-  if (!m.held)
-    invalidate(
-      w,
-      m.leadId ? scopeTopic('lead', m.leadId) : scopeTopic('orchestrator', m.teamId),
-      'message',
-      row.id,
-    );
+  invalidate(
+    w,
+    m.leadId ? scopeTopic('lead', m.leadId) : scopeTopic('orchestrator', m.teamId),
+    'message',
+    row.id,
+  );
   return row.id;
 }
 
@@ -173,7 +170,7 @@ async function newCard(w: Writer, a: Extract<Action, { do: 'card' }>): Promise<v
       sourceNumber: a.number,
       issueNumber: a.source === 'issue' ? a.number : null,
       lane: 'requested',
-      held: a.held,
+      held: false,
     })
     .returning();
   await record(w, {
@@ -192,7 +189,6 @@ async function newCard(w: Writer, a: Extract<Action, { do: 'card' }>): Promise<v
     leadId: null,
     cardId: card!.id,
     kind: 'new_request',
-    held: a.held,
     source: a.mention,
   });
   // Another worker stored the same request meanwhile: roll back this card; the retry skips it.
@@ -266,15 +262,6 @@ export async function releaseCard(
     note(scopeTopic('orchestrator', m.teamId), 'message', m.id);
   }
 }
-
-/** A trusted person asked for a held card on GitHub: the card and its request reach the agents. */
-const release = (w: Writer, cardId: string) =>
-  releaseCard(
-    w.tx,
-    cardId,
-    { record: (c) => record(w, c), publish: (t, m) => w.outbox.push([t, m]) },
-    "a member's @agent on GitHub",
-  );
 
 async function mirrorPull(w: Writer, a: Extract<Action, { do: 'mirrorPull' }>): Promise<void> {
   const { pull } = a;
@@ -470,16 +457,12 @@ async function applyAll(w: Writer, actions: Action[]): Promise<void> {
           leadId: lead?.leadId ?? null,
           cardId: lead?.cardId ?? orchestrator?.cardId ?? null,
           kind: a.kind,
-          held: a.held,
           source: { ...a.source, githubId },
         });
         break;
       }
       case 'card':
         await newCard(w, a);
-        break;
-      case 'release':
-        await release(w, a.cardId);
         break;
       case 'mirrorPull':
         await mirrorPull(w, a);
@@ -575,7 +558,6 @@ async function loadContext(
     ? await db
         .select({
           cardId: cards.id,
-          held: cards.held,
           source: cards.source,
           sourceNumber: cards.sourceNumber,
           issueNumber: cards.issueNumber,
@@ -595,7 +577,7 @@ async function loadContext(
     const c = open.find((c) =>
       on === 'issue' ? c.issueNumber === number : c.source === 'pr' && c.sourceNumber === number,
     );
-    return c ? { cardId: c.cardId, held: c.held } : null;
+    return c ? { cardId: c.cardId } : null;
   };
 
   // Adopting a PR from a comment: only the PR itself says whether its branch is in a fork.
@@ -647,10 +629,10 @@ const AUTHORED: Record<string, { action: string; item: 'comment' | 'issue' | 're
 
 /**
  * GitHub reports an organization member whose membership is private as CONTRIBUTOR, NONE or a
- * first-timer on a public repo, so routing alone would hold their requests. For an untrusted
+ * first-timer on a public repo, so their requests would be dropped as untrusted. For an untrusted
  * person (not a bot) on an organization's installation, ask GitHub whether they are a member,
  * and route a member as MEMBER. The payload is copied, never changed. A lookup GitHub can't
- * answer throws, so the job is retried rather than the request held by mistake.
+ * answer throws, so the job is retried rather than the request dropped by mistake.
  */
 async function withPrivateMembers(
   event: string,
@@ -666,6 +648,15 @@ async function withPrivateMembers(
   if (isTrusted(String(item.author_association ?? ''))) return body;
   if (!(await github().isOrgMember(inst.id, inst.accountLogin, login))) return body;
   return { ...body, [authored.item]: { ...item, author_association: 'MEMBER' } };
+}
+
+/** The login of an authored item's author who is not trusted (null when trusted or not authored). */
+function untrustedAuthor(event: string, body: Json): string | null {
+  const authored = AUTHORED[event];
+  if (!authored || body.action !== authored.action) return null;
+  const item = body[authored.item];
+  if (isTrusted(String(item?.author_association ?? ''))) return null;
+  return String(item?.user?.login ?? '');
 }
 
 /** The github_event job: one webhook delivery, routed and written. */
@@ -692,6 +683,9 @@ export async function runGitHubEvent(job: JobRow): Promise<string> {
   if (known?.fullName !== repo.fullName || known?.installationId !== installationId)
     await db.transaction((tx) => upsertRepos(tx, installationId, [repo]));
   const routed = await withPrivateMembers(event, body, inst);
+  // Only owners, members and collaborators reach Factory: anyone else's text is not stored.
+  const untrusted = untrustedAuthor(event, routed);
+  if (untrusted !== null) return `skipped: author ${untrusted} not trusted`;
   const ctx = await loadContext(inst.teamId, installationId, repo, event, routed);
   const actions = routeEvent(event, routed, inst.teamId, ctx);
   await applyActions(db, actions, { installationId, deliveryId });
@@ -752,7 +746,6 @@ export async function runPrCheck(job: JobRow): Promise<string> {
         do: 'message',
         to: { lead: { ...lead!, state: 'active' } },
         kind: 'conflict',
-        held: false,
         source: {
           repoFullName: repo.fullName,
           number,

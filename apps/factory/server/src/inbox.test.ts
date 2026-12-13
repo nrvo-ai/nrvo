@@ -68,7 +68,6 @@ async function setup(email: string) {
           do: 'message',
           to: { lead: { leadId, cardId, teamId, state: 'active' } },
           kind: 'comment',
-          held: false,
           source: {
             repoFullName: `${email}/r`,
             number: 1,
@@ -83,7 +82,28 @@ async function setup(email: string) {
       ],
       { installationId: 'i' },
     );
-  return { actor, teamId, repoId, addCard, addLead, send };
+  /** A held message, as the router stored outsiders' text before it dropped it (Task 5 removes). */
+  const hold = async (m: { leadId?: string; cardId: string; kind?: 'comment' | 'new_request' }) => {
+    const id = newId('msg');
+    await db.insert(messages).values({
+      id,
+      teamId,
+      target: m.leadId ? 'lead' : 'orchestrator',
+      leadId: m.leadId ?? null,
+      cardId: m.cardId,
+      kind: m.kind ?? 'comment',
+      state: 'held',
+      repoFullName: `${email}/r`,
+      number: 1,
+      githubId: `gh${n++}`,
+      url: 'https://github.com/x/y/1',
+      authorLogin: 'someone',
+      authorAssociation: 'NONE',
+      body: 'please look',
+    });
+    return id;
+  };
+  return { actor, teamId, repoId, addCard, addLead, send, hold };
 }
 
 describe('inbox', () => {
@@ -123,7 +143,6 @@ describe('inbox', () => {
           do: 'message',
           to: { orchestrator: { teamId: s.teamId, cardId: card } },
           kind: 'new_request',
-          held: false,
           source: {
             repoFullName: 'o/r',
             number: 3,
@@ -175,7 +194,7 @@ describe('hold queue', () => {
     const s = await setup('d@example.com');
     const card = await s.addCard();
     const agent = await s.addLead(card);
-    await s.send({ held: true }, agent.leadId, card);
+    await s.hold({ leadId: agent.leadId, cardId: card });
     let result: { id: string }[] | null = null;
     const waiting = call(s.actor, 'inbox.wait', { agent, waitSec: 5 }).then((r) => {
       result = r;
@@ -195,7 +214,7 @@ describe('hold queue', () => {
     const s = await setup('e@example.com');
     const card = await s.addCard();
     const agent = await s.addLead(card);
-    await s.send({ held: true }, agent.leadId, card);
+    await s.hold({ leadId: agent.leadId, cardId: card });
     const [msg] = await db.select().from(messages).where(eq(messages.teamId, s.teamId));
     const member = await signUp('member@example.com');
     await db
@@ -225,27 +244,11 @@ describe('hold queue', () => {
 
   it('approving a held request releases its card; dismissing closes it', async () => {
     const s = await setup('f@example.com');
-    const source = (githubId: string) => ({
-      repoFullName: 'f/r',
-      number: 9,
-      githubId,
-      url: 'u',
-      authorLogin: 'outsider',
-      authorAssociation: 'NONE',
-      body: 'do it',
-    });
-    const request = (githubId: string): Action => ({
-      do: 'card',
-      teamId: s.teamId,
-      repoId: s.repoId,
-      source: 'issue',
-      number: 9,
-      title: 'outsider ask',
-      body: 'do it',
-      held: true,
-      mention: source(githubId),
-    });
-    await applyActions(db, [request('r1'), request('r2')], { installationId: 'i' });
+    // Two held requests, each on its held card, as routing stored them before it dropped them.
+    for (let i = 0; i < 2; i++) {
+      const card = await s.addCard({ held: true, lane: 'requested', source: 'issue' });
+      await s.hold({ cardId: card, kind: 'new_request' });
+    }
     const held = await db
       .select()
       .from(messages)
