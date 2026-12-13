@@ -637,7 +637,6 @@ async function loadContext(
   };
 }
 
-/** The github_event job: one webhook delivery, routed and written. */
 /** Where each routed event names what someone wrote, with its author and author_association. */
 const AUTHORED: Record<string, { action: string; item: 'comment' | 'issue' | 'review' }> = {
   issue_comment: { action: 'created', item: 'comment' },
@@ -669,6 +668,7 @@ async function withPrivateMembers(
   return { ...body, [authored.item]: { ...item, author_association: 'MEMBER' } };
 }
 
+/** The github_event job: one webhook delivery, routed and written. */
 export async function runGitHubEvent(job: JobRow): Promise<string> {
   const { event, body, deliveryId } = (job.payload ?? {}) as {
     event?: string;
