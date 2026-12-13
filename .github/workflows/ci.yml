@@ -41,6 +41,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Lint
         run: npm run lint
+      - name: Test the pre-push hook
+        run: node --test .githooks/pre-push.test.mjs
       - name: Doc references (paths, links, skills, workspaces in CLAUDE.md, docs and plugins)
         run: node plugins/nrvo-dev/scripts/check-refs.mjs
       - name: Typecheck
