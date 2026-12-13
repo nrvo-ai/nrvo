@@ -19,7 +19,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "lint": "biome check .",
-    "prepare": "node -e \"try{require('node:child_process').execFileSync('git',['rev-parse','--git-dir'],{stdio:'ignore'});require('node:child_process').execFileSync('git',['config','core.hooksPath','.githooks'],{stdio:'ignore'})}catch{}\"",
+    "prepare": "node -e \"import('./.githooks/install.mjs').catch(() => {})\"",
     "db:migrate": "npm run db:migrate -w @autologger/server"
   },
   "allowScripts": {
