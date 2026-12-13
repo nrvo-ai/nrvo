@@ -88,7 +88,8 @@ in the critique remains that DESIGN.md would agree with, or after three rounds; 
 
 ## Finish
 
-`npm run typecheck`, `node_modules/.bin/biome check --write <changed files>`, the web tests and
+`npm run typecheck`, `node_modules/.bin/biome check --write <changed files>`, `npm run lint`
+(the whole repo, as CI does), the web tests and
 `npm run build -w @autologger/web` (and `-w @nrvo/study-web` if you touched Study or
 `packages/ui`) must pass. Delete your test data as the sandbox reference says.
 
