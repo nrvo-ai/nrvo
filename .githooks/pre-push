@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs CI's lint before a push (see pre-push.mjs). Without node, lets the push through.
+command -v node >/dev/null 2>&1 || { echo 'lint not checked: node not found' >&2; exit 0; }
+exec node "$(dirname "$0")/pre-push.mjs" "$@"
