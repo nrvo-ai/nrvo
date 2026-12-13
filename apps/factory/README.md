@@ -13,5 +13,6 @@ npm run dev -w @nrvo/factory-web                 # web :5184
 ```
 
 Settings live in `.env.factory` at the repo root (see `.env.example`). Running it, registering the
-GitHub App and forwarding webhooks: [docs/factory.md](docs/factory.md). How it fits together:
+GitHub App and forwarding webhooks: [docs/factory.md](docs/factory.md). Production (Docker Compose
+behind a Cloudflare Tunnel): [docs/deploy.md](docs/deploy.md). How it fits together:
 [ARCHITECTURE.md](ARCHITECTURE.md). Rules for agents working on it: [CLAUDE.md](CLAUDE.md).

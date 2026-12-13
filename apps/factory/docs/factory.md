@@ -5,9 +5,10 @@ comments reach the right agent, and agents act on GitHub as a bot. This page is 
 your machine. The design is the spec "Factory: the board service and GitHub App" (2026-12-12, in
 the agent-coordination repository); how the code is laid out is [../ARCHITECTURE.md](../ARCHITECTURE.md).
 
-The orchestrator plugin (project 2, `agent-factory`) is not built yet. Until it is, the board, the
-hold queue and the MCP ops work, but nothing starts leads for you: you can drive the ops by hand
-(`orchestrator_register`, `cards_claim`, `leads_register`, `inbox_wait`) from any MCP client.
+The agents come from the `agent-factory` Claude Code plugin (nrvo-ai/agent-factory): a long-running
+orchestrator session that claims cards and starts a lead per card. Without it you can drive the ops
+by hand (`orchestrator_register`, `cards_claim`, `leads_register`, `inbox_wait`) from any MCP
+client. Running Factory in production: [deploy.md](deploy.md).
 
 ## Start it
 
@@ -146,8 +147,7 @@ claims it from Setup.
   OWNER, MEMBER or COLLABORATOR, so a person approves or dismisses them.
 - **The orchestrator cannot reply on GitHub yet.** `github.token` is for leads, so a `[fork]`
   request (an `@agent` on a pull request from a fork, which Factory cannot adopt) or a mention on a
-  card that has no lead yet cannot be answered on GitHub by the orchestrator. Project 2
-  (`agent-factory`) adds a reply path.
+  card that has no lead yet cannot be answered on GitHub by the orchestrator (nrvo-ai/nrvo#627).
 
 ## Agents
 
@@ -163,9 +163,8 @@ npm test -w @nrvo/factory-server      # creates a sibling <name>_factory databas
 npm run typecheck -w @nrvo/factory-server -w @nrvo/factory-web
 ```
 
-## Docker image (dev)
+## Docker image
 
-`docker build --target factory -f apps/autologger/Dockerfile -t nrvo-factory .` builds the web app
-and an image that serves it with the API on 8791 (`/healthz`). The worker is the same image with
-`node src/worker.ts`. There is no production compose yet: a public deployment is out of scope for
-the first version.
+`docker build -f apps/factory/Dockerfile -t nrvo-factory .` from the repository root builds the web
+app and an image that serves it with the API on 8791 (`/healthz`). The worker is the same image
+with `node src/worker.ts`. The production stack around it is in [deploy.md](deploy.md).

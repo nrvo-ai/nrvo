@@ -22,16 +22,12 @@ whatever the sweep finds to this file.
 
 - Dev: `compose.<name>.yaml` at the root (own project name, ports, volumes) or the app's
   services in `compose.dev.yaml` (`working_dir`, bind mounts, build targets).
-- Deploy (when the app ships; Factory's public deployment is out of scope, so it has none):
-  `apps/<name>/compose.yaml` (run from the repo root with `-f apps/<name>/compose.yaml`,
-  so its build context is `../..`) and `apps/<name>/Dockerfile`, like AutoLogger's.
+- Deploy: `apps/<name>/compose.yaml` (run from the repo root with `-f apps/<name>/compose.yaml`,
+  so its build context is `../..`) and `apps/<name>/Dockerfile`, like AutoLogger's and Factory's.
 - `Dockerfile`: `COPY <app>/package.json` lines in the deps stage (every workspace!), the web build
   stage, `WEB_DIST`, `WORKDIR`, files the server reads at runtime (e.g. the import helper). Also
   check every **package** the server imports is copied (an image once lacked
-  `packages/host` until the move); build the `runtime` target and start it (`/healthz`). A dev-only
-  app adds a stage and target to `apps/autologger/Dockerfile` instead (Factory's `factory-web` and
-  `factory`: `docker build --target factory -f apps/autologger/Dockerfile .`) and its two
-  `package.json` lines in the deps stage.
+  `packages/host` until the move); build the `runtime` target and start it (`/healthz`).
 - `.github/workflows/*.yml`: build/test steps (by workspace name), path filters, and the
   `plugins.yml` hook tests that create fake `apps/…/drizzle` trees. A new web app gets a build
   step in `ci.yml` (Study's and Factory's share `packages/ui`); `npm test` already covers every

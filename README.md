@@ -96,7 +96,7 @@ checks in CI.
 | `packages/`            | The kernel, host, shared UI and the modules (`@nrvo/*`)                                 |
 | `apps/autologger/`     | AutoLogger: server, web, contract, Companion module, import helper, its docs and deploy |
 | `apps/study/`          | Study: server, web and its docs                                                         |
-| `apps/factory/`        | Factory: server, web and its docs                                                       |
+| `apps/factory/`        | Factory: server, web, its docs and deploy                                               |
 | `apps/stt/`            | The speech-to-text service (Python; not an npm workspace)                               |
 | `plugins/`             | Claude Code plugins; `.claude-plugin/marketplace.json` is the catalogue                 |
 | `docs/developers/`     | Repo-wide developer docs: contributing, plugins, the platform and transcripts designs   |

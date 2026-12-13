@@ -16,8 +16,6 @@ COPY apps/autologger/web/package.json apps/autologger/web/
 COPY apps/autologger/contract/package.json apps/autologger/contract/
 COPY apps/autologger/companion/package.json apps/autologger/companion/
 COPY apps/autologger/importer/package.json apps/autologger/importer/
-COPY apps/factory/server/package.json apps/factory/server/
-COPY apps/factory/web/package.json apps/factory/web/
 RUN npm ci --no-audit --no-fund
 
 FROM deps AS web
@@ -62,28 +60,4 @@ COPY --from=web /app/apps/autologger/web/dist apps/autologger/web/dist
 USER node
 EXPOSE 8080
 WORKDIR /app/apps/autologger/server
-CMD ["node", "src/main.ts"]
-
-# Factory (apps/factory), dev only: `docker build --target factory -f apps/autologger/Dockerfile .`
-# builds its web app and runs its API (CMD) or worker (`node src/worker.ts`). No production compose
-# ships with it yet.
-FROM deps AS factory-web
-COPY packages/kernel packages/kernel
-COPY packages/ui packages/ui
-COPY apps/factory/server apps/factory/server
-COPY apps/factory/web apps/factory/web
-RUN npm run build -w @nrvo/factory-web
-
-FROM node:24-slim AS factory
-WORKDIR /app
-ENV NODE_ENV=production FACTORY_WEB_DIST=/app/apps/factory/web/dist FACTORY_PORT=8791
-COPY --from=deps /app/node_modules node_modules
-COPY package.json tsconfig.base.json ./
-COPY packages/kernel packages/kernel
-COPY packages/host packages/host
-COPY apps/factory/server apps/factory/server
-COPY --from=factory-web /app/apps/factory/web/dist apps/factory/web/dist
-USER node
-EXPOSE 8791
-WORKDIR /app/apps/factory/server
 CMD ["node", "src/main.ts"]
