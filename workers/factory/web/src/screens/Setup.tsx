@@ -44,6 +44,8 @@ const INSTALL_ERRORS: Record<string, string> = {
   github: 'GitHub could not be reached to check the installation. Try again in a moment.',
   none_to_connect:
     'No installation you administer is waiting to be connected. Install the GitHub App first.',
+  already_connected:
+    'This team already has the installation you administer. Nothing else to connect.',
 };
 
 export function Setup() {

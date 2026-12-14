@@ -38,7 +38,14 @@ async function wakeWaiters(env: Env, ids: string[], teamId: string): Promise<voi
 
 const to = (path: string) => new Response(null, { status: 302, headers: { Location: path } });
 const refuse = (
-  error: 'expired' | 'signin' | 'not_admin' | 'claimed' | 'github' | 'none_to_connect',
+  error:
+    | 'expired'
+    | 'signin'
+    | 'not_admin'
+    | 'claimed'
+    | 'github'
+    | 'none_to_connect'
+    | 'already_connected',
 ) => to(`/setup?error=${error}`);
 
 export async function handleGitHubSetup(req: Request, env: Env): Promise<Response> {
@@ -86,18 +93,22 @@ export async function handleGitHubSetup(req: Request, env: Env): Promise<Respons
   // Connect: the person's installations of the App that they administer and no team has claimed,
   // narrowed to the account they chose. Nothing is listed before GitHub has said whose they are.
   let candidates: { id: string; accountLogin: string }[] = [];
+  // Whether one of them is this team's already (said so, rather than "nothing to connect").
+  let connectedHere = false;
   try {
     const wanted = state.accountLogin?.toLowerCase();
     for (const i of await gh.listUserInstallations(token)) {
       if (wanted && i.accountLogin.toLowerCase() !== wanted) continue;
-      if (await account.teamOfInstallation(i.id)) continue;
+      const owner = await account.teamOfInstallation(i.id);
+      if (owner === state.teamId) connectedHere = true;
+      if (owner) continue;
       if (await gh.userAdministers(token, i.id)) candidates.push(i);
     }
   } catch (e) {
     return failed(e);
   }
   candidates = candidates.sort((a, b) => a.accountLogin.localeCompare(b.accountLogin));
-  if (!candidates.length) return refuse('none_to_connect');
+  if (!candidates.length) return refuse(connectedHere ? 'already_connected' : 'none_to_connect');
   if (candidates.length > 1)
     return to(
       `/setup?choose=${candidates.map((c) => encodeURIComponent(c.accountLogin)).join(',')}`,

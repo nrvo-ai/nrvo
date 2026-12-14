@@ -359,17 +359,42 @@ describe('installations', () => {
     const other = await teamOf('connect-other@x.io');
     gh.userToken = 'tok';
     gh.admins.add('tok:43');
-    gh.admins.add('tok:44');
     expect(
       where(await setup((await start(other.actor, other.teamId, '43')).url, other.actor)),
     ).toBe('/setup?installed=43');
-    expect(where(await setup((await start(mine.actor, mine.teamId, '44')).url, mine.actor))).toBe(
-      '/setup?installed=44',
-    );
-    gh.userInstallations.set('tok', [org('42', 'acme'), org('43', 'beta'), org('44', 'gamma')]);
+    gh.userInstallations.set('tok', [org('42', 'acme'), org('43', 'beta')]);
     expect(where(await setup((await connect(mine.actor, mine.teamId)).url, mine.actor))).toBe(
       '/setup?error=none_to_connect',
     );
+  });
+
+  it('connect says so when the only installation is already this team’s', async () => {
+    const { actor, teamId } = await teamOf('connect-here@x.io');
+    gh.userToken = 'tok';
+    gh.admins.add('tok:44');
+    expect(where(await setup((await start(actor, teamId, '44')).url, actor))).toBe(
+      '/setup?installed=44',
+    );
+    gh.userInstallations.set('tok', [org('44', 'gamma')]);
+    expect(where(await setup((await connect(actor, teamId)).url, actor))).toBe(
+      '/setup?error=already_connected',
+    );
+  });
+
+  it('connect refuses a state past its 15 minutes', async () => {
+    const { actor, teamId } = await teamOf('connect-late@x.io');
+    gh.userToken = 'tok';
+    gh.admins.add('tok:42');
+    gh.userInstallations.set('tok', [org('42', 'acme')]);
+    const { state, url } = await connect(actor, teamId);
+    await inAccount((db) =>
+      db
+        .update(installStates)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(installStates.state, state)),
+    );
+    expect(where(await setup(url, actor))).toBe('/setup?error=expired');
+    expect(await inAccount((db) => db.select().from(installations))).toEqual([]);
   });
 
   it('connect and install states do not cross', async () => {
