@@ -53,7 +53,7 @@ export class AccountObject extends AccountObjectBase<Env> {
 
   /** Account ops run with this object's env at hand for their `prepare` (currentObject). */
   override runOp(name: string, input: unknown, actor: Actor, surface: Surface): Promise<OpOutcome> {
-    return withCurrentObject({ env: this.env, db: this.db, role: null }, () =>
+    return withCurrentObject({ env: this.env, db: this.db, role: null, self: null }, () =>
       super.runOp(name, input, actor, surface),
     );
   }

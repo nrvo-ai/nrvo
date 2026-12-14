@@ -130,6 +130,16 @@ export const factoryOpInputs = {
   'installations.start': z.object({ teamId: Id }),
   'installations.list': z.object({ teamId: Id }),
   'repos.list': z.object({ teamId: Id }),
+  /** Internal (no web or MCP surface): the team half of an install claim, run by /github/setup. */
+  'installations.importRepos': z.object({
+    teamId: Id,
+    installationId: Id,
+    accountLogin: z.string().min(1).max(200),
+    repos: z.array(z.object({ id: Id, fullName: z.string().min(1).max(300) })).max(1000),
+    /** The installation row before and after the claim (account object), for the change log. */
+    before: z.record(z.string(), z.unknown()).nullable(),
+    after: z.record(z.string(), z.unknown()),
+  }),
   'github.token': z.object({ lead: z.object({ leadId: Id, key: Key }) }),
 };
 
@@ -332,6 +342,7 @@ export interface FactoryOpOutputs {
   'installations.start': { installUrl: string };
   'installations.list': InstallationSummary[];
   'repos.list': RepoSummary[];
+  'installations.importRepos': { ok: true };
   'github.token': { token: string; expiresAt: string; repoFullName: string };
 }
 export type FactoryCompactOpOutputs = Record<never, never>;

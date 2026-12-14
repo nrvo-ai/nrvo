@@ -4,12 +4,15 @@
 // nothing behind. A non-op route: it only completes the claim.
 //
 // Two objects take part, one after the other: the account object takes the install state and
-// gives the installation to the team (one transaction); then the team object brings in its repos
-// and records the claim in its change log (one transaction). If the team half fails the claim
+// gives the installation to the team (one transaction); then the op installations.importRepos runs
+// in the team object as the installer, bringing in its repos and recording the claim. If the team half fails the claim
 // stands and the installer sees error=github; installing again repeats both halves safely.
 
+import { routeOp } from '@nrvo/host';
 import type { Env } from '../env.ts';
-import { accountObject, teamObjectOf } from '../objects/stubs.ts';
+import { accountObject } from '../objects/stubs.ts';
+import { INTERNAL_SURFACE } from '../ops/installations.ts';
+import { routerEnv } from '../router.ts';
 import { github } from './api.ts';
 
 export const GITHUB_SETUP_ROUTE = '/github/setup';
@@ -32,7 +35,7 @@ export async function handleGitHubSetup(req: Request, env: Env): Promise<Respons
   // Only the person who started the install may finish it, signed in: otherwise a link carrying
   // someone else's state would attach a stranger's installation to their team.
   const actor = await account.resolveActor([...req.headers]);
-  if (actor?.user.id !== state.userId) return refuse('signin');
+  if (!actor || actor.user.id !== state.userId) return refuse('signin');
 
   const gh = github(env);
   let info: Awaited<ReturnType<typeof gh.getInstallation>>;
@@ -62,12 +65,21 @@ export async function handleGitHubSetup(req: Request, env: Env): Promise<Respons
   });
   if (!claimed.ok) return refuse(claimed.error);
   try {
-    await teamObjectOf(env, state.teamId).recordInstallationClaim(state.teamId, {
-      actorId: state.userId,
-      before: claimed.before,
-      after: claimed.after,
-      repos: list,
-    });
+    // An op in the team object, as the installer: the kernel records its change and publishes.
+    await routeOp(
+      routerEnv(env),
+      'installations.importRepos',
+      {
+        teamId: state.teamId,
+        installationId,
+        accountLogin: claimed.after.accountLogin,
+        repos: list,
+        before: claimed.before,
+        after: claimed.after,
+      },
+      actor,
+      INTERNAL_SURFACE,
+    );
   } catch (e) {
     console.error('github setup: the team could not take the installation', (e as Error).message);
     return refuse('github');

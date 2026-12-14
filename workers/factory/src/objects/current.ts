@@ -4,7 +4,7 @@
 // never shared between objects or calls; no database handle lives at module level.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Db, TeamRole } from '@nrvo/kernel';
+import type { Db, ObjectRef, TeamRole } from '@nrvo/kernel';
 import type { Env } from '../env.ts';
 
 export interface CurrentObject {
@@ -12,6 +12,8 @@ export interface CurrentObject {
   db: Db;
   /** The caller's role in the object's team (null in the account object). */
   role: TeamRole | null;
+  /** The object's ref (null: the account object). */
+  self: ObjectRef | null;
 }
 
 const current = new AsyncLocalStorage<CurrentObject>();

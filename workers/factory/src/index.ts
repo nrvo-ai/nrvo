@@ -2,24 +2,20 @@
 // team ops to their team's object (routeOp); GitHub's install redirect completes the claim; the
 // built web app comes from Workers assets.
 
-import { createWorkerApp, type RouterEnv, securityHeaders, teamOfTeam } from '@nrvo/host';
+import { createWorkerApp, securityHeaders } from '@nrvo/host';
 import { Hono } from 'hono';
 import { type Env, githubConfigured, hostConfig, settings } from './env.ts';
 import { GITHUB_SETUP_ROUTE, handleGitHubSetup } from './github/setup.ts';
 import './mcp.ts';
 import './ops/index.ts';
+import { routerEnv } from './router.ts';
 
 export { GitHubEventFlow } from './flows/github-event.ts';
 export { PrCheckFlow } from './flows/pr-check.ts';
 export { AccountObject } from './objects/account.ts';
 export { TeamObject } from './objects/team.ts';
 
-/** Where the router sends ops: the account object, or the team object `team:<teamId>`. */
-export const routerEnv = (env: Env): RouterEnv => ({
-  ACCOUNT: env.ACCOUNT,
-  objects: { team: env.TEAM },
-  teamOf: teamOfTeam,
-});
+export { routerEnv } from './router.ts';
 
 function createApp(env: Env): Hono {
   const s = settings(env);

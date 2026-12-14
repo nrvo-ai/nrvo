@@ -16,6 +16,7 @@ import {
   type TeamRole,
 } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
+import { currentObject } from './objects/current.ts';
 import { cards } from './schema.ts';
 
 export type { TeamRole };
@@ -75,6 +76,8 @@ export async function requireTeam(
   need: AccessLevel,
 ): Promise<{ teamId: string; role: TeamRole }> {
   if (ctx.actor.device) throw forbidden();
+  // The role is the caller's in this object's team: it says nothing about any other team.
+  if (currentObject().self?.id !== teamId) throw notFound('Team');
   const have = accessOf(ctx.role);
   if (!have) throw notFound('Team');
   if (!atLeast(have, need)) throw forbidden('This needs the admin role.');

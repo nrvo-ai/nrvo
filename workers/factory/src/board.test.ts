@@ -1,11 +1,14 @@
 // What the web board reads: each card's lead, pull request and waiting messages, and the team's
 // orchestrator status, in the team object.
 
+import { env, runInDurableObject } from 'cloudflare:test';
 import { changes, type Db, newId, sha256 } from '@nrvo/kernel';
 import { and, desc, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
+import { withCurrentObject } from './objects/current.ts';
 import { cards, installations, leads, messages, repos } from './schema.ts';
-import { call, codeOf, idIn, inAccount, inTeam, signUp } from './test/helpers.ts';
+import { requireTeam } from './scopes.ts';
+import { call, codeOf, idIn, inAccount, inTeam, signUp, teamObject } from './test/helpers.ts';
 
 async function setup(email: string) {
   const actor = await signUp(email);
@@ -262,5 +265,19 @@ describe('team access', () => {
     expect(await codeOf(call(b.actor, 'cards.get', { cardId: forged }))).toBe('not_found');
     // An unscoped id has no home.
     expect(await codeOf(call(a.actor, 'cards.get', { cardId: 'card_plain' }))).toBe('not_found');
+  });
+
+  it("requireTeam answers not_found for any team but the object's own", async () => {
+    const s = await setup('own@example.com');
+    const ctx = { actor: s.actor, role: 'owner' as const };
+    const inOwn = (teamId: string) =>
+      runInDurableObject(teamObject(s.teamId), (obj) =>
+        withCurrentObject(
+          { env, db: obj.db, role: 'owner', self: { kind: 'team', id: s.teamId } },
+          () => codeOf(requireTeam({ ...ctx, db: obj.db }, teamId, 'read')),
+        ),
+      );
+    expect(await inOwn(s.teamId)).toBe('ok');
+    expect(await inOwn('team_other')).toBe('not_found');
   });
 });

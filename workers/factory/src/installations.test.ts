@@ -2,8 +2,8 @@
 // Installations and install round trips live in the account object; repos and the claim's
 // change in the team object.
 
-import { env } from 'cloudflare:test';
-import { teamMembers } from '@nrvo/host';
+import { env, SELF } from 'cloudflare:test';
+import { mcpTools, teamMembers } from '@nrvo/host';
 import { badRequest, changes, unavailable } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -226,5 +226,32 @@ describe('installations', () => {
     const { actor, teamId } = await teamOf('noslug@x.io');
     await setAccountSetting('GITHUB_APP_SLUG', null);
     expect(await codeOf(call(actor, 'installations.start', { teamId }))).toBe('unavailable');
+  });
+
+  it("the claim's team half (installations.importRepos) is internal: no catalog, no RPC", async () => {
+    const { actor, teamId } = await teamOf('internal@x.io');
+    const input = {
+      teamId,
+      installationId: '42',
+      accountLogin: 'acme',
+      repos: [{ id: '7', fullName: 'acme/web' }],
+      before: null,
+      after: { id: '42' },
+    };
+    expect(mcpTools().tools.map((t) => t.name)).not.toContain('installations_importRepos');
+    expect(await codeOf(call(actor, 'installations.importRepos', input, 'web'))).toBe('not_found');
+    expect(await codeOf(call(actor, 'installations.importRepos', input, 'mcp'))).toBe('not_found');
+    const res = await SELF.fetch('http://localhost/api/rpc/installations.importRepos', {
+      method: 'POST',
+      headers: {
+        cookie: await cookieOf(actor),
+        'content-type': 'application/json',
+        origin: 'http://localhost',
+      },
+      body: JSON.stringify(input),
+    });
+    expect(res.status).toBe(404);
+    expect(((await res.json()) as { error?: { code?: string } }).error?.code).toBe('not_found');
+    expect(await inTeam(teamId, (db) => db.select().from(repos))).toEqual([]);
   });
 });
