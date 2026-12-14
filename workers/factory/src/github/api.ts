@@ -68,6 +68,11 @@ const NOT_SET_UP =
   'This server has no GitHub App configured (the operator sets GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET and GITHUB_APP_SLUG).';
 const OAUTH_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const LIST_PAGE_LIMIT = 10;
+/**
+ * GitHub's API refuses a request without a User-Agent (403, "Request forbidden by administrative
+ * rules"), and a Worker's fetch sends none of its own.
+ */
+export const USER_AGENT = 'nrvo-factory';
 
 interface Result {
   status: number;
@@ -104,6 +109,7 @@ export function createGitHubApi(
         headers: {
           Accept: 'application/vnd.github+json',
           Authorization: auth,
+          'User-Agent': USER_AGENT,
           'X-GitHub-Api-Version': '2022-11-28',
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
@@ -300,7 +306,11 @@ export function createGitHubApi(
       try {
         res = await fetchImpl(OAUTH_TOKEN_URL, {
           method: 'POST',
-          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'User-Agent': USER_AGENT,
+          },
           body: JSON.stringify({
             client_id: cfg.clientId,
             client_secret: cfg.clientSecret,

@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { createGitHubApi, DEFAULT_PERMISSIONS } from './api.ts';
+import { createGitHubApi, DEFAULT_PERMISSIONS, USER_AGENT } from './api.ts';
 
 // The App's private key is a secret binding holding the PEM text.
 const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
@@ -52,6 +52,8 @@ describe('GitHub API client', () => {
     expect(reqs[0]!.headers.Authorization).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     expect(reqs[0]!.headers.Accept).toBe('application/vnd.github+json');
     expect(reqs[0]!.headers['X-GitHub-Api-Version']).toBe('2022-11-28');
+    // GitHub refuses a request without one, and a Worker's fetch adds none.
+    expect(reqs[0]!.headers['User-Agent']).toBe(USER_AGENT);
   });
 
   it('createIssue mints a repo-scoped token and uses it', async () => {
