@@ -5,6 +5,7 @@
 import { apiTokens, mintPat, teamInvites, teamMembers, teams, users } from '@nrvo/host';
 import {
   type AccessLevel,
+  AppError,
   atLeast,
   badRequest,
   type Ctx,
@@ -34,7 +35,7 @@ async function teamRole(ctx: Ctx, teamId: string): Promise<TeamRole | null> {
 
 /**
  * The caller's role in a team they may use at level `need`; otherwise not_found or forbidden.
- * For account ops (installations.start/list too): team objects use scopes.ts's, on `ctx.role`.
+ * For account ops (installations.start too): team objects use scopes.ts's, on `ctx.role`.
  */
 export async function requireTeam(
   ctx: Ctx,
@@ -156,100 +157,40 @@ defineOp({
 });
 
 defineOp({
-  name: 'teams.create',
-  description: 'Create a team; you become its owner.',
+  name: 'teams.save',
+  description:
+    'Create or rename a team. Without teamId it creates a team named `name` and you become its owner; with teamId (from teams_list) it renames that team (owner or admin). Returns the team with your role.',
   kind: 'write',
   surfaces: ['web'],
-  async run(ctx, { name }) {
-    const id = newId('team');
-    await ctx.db.insert(teams).values({ id, name });
-    await ctx.db
-      .insert(teamMembers)
-      .values({ teamId: id, userId: ctx.actor.user.id, role: 'owner' });
-    return { id, name, role: 'owner', personal: false };
-  },
-});
-
-defineOp({
-  name: 'teams.rename',
-  description: 'Rename a team (owner or admin).',
-  kind: 'write',
-  surfaces: ['web'],
-  async run(ctx, { teamId, name }) {
+  async run(ctx, { teamId, name }): Promise<TeamSummary> {
+    if (teamId === undefined) {
+      const id = newId('team');
+      await ctx.db.insert(teams).values({ id, name });
+      await ctx.db
+        .insert(teamMembers)
+        .values({ teamId: id, userId: ctx.actor.user.id, role: 'owner' });
+      return { id, name, role: 'owner', personal: false };
+    }
     const { role } = await requireTeam(ctx, teamId, 'manage');
     await ctx.db.update(teams).set({ name }).where(eq(teams.id, teamId));
     return { id: teamId, name, role, personal: false };
   },
 });
 
-defineOp({
-  name: 'teams.invite',
-  description: 'Invite someone by email. If they already have an account they join immediately.',
-  kind: 'write',
-  surfaces: ['web'],
-  async run(ctx, { teamId, email, role }) {
-    const mine = (await requireTeam(ctx, teamId, 'manage')).role;
-    const e = normEmail(email);
-    const [existing] = await ctx.db.select().from(users).where(eq(users.email, e));
-    if (existing) {
-      await ctx.db
-        .insert(teamMembers)
-        .values({ teamId, userId: existing.id, role })
-        .onConflictDoNothing();
-      // A pending account waits for a superadmin: an invite must not let it in.
-      if (existing.status === 'pending' && ctx.actor.user.isSuperadmin)
-        await ctx.db.update(users).set({ status: 'active' }).where(eq(users.id, existing.id));
-    } else {
-      await ctx.db
-        .insert(teamInvites)
-        .values({ teamId, email: e, role, invitedBy: ctx.actor.user.id })
-        .onConflictDoUpdate({ target: [teamInvites.teamId, teamInvites.email], set: { role } });
-    }
-    return teamDetail(ctx.db, teamId, mine);
-  },
-});
-
-defineOp({
-  name: 'teams.revokeInvite',
-  description: 'Cancel a pending invite.',
-  kind: 'write',
-  surfaces: ['web'],
-  async run(ctx, { teamId, email }) {
-    const { role } = await requireTeam(ctx, teamId, 'manage');
-    await ctx.db
-      .delete(teamInvites)
-      .where(and(eq(teamInvites.teamId, teamId), eq(teamInvites.email, normEmail(email))));
-    return teamDetail(ctx.db, teamId, role);
-  },
-});
-
-async function memberRole(db: Db, teamId: string, userId: string) {
+/** A member's role, or null when `userId` is not a member of the team. */
+async function memberRoleOf(db: Db, teamId: string, userId: string): Promise<TeamRole | null> {
   const [m] = await db
     .select({ role: teamMembers.role })
     .from(teamMembers)
     .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
-  if (!m) throw notFound('Member');
-  return m.role;
+  return m?.role ?? null;
 }
 
-defineOp({
-  name: 'teams.setRole',
-  description: 'Change a member between admin and member.',
-  kind: 'write',
-  surfaces: ['web'],
-  async run(ctx, { teamId, userId, role }) {
-    const mine = (await requireTeam(ctx, teamId, 'manage')).role;
-    const theirs = await memberRole(ctx.db, teamId, userId);
-    if (theirs === 'owner') throw badRequest('The owner’s role cannot be changed.');
-    if (mine === 'admin' && theirs === 'admin' && userId !== ctx.actor.user.id)
-      throw forbidden('Only the owner can change another admin.');
-    await ctx.db
-      .update(teamMembers)
-      .set({ role })
-      .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
-    return teamDetail(ctx.db, teamId, mine);
-  },
-});
+async function memberRole(db: Db, teamId: string, userId: string): Promise<TeamRole> {
+  const role = await memberRoleOf(db, teamId, userId);
+  if (!role) throw notFound('Member');
+  return role;
+}
 
 async function removeMembership(db: Db, teamId: string, userId: string) {
   await db
@@ -257,32 +198,88 @@ async function removeMembership(db: Db, teamId: string, userId: string) {
     .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
 }
 
-defineOp({
-  name: 'teams.removeMember',
-  description: 'Remove a member from the team.',
-  kind: 'write',
-  surfaces: ['web'],
-  async run(ctx, { teamId, userId }) {
-    const mine = (await requireTeam(ctx, teamId, 'manage')).role;
-    const theirs = await memberRole(ctx.db, teamId, userId);
+type MemberRole = 'admin' | 'member';
+
+/** One existing member's desired role (null: out of the team), with the owner protections. */
+async function setMember(ctx: Ctx, teamId: string, userId: string, role: MemberRole | null) {
+  if (userId === ctx.actor.user.id && role === null) {
+    // Leaving: any member may, except the owner.
+    const mine = await memberRole(ctx.db, teamId, userId);
+    if (mine === 'owner') throw conflict('The owner cannot leave the team.');
+    await removeMembership(ctx.db, teamId, userId);
+    return;
+  }
+  const mine = (await requireTeam(ctx, teamId, 'manage')).role;
+  const theirs = await memberRole(ctx.db, teamId, userId);
+  if (role === null) {
     if (theirs === 'owner') throw badRequest('The owner cannot be removed.');
     if (theirs === 'admin' && mine !== 'owner')
       throw forbidden('Only the owner can remove an admin.');
     await removeMembership(ctx.db, teamId, userId);
-    return teamDetail(ctx.db, teamId, mine);
-  },
-});
+    return;
+  }
+  if (theirs === 'owner') throw badRequest('The owner’s role cannot be changed.');
+  if (mine === 'admin' && theirs === 'admin' && userId !== ctx.actor.user.id)
+    throw forbidden('Only the owner can change another admin.');
+  await ctx.db
+    .update(teamMembers)
+    .set({ role })
+    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+}
+
+/** A person named by email: a member is set as above; anyone else is added, invited or uninvited. */
+async function setByEmail(ctx: Ctx, teamId: string, email: string, role: MemberRole | null) {
+  const e = normEmail(email);
+  const [existing] = await ctx.db.select().from(users).where(eq(users.email, e));
+  if (existing && (await memberRoleOf(ctx.db, teamId, existing.id)))
+    return setMember(ctx, teamId, existing.id, role);
+  await requireTeam(ctx, teamId, 'manage');
+  if (role === null) {
+    // Cancel their pending invite, if any: either way they are not in the team.
+    await ctx.db
+      .delete(teamInvites)
+      .where(and(eq(teamInvites.teamId, teamId), eq(teamInvites.email, e)));
+  } else if (existing) {
+    // Someone with an account joins at once.
+    await ctx.db
+      .insert(teamMembers)
+      .values({ teamId, userId: existing.id, role })
+      .onConflictDoNothing();
+    // A pending account waits for a superadmin: an invite must not let it in.
+    if (existing.status === 'pending' && ctx.actor.user.isSuperadmin)
+      await ctx.db.update(users).set({ status: 'active' }).where(eq(users.id, existing.id));
+  } else {
+    await ctx.db
+      .insert(teamInvites)
+      .values({ teamId, email: e, role, invitedBy: ctx.actor.user.id })
+      .onConflictDoUpdate({ target: [teamInvites.teamId, teamInvites.email], set: { role } });
+  }
+}
 
 defineOp({
-  name: 'teams.leave',
-  description: 'Leave a team. The owner cannot leave.',
+  name: 'teams.members',
+  description:
+    'Change who is in a team (teamId from teams_list) and their roles. `set` lists people by userId (a member, from teams_get) or by email, each with the role they should have (admin or member) or null to take them out; people not listed are left as they are. Entries apply in order, all or nothing: if one is refused, none is applied, and the error names the entry (set[i]). ' +
+    'By userId: a member gets the role, or with null is removed; your own userId with null leaves the team (any member may; the owner cannot leave). ' +
+    'By email: a member is treated as by userId; a person with an account joins at once with the role; an unknown address is invited (they join when they sign up); null cancels a pending invite. ' +
+    'Except leaving, it needs the owner or admin role; nobody changes or removes the owner, and only the owner changes or removes another admin. Returns the team as teams_get shows it to you afterwards, or null if you left it.',
   kind: 'write',
   surfaces: ['web'],
-  async run(ctx, { teamId }) {
-    const role = await memberRole(ctx.db, teamId, ctx.actor.user.id);
-    if (role === 'owner') throw conflict('The owner cannot leave the team.');
-    await removeMembership(ctx.db, teamId, ctx.actor.user.id);
-    return { left: true as const };
+  async run(ctx, { teamId, set }): Promise<TeamDetail | null> {
+    for (const [i, entry] of set.entries()) {
+      try {
+        if ((entry.userId === undefined) === (entry.email === undefined))
+          throw badRequest('give exactly one of userId and email.');
+        if (entry.userId !== undefined) await setMember(ctx, teamId, entry.userId, entry.role);
+        else await setByEmail(ctx, teamId, entry.email!, entry.role);
+      } catch (e) {
+        // The op's transaction rolls back every entry; the error says which one was refused.
+        if (e instanceof AppError) throw new AppError(e.code, `set[${i}]: ${e.message}`, e.issues);
+        throw e;
+      }
+    }
+    const role = await teamRole(ctx, teamId);
+    return role ? teamDetail(ctx.db, teamId, role) : null;
   },
 });
 

@@ -36,14 +36,38 @@ describe('MCP', () => {
     ])
       expect(names).toContain(n);
     for (const n of [
-      'messages_approve',
-      'messages_dismiss',
+      'messages_decide',
+      'teams_save',
+      'teams_members',
+      'installations_list',
+      'messages_list',
       'cards_create',
       'leads_remove',
       'cards_setLane',
       'installations_start',
     ])
       expect(names).not.toContain(n);
+  });
+
+  it('the MCP catalog is exactly the agent tools, in order', () => {
+    expect(mcpTools().tools.map((t) => t.name)).toEqual([
+      'me_get',
+      'teams_list',
+      'teams_get',
+      'orchestrator_register',
+      'orchestrator_heartbeat',
+      'cards_list',
+      'cards_get',
+      'cards_claim',
+      'cards_move',
+      'inbox_wait',
+      'inbox_ack',
+      'leads_register',
+      'leads_attachPr',
+      'leads_heartbeat',
+      'leads_deregister',
+      'github_token',
+    ]);
   });
 
   it('the instructions teach the loop and the limits', () => {

@@ -1,5 +1,5 @@
 // Held cards: an outsider's request waits, hidden from agents, until a person approves it on the
-// web (messages.approve) or a trusted person asks for it on GitHub (the event router). Both
+// web (messages.decide) or a trusted person asks for it on GitHub (the event router). Both
 // release it here, inside the team object's op transaction.
 
 import { type Ctx, type Db, scopeTopic, snapshot, type Topic } from '@nrvo/kernel';

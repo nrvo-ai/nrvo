@@ -68,10 +68,10 @@ function HeldMessage({
 }) {
   const { team } = useTeam();
   const invalidates = () => [qk.messages(team.id), qk.cards(team.id)];
-  const approve = useWrite('messages.approve', invalidates);
-  const dismiss = useWrite('messages.dismiss', invalidates);
+  const decide = useWrite('messages.decide', invalidates);
   const { confirm, confirmElement } = useConfirm();
-  const busy = approve.isPending || dismiss.isPending;
+  const busy = decide.isPending;
+  const approving = busy && decide.variables?.decision === 'approve';
   const askDismiss = async () => {
     const ok = await confirm({
       title: 'Dismiss this message?',
@@ -82,7 +82,7 @@ function HeldMessage({
       confirmLabel: 'Dismiss',
       danger: true,
     });
-    if (ok) dismiss.mutate({ messageId: m.id });
+    if (ok) decide.mutate({ messageId: m.id, decision: 'dismiss' });
   };
   return (
     <article className="flex flex-col gap-3 rounded-card border border-si-line bg-si-panel p-4">
@@ -114,13 +114,16 @@ function HeldMessage({
       </p>
       {decides && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button disabled={busy} onClick={() => approve.mutate({ messageId: m.id })}>
-            {approve.isPending ? 'Approving…' : 'Approve'}
+          <Button
+            disabled={busy}
+            onClick={() => decide.mutate({ messageId: m.id, decision: 'approve' })}
+          >
+            {approving ? 'Approving…' : 'Approve'}
           </Button>
           <Button variant="ghost" disabled={busy} onClick={askDismiss}>
             Dismiss
           </Button>
-          <ErrorText error={approve.error ?? dismiss.error} />
+          <ErrorText error={decide.error} />
         </div>
       )}
       {confirmElement}

@@ -96,7 +96,10 @@ describe('changes.revert', () => {
     const [team] = await call(owner, 'teams.list', {});
     const teamId: string = team.id;
     teamOfTest = teamId;
-    await call(owner, 'teams.invite', { teamId, email: member.user.email, role: 'member' });
+    await call(owner, 'teams.members', {
+      teamId,
+      set: [{ email: member.user.email, role: 'member' }],
+    });
 
     // The claim as setup.ts records it: a person's 'create' of the installation, in the team's log.
     await inAccount((d) =>

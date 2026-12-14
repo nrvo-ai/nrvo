@@ -133,7 +133,7 @@ describe('inbox', () => {
     const waiting = call(s.actor, 'inbox.wait', { agent, waitSec: 5 });
     await new Promise((r) => setTimeout(r, 200));
     const t0 = Date.now();
-    await call(s.actor, 'messages.approve', { messageId: held });
+    await call(s.actor, 'messages.decide', { messageId: held, decision: 'approve' });
     expect(ids(await waiting)).toEqual([held]);
     expect(Date.now() - t0).toBeLessThan(1000);
   });
@@ -191,10 +191,10 @@ describe('inbox', () => {
     });
     await new Promise((r) => setTimeout(r, 200));
     // Another lead's message does not end this wait.
-    await call(s.actor, 'messages.approve', { messageId: theirs });
+    await call(s.actor, 'messages.decide', { messageId: theirs, decision: 'approve' });
     await new Promise((r) => setTimeout(r, 200));
     expect(result).toBeNull();
-    await call(s.actor, 'messages.approve', { messageId: ours });
+    await call(s.actor, 'messages.decide', { messageId: ours, decision: 'approve' });
     await waiting;
     expect(ids(result!)).toEqual([ours]);
     expect(await s.listeners()).toBe(0);
@@ -207,7 +207,7 @@ describe('inbox', () => {
     const msg = await s.send({ state: 'held' }, agent.leadId, card);
     const waiting = call(s.actor, 'inbox.wait', { agent, waitSec: 5 });
     await new Promise((r) => setTimeout(r, 200));
-    await call(s.actor, 'messages.approve', { messageId: msg });
+    await call(s.actor, 'messages.decide', { messageId: msg, decision: 'approve' });
     // The answer is computed and the message marked delivered; say the agent never got it.
     expect(ids(await waiting)).toEqual([msg]);
     expect((await s.message(msg)).state).toBe('delivered');
@@ -232,7 +232,9 @@ describe('hold queue', () => {
     const [held] = await call(s.actor, 'messages.list', { teamId: s.teamId, states: ['held'] });
     expect(held).toMatchObject({ state: 'held', authorLogin: 'someone' });
     const t0 = Date.now();
-    expect(await call(s.actor, 'messages.approve', { messageId: held.id })).toEqual({ ok: true });
+    expect(
+      await call(s.actor, 'messages.decide', { messageId: held.id, decision: 'approve' }),
+    ).toEqual({ ok: true });
     await waiting;
     expect(Date.now() - t0).toBeLessThan(1000);
     expect(result).toMatchObject([{ id: held.id }]);
@@ -244,22 +246,27 @@ describe('hold queue', () => {
     const agent = await s.addLead(card);
     const msg = await s.send({ state: 'held' }, agent.leadId, card);
     const member = await signUp('member@example.com');
-    await call(s.actor, 'teams.invite', {
+    await call(s.actor, 'teams.members', {
       teamId: s.teamId,
-      email: member.user.email,
-      role: 'member',
+      set: [{ email: member.user.email, role: 'member' }],
     });
-    expect(await codeOf(call(member, 'messages.approve', { messageId: msg }))).toBe('forbidden');
-    expect(await codeOf(call(member, 'messages.dismiss', { messageId: msg }))).toBe('forbidden');
+    expect(
+      await codeOf(call(member, 'messages.decide', { messageId: msg, decision: 'approve' })),
+    ).toBe('forbidden');
+    expect(
+      await codeOf(call(member, 'messages.decide', { messageId: msg, decision: 'dismiss' })),
+    ).toBe('forbidden');
     const stranger = await signUp('stranger@example.com');
-    expect(await codeOf(call(stranger, 'messages.approve', { messageId: msg }))).toBe('not_found');
+    expect(
+      await codeOf(call(stranger, 'messages.decide', { messageId: msg, decision: 'approve' })),
+    ).toBe('not_found');
     const mcp = { ...s.actor, via: 'mcp' as const };
-    expect(await codeOf(call(mcp, 'messages.approve', { messageId: msg }, 'mcp'))).toBe(
-      'not_found',
-    );
-    expect(await codeOf(call(mcp, 'messages.dismiss', { messageId: msg }, 'mcp'))).toBe(
-      'not_found',
-    );
+    expect(
+      await codeOf(call(mcp, 'messages.decide', { messageId: msg, decision: 'approve' }, 'mcp')),
+    ).toBe('not_found');
+    expect(
+      await codeOf(call(mcp, 'messages.decide', { messageId: msg, decision: 'dismiss' }, 'mcp')),
+    ).toBe('not_found');
     expect(await codeOf(call(mcp, 'messages.list', { teamId: s.teamId }, 'mcp'))).toBe('not_found');
     expect((await s.message(msg)).state).toBe('held');
   });
@@ -291,7 +298,9 @@ describe('hold queue', () => {
     };
     const a = await request();
     const b = await request();
-    expect(await call(s.actor, 'messages.approve', { messageId: a.id })).toEqual({ ok: true });
+    expect(
+      await call(s.actor, 'messages.decide', { messageId: a.id, decision: 'approve' }),
+    ).toEqual({ ok: true });
     const [cardA] = await s.db((db) => db.select().from(cards).where(eq(cards.id, a.cardId)));
     expect(cardA).toMatchObject({ held: false, lane: 'requested' });
     expect((await s.message(a.id)).state).toBe('pending');
@@ -312,16 +321,20 @@ describe('hold queue', () => {
       expect(rows[0]).toMatchObject({
         actorId: s.actor.user.id,
         via: 'web',
-        op: 'messages.approve',
+        op: 'messages.decide',
       });
       expect(rows[0]!.summary).not.toContain('GitHub');
     }
-    expect(await call(s.actor, 'messages.dismiss', { messageId: b.id })).toEqual({ ok: true });
+    expect(
+      await call(s.actor, 'messages.decide', { messageId: b.id, decision: 'dismiss' }),
+    ).toEqual({ ok: true });
     const [cardB] = await s.db((db) => db.select().from(cards).where(eq(cards.id, b.cardId)));
     expect(cardB).toMatchObject({ lane: 'closed' });
     expect((await s.message(b.id)).state).toBe('dismissed');
     // Decided messages cannot be decided again.
-    expect(await codeOf(call(s.actor, 'messages.approve', { messageId: b.id }))).toBe('conflict');
+    expect(
+      await codeOf(call(s.actor, 'messages.decide', { messageId: b.id, decision: 'approve' })),
+    ).toBe('conflict');
   });
 });
 

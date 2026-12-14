@@ -70,10 +70,18 @@ describe('installations', () => {
       db.select().from(installations).where(eq(installations.id, '42')),
     );
     expect(row).toMatchObject({ teamId, accountLogin: 'acme', claimedBy: actor.user.id });
-    expect(await call(actor, 'repos.list', { teamId })).toEqual([
-      { id: expect.stringMatching(/^repo_team\./), installationId: '42', fullName: 'acme/web' },
+    expect(await call(actor, 'installations.list', { teamId })).toEqual([
+      {
+        id: '42',
+        accountLogin: 'acme',
+        accountType: 'Organization',
+        suspended: false,
+        claimedBy: actor.user.id,
+        repos: [
+          { id: expect.stringMatching(/^repo_team\./), installationId: '42', fullName: 'acme/web' },
+        ],
+      },
     ]);
-    expect(await call(actor, 'installations.list', { teamId })).toHaveLength(1);
     const logged = await inTeam(teamId, (db) =>
       db.select().from(changes).where(eq(changes.entityId, '42')),
     );
@@ -97,10 +105,51 @@ describe('installations', () => {
     gh.admins.add('tok:42');
     gh.installationRepos.set('42', [{ id: 'new', fullName: 'acme/web' }]);
     expect(where(await setup((await start(actor, teamId)).url, actor))).toBe('/setup?installed=42');
-    const ids = (await call(actor, 'repos.list', { teamId })).map((r: { id: string }) => r.id);
+    const [install] = await call(actor, 'installations.list', { teamId });
+    const ids = install.repos.map((r: { id: string }) => r.id);
     // Repo ids are scoped: the recreated repo is a new row, the old one is gone.
     expect(ids).toHaveLength(1);
     expect(ids[0]).not.toBe(old);
+  });
+
+  it('lists each installation with its own repos, sorted, and nothing of other teams', async () => {
+    const { actor, teamId } = await teamOf('grouped@x.io');
+    expect(await call(actor, 'installations.list', { teamId })).toEqual([]);
+    await inAccount((db) =>
+      db.insert(installations).values([
+        { id: '51', teamId, accountLogin: 'acme', accountType: 'Organization', suspended: true },
+        { id: '52', teamId, accountLogin: 'ana', accountType: 'User' },
+        { id: '53', teamId: 'team_other', accountLogin: 'else', accountType: 'User' },
+      ]),
+    );
+    const repo = (installationId: string, fullName: string) => ({
+      id: idIn(teamId, 'repo'),
+      githubId: fullName,
+      installationId,
+      fullName,
+    });
+    await inTeam(teamId, (db) =>
+      db
+        .insert(repos)
+        .values([
+          repo('51', 'acme/zeta'),
+          repo('52', 'ana/site'),
+          repo('51', 'acme/alpha'),
+          repo('53', 'else/x'),
+          repo('', 'gone/kept'),
+        ]),
+    );
+    const list = await call(actor, 'installations.list', { teamId });
+    expect(
+      list.map((i: { id: string; suspended: boolean; repos: { fullName: string }[] }) => [
+        i.id,
+        i.suspended,
+        i.repos.map((r) => r.fullName),
+      ]),
+    ).toEqual([
+      ['51', true, ['acme/alpha', 'acme/zeta']],
+      ['52', false, ['ana/site']],
+    ]);
   });
 
   it('refuses a non-admin', async () => {
@@ -159,7 +208,12 @@ describe('installations', () => {
     expect(await codeOf(call(b.actor, 'installations.start', { teamId: a.teamId }))).toBe(
       'not_found',
     );
-    expect(await codeOf(call(b.actor, 'repos.list', { teamId: a.teamId }))).toBe('not_found');
+    expect(await codeOf(call(b.actor, 'installations.list', { teamId: a.teamId }))).toBe(
+      'not_found',
+    );
+    expect(await codeOf(call(a.actor, 'installations.list', { teamId: a.teamId }, 'mcp'))).toBe(
+      'not_found',
+    );
     expect(
       await codeOf(call(a.actor, 'installations.start', { teamId: a.teamId }, 'mcp')),
     ).not.toBe('ok');

@@ -114,11 +114,12 @@ After a deploy, check each of these (`$URL` as above, `$J` a cookie jar):
 1. **Health:** `curl -s $URL/healthz` answers `{"ok":true}`; `curl -s $URL/` is the web app's HTML.
 2. **Dev login:** `curl -s -c $J -H 'content-type: application/json' -d '{"email":"you@example.com"}'
    $URL/auth/dev-login` answers `{"ok":true,...}` (and the sign-in page offers it in a browser).
-3. **Create a team:** `POST $URL/api/rpc/teams.create` with `{"name":"Smoke"}` (cookie `-b $J`,
+3. **Create a team:** `POST $URL/api/rpc/teams.save` with `{"name":"Smoke"}` (cookie `-b $J`,
    `-H "Origin: $URL"`); `teams.list` shows it. Without the `Origin` header the same call answers
    403, and with `content-type: text/plain` 415.
-4. **Create a card:** run `dev.seed` (above), take a repo id from `repos.list` `{"teamId":"<Factory
-   dev team id>"}`, then `cards.create` `{"teamId":…,"repoId":…,"title":"Smoke card"}`.
+4. **Create a card:** run `dev.seed` (above), take a repo id from `installations.list`
+   `{"teamId":"<Factory dev team id>"}` (each installation lists its `repos`), then `cards.create`
+   `{"teamId":…,"repoId":…,"title":"Smoke card"}`.
 5. **The board shows it:** `cards.list` `{"teamId":…}` includes "Smoke card", and so does the Board
    screen in a browser signed in as the same person.
 6. **MCP with a PAT:** `tokens.create` `{"name":"smoke"}` returns a token (shown once); then
@@ -142,7 +143,7 @@ After a deploy, check each of these (`$URL` as above, `$J` a cookie jar):
    (`ocd --system logs`) when a lookup fails. A different wording makes a redelivery whose Workflow
    was never started answer 500 instead of starting it.
 
-9. **A fresh team object's first call** (`ctx.id.name`): right after `teams.create`, the new
+9. **A fresh team object's first call** (`ctx.id.name`): right after `teams.save` creates a team, the new
    team's first op (`cards.list` `{"teamId":…}`) answers `{"ok":true,"data":[]}`. A `not_found`
    there means open-compute names the object differently from `idFromName` (`ScopedObjectBase`
    checks the ref against `ctx.id.name` when the runtime gives it).

@@ -24,13 +24,26 @@ export const factoryOpInputs = {
   'me.get': z.object({}),
   'teams.list': z.object({}),
   'teams.get': z.object({ teamId: Id.describe('Team id from teams_list.') }),
-  'teams.create': z.object({ name: z.string().trim().min(1).max(120) }),
-  'teams.rename': z.object({ teamId: Id, name: z.string().trim().min(1).max(120) }),
-  'teams.invite': z.object({ teamId: Id, email: Email, role: z.enum(['admin', 'member']) }),
-  'teams.revokeInvite': z.object({ teamId: Id, email: Email }),
-  'teams.setRole': z.object({ teamId: Id, userId: Id, role: z.enum(['admin', 'member']) }),
-  'teams.removeMember': z.object({ teamId: Id, userId: Id }),
-  'teams.leave': z.object({ teamId: Id }),
+  'teams.save': z.object({
+    teamId: Id.optional().describe('The team to rename; leave it out to create a team.'),
+    name: z.string().trim().min(1).max(120),
+  }),
+  'teams.members': z.object({
+    teamId: Id,
+    set: z
+      .array(
+        z.object({
+          userId: Id.optional().describe('A member (userId from teams_get).'),
+          email: Email.optional().describe('A person by email: a member, an account or an invite.'),
+          role: z
+            .enum(['admin', 'member'])
+            .nullable()
+            .describe('The role they should have; null removes them (or cancels their invite).'),
+        }),
+      )
+      .min(1)
+      .max(100),
+  }),
   'tokens.list': z.object({}),
   'tokens.create': z.object({ name: z.string().trim().min(1).max(80) }),
   'tokens.revoke': z.object({ tokenId: Id }),
@@ -91,8 +104,10 @@ export const factoryOpInputs = {
       .describe('Where the answer was posted.'),
   }),
   'messages.list': z.object({ teamId: Id, states: z.array(MessageState).max(5).optional() }),
-  'messages.approve': z.object({ messageId: Id }),
-  'messages.dismiss': z.object({ messageId: Id }),
+  'messages.decide': z.object({
+    messageId: Id.describe('A held message (messageId from messages_list).'),
+    decision: z.enum(['approve', 'dismiss']),
+  }),
   'cards.create': z.object({
     teamId: Id,
     repoId: Id.describe('A repository of the team’s installation.'),
@@ -129,7 +144,6 @@ export const factoryOpInputs = {
   }),
   'installations.start': z.object({ teamId: Id }),
   'installations.list': z.object({ teamId: Id }),
-  'repos.list': z.object({ teamId: Id }),
   /** Internal (no web or MCP surface): the team half of an install claim, run by /github/setup. */
   'installations.importRepos': z.object({
     teamId: Id,
@@ -316,6 +330,11 @@ export interface RepoSummary {
   fullName: string;
 }
 
+/** An installation the team claimed, with its repositories (by full name). */
+export interface InstallationWithRepos extends InstallationSummary {
+  repos: RepoSummary[];
+}
+
 /** The team's active orchestrator, for the board's offline banner. */
 export interface OrchestratorStatus {
   orchestratorId: string;
@@ -330,13 +349,9 @@ export interface FactoryOpOutputs {
   };
   'teams.list': TeamSummary[];
   'teams.get': TeamDetail;
-  'teams.create': TeamSummary;
-  'teams.rename': TeamSummary;
-  'teams.invite': TeamDetail;
-  'teams.revokeInvite': TeamDetail;
-  'teams.setRole': TeamDetail;
-  'teams.removeMember': TeamDetail;
-  'teams.leave': { left: true };
+  'teams.save': TeamSummary;
+  /** Null when the call took you out of the team. */
+  'teams.members': TeamDetail | null;
   'tokens.list': TokenInfo[];
   'tokens.create': { token: string; tokenInfo: TokenInfo };
   'tokens.revoke': { revoked: true };
@@ -353,8 +368,7 @@ export interface FactoryOpOutputs {
   'inbox.wait': InboxMessage[];
   'inbox.ack': { ok: true };
   'messages.list': MessageSummary[];
-  'messages.approve': { ok: true };
-  'messages.dismiss': { ok: true };
+  'messages.decide': { ok: true };
   'cards.create': CardDetail;
   'leads.register': { leadId: string; key: string; label: string };
   'leads.attachPr': { ok: true };
@@ -362,8 +376,7 @@ export interface FactoryOpOutputs {
   'leads.deregister': { ok: true };
   'leads.remove': { ok: true };
   'installations.start': { installUrl: string };
-  'installations.list': InstallationSummary[];
-  'repos.list': RepoSummary[];
+  'installations.list': InstallationWithRepos[];
   'installations.importRepos': { ok: true };
   'github.token': { token: string; expiresAt: string; repoFullName: string };
   /** `pullChecks`: the pulls (pullIdOf) to check again after a delay (PrCheckFlow). */

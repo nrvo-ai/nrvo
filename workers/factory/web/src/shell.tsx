@@ -223,7 +223,7 @@ function HeldCount() {
 function TeamSwitcher() {
   const { teams, team, setTeamId } = useTeam();
   const { requestText, promptElement } = useTextPrompt();
-  const create = useWrite('teams.create', () => [qk.teams]);
+  const create = useWrite('teams.save', () => [qk.teams]);
   const newTeam = async () => {
     const name = await requestText({
       title: 'New team',

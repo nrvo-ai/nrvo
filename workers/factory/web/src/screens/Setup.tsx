@@ -85,7 +85,6 @@ export function Setup() {
 function GitHubSection() {
   const { team } = useTeam();
   const installs = useOp(qk.installations(team.id), 'installations.list', { teamId: team.id });
-  const repos = useOp(qk.repos(team.id), 'repos.list', { teamId: team.id });
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<unknown>(null);
   const install = async () => {
@@ -121,35 +120,28 @@ function GitHubSection() {
         <Loading />
       ) : installs.data.length ? (
         <ul className="flex flex-col gap-3">
-          {installs.data.map((i) => {
-            const own = repos.data?.filter((r) => r.installationId === i.id) ?? [];
-            return (
-              <li key={i.id} className="rounded-card border border-si-line bg-si-panel p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{i.accountLogin}</span>
-                  <Badge variant="outline">
-                    {i.accountType === 'Organization' ? 'organization' : 'user'}
-                  </Badge>
-                  {i.suspended && <Badge variant="destructive">suspended</Badge>}
-                </div>
-                {repos.error ? (
-                  <ErrorText error={repos.error} />
-                ) : !repos.data ? (
-                  <Loading />
-                ) : own.length ? (
-                  <ul className="mt-2 flex flex-col gap-1 text-sm">
-                    {own.map((r) => (
-                      <li key={r.id} className="break-all text-si-muted">
-                        {r.fullName}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-2 text-sm text-si-dim">No repositories selected.</p>
-                )}
-              </li>
-            );
-          })}
+          {installs.data.map((i) => (
+            <li key={i.id} className="rounded-card border border-si-line bg-si-panel p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{i.accountLogin}</span>
+                <Badge variant="outline">
+                  {i.accountType === 'Organization' ? 'organization' : 'user'}
+                </Badge>
+                {i.suspended && <Badge variant="destructive">suspended</Badge>}
+              </div>
+              {i.repos.length ? (
+                <ul className="mt-2 flex flex-col gap-1 text-sm">
+                  {i.repos.map((r) => (
+                    <li key={r.id} className="break-all text-si-muted">
+                      {r.fullName}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-sm text-si-dim">No repositories selected.</p>
+              )}
+            </li>
+          ))}
         </ul>
       ) : (
         <Muted>No installation yet.</Muted>
@@ -202,10 +194,11 @@ function MembersSection() {
   const detail = useOp(qk.team(team.id), 'teams.get', { teamId: team.id });
   const me = useOp(qk.me, 'me.get', {});
   const after = () => [qk.team(team.id)];
-  const invite = useWrite('teams.invite', after);
-  const revokeInvite = useWrite('teams.revokeInvite', after);
-  const setRole = useWrite('teams.setRole', after);
-  const remove = useWrite('teams.removeMember', after);
+  // Each control changes one person through teams.members, so each keeps its own pending state.
+  const invite = useWrite('teams.members', after);
+  const revokeInvite = useWrite('teams.members', after);
+  const setRole = useWrite('teams.members', after);
+  const remove = useWrite('teams.members', after);
   const { confirm, confirmElement } = useConfirm();
   const [email, setEmail] = useState('');
   const [role, setRoleChoice] = useState<InviteRole>('member');
@@ -224,7 +217,7 @@ function MembersSection() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!email.trim()) return;
-    invite.mutate({ teamId: team.id, email, role }, { onSuccess: () => setEmail('') });
+    invite.mutate({ teamId: team.id, set: [{ email, role }] }, { onSuccess: () => setEmail('') });
   };
   const askRemove = async (m: TeamDetail['members'][number]) => {
     const ok = await confirm({
@@ -233,7 +226,7 @@ function MembersSection() {
       confirmLabel: 'Remove',
       danger: true,
     });
-    if (ok) remove.mutate({ teamId: team.id, userId: m.userId });
+    if (ok) remove.mutate({ teamId: team.id, set: [{ userId: m.userId, role: null }] });
   };
   const rowError = revokeInvite.error ?? setRole.error ?? remove.error;
 
@@ -304,8 +297,7 @@ function MembersSection() {
                     onChange={(e) =>
                       setRole.mutate({
                         teamId: team.id,
-                        userId: m.userId,
-                        role: e.target.value as InviteRole,
+                        set: [{ userId: m.userId, role: e.target.value as InviteRole }],
                       })
                     }
                   >
@@ -342,7 +334,9 @@ function MembersSection() {
                   variant="ghost"
                   disabled={revokeInvite.isPending}
                   aria-label={`Cancel the invite for ${i.email}`}
-                  onClick={() => revokeInvite.mutate({ teamId: team.id, email: i.email })}
+                  onClick={() =>
+                    revokeInvite.mutate({ teamId: team.id, set: [{ email: i.email, role: null }] })
+                  }
                 >
                   Cancel invite
                 </Button>

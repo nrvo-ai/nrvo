@@ -318,12 +318,15 @@ function CardMenu({
 
 function NewCardDialog({ onClose }: { onClose: () => void }) {
   const { team } = useTeam();
-  const repos = useOp(qk.repos(team.id), 'repos.list', { teamId: team.id });
+  const installs = useOp(qk.installations(team.id), 'installations.list', { teamId: team.id });
+  const repos = installs.data
+    ?.flatMap((i) => i.repos)
+    .sort((a, b) => a.fullName.localeCompare(b.fullName));
   const create = useWrite('cards.create', () => [qk.cards(team.id)]);
   const [repoId, setRepoId] = useState('');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const chosen = repoId || repos.data?.[0]?.id || '';
+  const chosen = repoId || repos?.[0]?.id || '';
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!chosen || !title.trim()) return;
@@ -336,11 +339,11 @@ function NewCardDialog({ onClose }: { onClose: () => void }) {
       title="New card"
       description="Opens an issue in the repository; the orchestrator picks the card up from Requested."
     >
-      {repos.error ? (
-        <LoadError what="the repositories" query={repos} />
-      ) : !repos.data ? (
+      {installs.error ? (
+        <LoadError what="the repositories" query={installs} />
+      ) : !repos ? (
         <Loading />
-      ) : !repos.data.length ? (
+      ) : !repos.length ? (
         <Muted>
           No repositories yet.{' '}
           <Link href="/setup" className="text-primary underline underline-offset-2">
@@ -357,7 +360,7 @@ function NewCardDialog({ onClose }: { onClose: () => void }) {
               onChange={(e) => setRepoId(e.target.value)}
               className="w-full"
             >
-              {repos.data.map((r) => (
+              {repos.map((r) => (
                 <NativeSelectOption key={r.id} value={r.id}>
                   {r.fullName}
                 </NativeSelectOption>

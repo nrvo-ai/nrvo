@@ -1,6 +1,6 @@
 // Factory's account object: the host's identity, sign-in, OAuth and tokens, Factory's
 // account-side tables (personal teams, GitHub installations, install round trips, webhook
-// deliveries) and the account ops (src/ops/account.ts, installations.start/list). Team objects
+// deliveries) and the account ops (src/ops/account.ts, installations.start). Team objects
 // and the Worker reach its installations through the RPC methods below.
 
 import {

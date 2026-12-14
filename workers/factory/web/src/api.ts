@@ -70,7 +70,6 @@ export const qk = {
   messages: (teamId: string) => ['messages', teamId] as const,
   orchestrator: (teamId: string) => ['orchestrator', teamId] as const,
   installations: (teamId: string) => ['installations', teamId] as const,
-  repos: (teamId: string) => ['repos', teamId] as const,
   tokens: ['tokens'] as const,
 };
 

@@ -151,10 +151,9 @@ describe('the board', () => {
   it('cards.setLane: an owner or admin moves a card, on the web only, recorded as them', async () => {
     const s = await setup('setlane@example.com');
     const member = await signUp('setlane-member@example.com');
-    await call(s.actor, 'teams.invite', {
+    await call(s.actor, 'teams.members', {
       teamId: s.teamId,
-      email: member.user.email,
-      role: 'member',
+      set: [{ email: member.user.email, role: 'member' }],
     });
     const cardId = idIn(s.teamId, 'card');
     await s.db((db) =>
@@ -239,13 +238,15 @@ describe('team access', () => {
   it('removed member loses access at once', async () => {
     const s = await setup('rm-owner@example.com');
     const member = await signUp('rm-member@example.com');
-    await call(s.actor, 'teams.invite', {
+    await call(s.actor, 'teams.members', {
       teamId: s.teamId,
-      email: member.user.email,
-      role: 'member',
+      set: [{ email: member.user.email, role: 'member' }],
     });
     expect(await codeOf(call(member, 'cards.list', { teamId: s.teamId }))).toBe('ok');
-    await call(s.actor, 'teams.removeMember', { teamId: s.teamId, userId: member.user.id });
+    await call(s.actor, 'teams.members', {
+      teamId: s.teamId,
+      set: [{ userId: member.user.id, role: null }],
+    });
     expect(await codeOf(call(member, 'cards.list', { teamId: s.teamId }))).toBe('not_found');
   });
 

@@ -16,7 +16,7 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
   schema/         account.ts and team.ts: Factory's SQLite tables on each side
   contract.ts     op inputs/outputs (web-safe; exported as @nrvo/factory/contract)
   ops/            Factory's ops; index.ts registers them (dev.ts: dev.seed, dev servers only)
-  held.ts         releasing a held card (messages.approve and the GitHub router)
+  held.ts         releasing a held card (messages.decide and the GitHub router)
   github/         webhook (verify, store, start a Workflow), route.ts (event → actions), apply.ts
                   (internal ops github.event / github.prCheck), setup.ts (install claim), api client
   flows/          Workflows: GitHubEventFlow (one per delivery), PrCheckFlow (a delayed PR check)
@@ -39,9 +39,10 @@ README.md lists them, with the open-compute deploy and its checks). Never import
   from `scopes.ts`; missing access is `not_found`. Content writes call `ctx.record`.
 - **Two non-op routes only:** `POST /hooks/github` (verify, store, start the delivery's Workflow) and `GET /github/setup`
   (complete the install claim). No business logic in either. Anything else is an op.
-- **Human-only ops** have `surfaces: ['web']`, never `'mcp'`: `messages.approve`, `messages.dismiss`,
-  `cards.create`, `installations.*`, `repos.list`, `leads.remove` and every `teams.*` op that changes
-  membership. Owners and admins (scope level `manage`) approve, dismiss, claim and retire; members
+- **Human-only ops** have `surfaces: ['web']`, never `'mcp'`: `messages.decide`, `cards.create`,
+  `installations.*` (`installations.list` returns each installation with its repos), `leads.remove`
+  and the `teams.*` ops that change a team: `teams.save` (create or rename) and `teams.members` (add,
+  invite, set roles, remove, revoke invites and leave, all or nothing). Owners and admins (scope level `manage`) approve, dismiss, claim and retire; members
   write.
 - **Internal ops** (only Factory's own routes run them) have `surfaces: ['internal']`: no client
   surface reaches them and they are in no catalog. `installations.importRepos` is the team half of

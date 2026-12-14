@@ -1,15 +1,18 @@
 // Installations and repos, the web half: an admin starts the GitHub App install for a team (the
 // claim itself completes in github/setup.ts) and the team's members see what is connected.
-// Installations and install round trips live in the account object, so installations.start and
-// installations.list are account ops (no home); repos live in the team object.
+// Installations and install round trips live in the account object, so installations.start is an
+// account op (no home); repos live in the team object, so installations.list runs there and reads
+// the installations from the account object in its `prepare`.
 
 import { defineOp, newSecret, scopeTopic, snapshot, unavailable } from '@nrvo/kernel';
-import { asc, eq, inArray } from 'drizzle-orm';
-import { preparing, teamInstallations } from '../agents.ts';
+import { asc, inArray } from 'drizzle-orm';
+import { preparing } from '../agents.ts';
+import type { InstallationSummary, InstallationWithRepos } from '../contract.ts';
 import { settings } from '../env.ts';
 import { upsertRepos } from '../github/repos.ts';
 import { currentObject } from '../objects/current.ts';
-import { installations, installStates, repos } from '../schema.ts';
+import { accountObject } from '../objects/stubs.ts';
+import { installStates, repos } from '../schema.ts';
 import { requireTeam as requireTeamHere, teamRef } from '../scopes.ts';
 import { requireTeam } from './account.ts';
 
@@ -41,12 +44,15 @@ defineOp({
 
 defineOp({
   name: 'installations.list',
-  description: 'Web: the GitHub App installations a team has claimed.',
+  description:
+    'Web: the GitHub App installations a team (teamId from teams_list) has claimed, suspended ones included, each with its repositories sorted by full name (repo ids are what cards_create takes).',
   kind: 'read',
   surfaces: ['web'],
-  async run(ctx, { teamId }) {
-    await requireTeam(ctx, teamId, 'read');
-    const rows = await ctx.db.select().from(installations).where(eq(installations.teamId, teamId));
+  home: ({ teamId }) => teamRef(teamId),
+  // Installations live in the account object: read them before the call, repos in it.
+  async prepare(actor, { teamId }): Promise<InstallationSummary[]> {
+    await requireTeamHere(preparing(actor), teamId, 'read');
+    const rows = await accountObject(currentObject().env).installationsOf(teamId);
     return rows.map((i) => ({
       id: i.id,
       accountLogin: i.accountLogin,
@@ -55,26 +61,20 @@ defineOp({
       claimedBy: i.claimedBy,
     }));
   },
-});
-
-defineOp({
-  name: 'repos.list',
-  description: 'Web: the repositories of a team’s installations.',
-  kind: 'read',
-  surfaces: ['web'],
-  home: ({ teamId }) => teamRef(teamId),
-  async prepare(actor, { teamId }) {
-    await requireTeamHere(preparing(actor), teamId, 'read');
-    return (await teamInstallations(teamId)).map((i) => i.id);
-  },
-  async run(ctx, { teamId }, installationIds) {
+  async run(ctx, { teamId }, installs): Promise<InstallationWithRepos[]> {
     await requireTeamHere(ctx, teamId, 'read');
-    if (!installationIds.length) return [];
-    return ctx.db
+    if (!installs.length) return [];
+    const rows = await ctx.db
       .select({ id: repos.id, installationId: repos.installationId, fullName: repos.fullName })
       .from(repos)
-      .where(inArray(repos.installationId, installationIds))
+      .where(
+        inArray(
+          repos.installationId,
+          installs.map((i) => i.id),
+        ),
+      )
       .orderBy(asc(repos.fullName));
+    return installs.map((i) => ({ ...i, repos: rows.filter((r) => r.installationId === i.id) }));
   },
 });
 
