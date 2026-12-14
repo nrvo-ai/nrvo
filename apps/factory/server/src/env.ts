@@ -16,6 +16,26 @@ function required(name: string, why: string): string {
   return v;
 }
 
+/** A comma list of GitHub logins, or '*' for no restriction. */
+export type Allowlist = readonly string[] | '*';
+
+/**
+ * An allowlist setting: '*' when set to `*`, or when unset outside production (development keeps
+ * today's behaviour). In production it must be set, so the lock can't fall off on a redeploy.
+ */
+export function allowlist(name: string, raw: string | undefined, prod: boolean): Allowlist {
+  const v = raw?.trim() ?? '';
+  if (v === '*' || (!v && !prod)) return '*';
+  const items = list(v);
+  if (items.length === 0)
+    throw new Error(`${name} is not set: list the GitHub logins Factory accepts, or * for any.`);
+  return items;
+}
+
+/** Whether `login` is on `list` (case-insensitive; '*' allows any). */
+export const allows = (list: Allowlist, login: string): boolean =>
+  list === '*' || (login !== '' && list.includes(login.toLowerCase()));
+
 export const env = {
   // Never DATABASE_URL: on a shared machine that is AutoLogger's database.
   databaseUrl: required('FACTORY_DATABASE_URL', 'Factory needs its own Postgres database.'),
@@ -45,6 +65,17 @@ export const env = {
     clientSecret: process.env.GITHUB_APP_CLIENT_SECRET || null,
     apiUrl: (process.env.GITHUB_API_URL ?? 'https://api.github.com').replace(/\/$/, ''),
     appSlug: process.env.GITHUB_APP_SLUG || null,
+  },
+  /** Who Factory accepts GitHub deliveries and installation claims from (github/webhook.ts). */
+  allow: {
+    /** Installation accounts Factory accepts (deliveries and claims). */
+    accounts: allowlist(
+      'FACTORY_GITHUB_ACCOUNTS',
+      process.env.FACTORY_GITHUB_ACCOUNTS,
+      isProd,
+    ) as Allowlist,
+    /** Senders whose deliveries Factory accepts, besides its own App and CI results. */
+    users: allowlist('FACTORY_GITHUB_USERS', process.env.FACTORY_GITHUB_USERS, isProd) as Allowlist,
   },
   webDist: process.env.FACTORY_WEB_DIST ?? null,
 };
