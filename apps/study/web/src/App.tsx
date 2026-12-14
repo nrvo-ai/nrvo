@@ -17,7 +17,7 @@ import {
 import { type FormEvent, lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { Link, Redirect, Route, Switch, useLocation, useParams } from 'wouter';
 import { studyUi, useSpaceUi } from './adapter.ts';
-import { errorMessage, qk, RpcError, useCapabilities, useOp, useWrite } from './api.ts';
+import { errorMessage, qk, RpcError, useCapabilities, useOp, usePorted, useWrite } from './api.ts';
 import { ErrorText, LabeledField, LoadError, Loading, Muted, QueryState } from './parts.tsx';
 import { DocumentsScreen } from './screens/documents.tsx';
 import { SpaceHome } from './screens/home.tsx';
@@ -242,6 +242,8 @@ function SpaceLayout() {
   const { spaceId } = useParams<{ spaceId: string }>();
   const ui = useSpaceUi(spaceId);
   const space = useOp(qk.space(spaceId), 'spaces.get', { spaceId });
+  // Areas this server does not run yet have no routes: their URLs answer "no such page".
+  const has = usePorted();
   return (
     <QueryState what="this space" query={space}>
       {(s) => (
@@ -252,50 +254,70 @@ function SpaceLayout() {
               <Route path="/">
                 <SpaceHome space={s} />
               </Route>
-              <Route path="/wiki">
-                <WikiList space={s} />
-              </Route>
-              <Route path="/wiki/:pageId">
-                {(p) => <WikiPageScreen key={p.pageId} space={s} pageId={p.pageId} />}
-              </Route>
-              <Route path="/sources">
-                <ScreenHeader
-                  title="Sources"
-                  description="The allowlist: sites, feeds and channels agents may read from, with how much each is trusted."
-                />
-                <SourcesScreen space={s} />
-              </Route>
-              <Route path="/documents">
-                <ScreenHeader
-                  title="Documents"
-                  description="What agents found on the allowlist or proposed from elsewhere. Approved documents are fetched and can be cited."
-                />
-                <DocumentsScreen space={s} />
-              </Route>
-              <Route path="/documents/:documentId">
-                {(p) => <DocumentReader key={p.documentId} space={s} documentId={p.documentId} />}
-              </Route>
-              <Route path="/skills">
-                <ScreenHeader title="Skills and agents" />
-                <SkillsScreen space={s} />
-              </Route>
-              <Route path="/exports">
-                <ScreenHeader
-                  title="Exports"
-                  description="Ship the approved skill and agent pages as a Claude Code plugin."
-                />
-                <ExportsScreen space={s} />
-              </Route>
-              <Route path="/recordings">
-                <ScreenHeader
-                  title="Recordings"
-                  description="Talks and lectures, transcribed so the wiki can cite them by the moment."
-                />
-                <RecordingsScreen space={s} />
-              </Route>
-              <Route path="/recordings/:recordingId">
-                {(p) => <RecordingPage key={p.recordingId} space={s} recordingId={p.recordingId} />}
-              </Route>
+              {has('wiki') && (
+                <>
+                  <Route path="/wiki">
+                    <WikiList space={s} />
+                  </Route>
+                  <Route path="/wiki/:pageId">
+                    {(p) => <WikiPageScreen key={p.pageId} space={s} pageId={p.pageId} />}
+                  </Route>
+                </>
+              )}
+              {has('documents') && (
+                <>
+                  <Route path="/sources">
+                    <ScreenHeader
+                      title="Sources"
+                      description="The allowlist: sites, feeds and channels agents may read from, with how much each is trusted."
+                    />
+                    <SourcesScreen space={s} />
+                  </Route>
+                  <Route path="/documents">
+                    <ScreenHeader
+                      title="Documents"
+                      description="What agents found on the allowlist or proposed from elsewhere. Approved documents are fetched and can be cited."
+                    />
+                    <DocumentsScreen space={s} />
+                  </Route>
+                  <Route path="/documents/:documentId">
+                    {(p) => (
+                      <DocumentReader key={p.documentId} space={s} documentId={p.documentId} />
+                    )}
+                  </Route>
+                </>
+              )}
+              {has('wiki') && (
+                <>
+                  <Route path="/skills">
+                    <ScreenHeader title="Skills and agents" />
+                    <SkillsScreen space={s} />
+                  </Route>
+                  <Route path="/exports">
+                    <ScreenHeader
+                      title="Exports"
+                      description="Ship the approved skill and agent pages as a Claude Code plugin."
+                    />
+                    <ExportsScreen space={s} />
+                  </Route>
+                </>
+              )}
+              {has('recordings') && (
+                <>
+                  <Route path="/recordings">
+                    <ScreenHeader
+                      title="Recordings"
+                      description="Talks and lectures, transcribed so the wiki can cite them by the moment."
+                    />
+                    <RecordingsScreen space={s} />
+                  </Route>
+                  <Route path="/recordings/:recordingId">
+                    {(p) => (
+                      <RecordingPage key={p.recordingId} space={s} recordingId={p.recordingId} />
+                    )}
+                  </Route>
+                </>
+              )}
               <Route>
                 <NotFound>There is no such page in this space.</NotFound>
               </Route>
