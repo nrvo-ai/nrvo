@@ -5,6 +5,7 @@ import { type Ctx, defineOp, type ObjectRef, useOpInputs } from '@nrvo/kernel';
 import { count } from 'drizzle-orm';
 import { z } from 'zod';
 import { users } from '../src/schema.ts';
+import { registerTokenOps, tokenOpInputs } from '../src/tokenOps.ts';
 
 import { notes } from './notes.schema.ts';
 
@@ -16,8 +17,15 @@ export const inputs = {
   'notes.add': z.object({ team, id: z.string(), body: z.string() }),
   'notes.boom': z.object({ team }),
   'notes.internal': z.object({ team, id: z.string() }),
+  ...tokenOpInputs,
 };
 useOpInputs(inputs);
+
+registerTokenOps({
+  list: 'Your tokens.',
+  create: 'Create a token.',
+  revoke: 'Revoke a token.',
+});
 
 const home = (i: unknown): ObjectRef => ({ kind: 'team', id: (i as { team: string }).team });
 

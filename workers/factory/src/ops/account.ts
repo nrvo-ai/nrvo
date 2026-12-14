@@ -2,7 +2,7 @@
 // account object (no `home`), which holds the host's identity tables and Factory's personal
 // teams. Membership changes are web-only; agents see only me.get, teams.list and teams.get.
 
-import { apiTokens, mintPat, teamInvites, teamMembers, teams, users } from '@nrvo/host';
+import { registerTokenOps, teamInvites, teamMembers, teams, users } from '@nrvo/host';
 import {
   type AccessLevel,
   AppError,
@@ -16,11 +16,10 @@ import {
   newId,
   notFound,
 } from '@nrvo/kernel';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import type { TeamDetail, TeamRole, TeamSummary } from '../contract.ts';
 import { personalTeams } from '../schema.ts';
 
-const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const normEmail = (e: string) => e.trim().toLowerCase();
 
 /** The caller's role in a team; a superadmin who is not a member acts as admin. */
@@ -279,70 +278,9 @@ defineOp({
   },
 });
 
-defineOp({
-  name: 'tokens.list',
-  description: 'Your personal access tokens (for connecting an agent). Secrets are never shown.',
-  kind: 'read',
-  surfaces: ['web'],
-  async run(ctx) {
-    const rows = await ctx.db
-      .select()
-      .from(apiTokens)
-      .where(
-        and(
-          eq(apiTokens.userId, ctx.actor.user.id),
-          eq(apiTokens.kind, 'pat'),
-          isNull(apiTokens.revokedAt),
-        ),
-      )
-      .orderBy(apiTokens.createdAt);
-    return rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      createdAt: r.createdAt.toISOString(),
-      lastUsedAt: iso(r.lastUsedAt),
-    }));
-  },
-});
-
-defineOp({
-  name: 'tokens.create',
-  description:
+registerTokenOps({
+  list: 'Your personal access tokens (for connecting an agent). Secrets are never shown.',
+  create:
     'Create a personal access token for an agent (Authorization: Bearer <token> on /mcp). The secret is shown once.',
-  kind: 'write',
-  surfaces: ['web'],
-  async run(ctx, input) {
-    const { token, row } = await mintPat(ctx.db, { userId: ctx.actor.user.id, name: input.name });
-    return {
-      token,
-      tokenInfo: {
-        id: row.id,
-        name: row.name,
-        createdAt: row.createdAt.toISOString(),
-        lastUsedAt: null,
-      },
-    };
-  },
-});
-
-defineOp({
-  name: 'tokens.revoke',
-  description: 'Revoke one of your personal access tokens (tokenId from tokens_list).',
-  kind: 'write',
-  surfaces: ['web'],
-  async run(ctx, input) {
-    const rows = await ctx.db
-      .update(apiTokens)
-      .set({ revokedAt: new Date() })
-      .where(
-        and(
-          eq(apiTokens.id, input.tokenId),
-          eq(apiTokens.userId, ctx.actor.user.id),
-          isNull(apiTokens.revokedAt),
-        ),
-      )
-      .returning({ id: apiTokens.id });
-    if (!rows.length) throw notFound('Token');
-    return { revoked: true as const };
-  },
+  revoke: 'Revoke one of your personal access tokens (tokenId from tokens_list).',
 });

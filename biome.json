@@ -10,6 +10,7 @@
       "!**/dist",
       "!**/node_modules",
       "!**/drizzle",
+      "!**/__snapshots__",
       "!**/.claude",
       "!apps/stt",
       "!**/evals/results"

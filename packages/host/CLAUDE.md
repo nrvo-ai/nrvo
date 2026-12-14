@@ -21,6 +21,7 @@ src/account.ts   AccountObjectBase: identity, sessions, tokens, OAuth, teams and
 src/scoped.ts    ScopedObjectBase: one object per scope, named `kind:id`; runOp (as a person, with
                  the role the router read) and runSystemOp (internal ops, as systemActor)
 src/auth.ts, tokens.ts, oauth.ts, oauth-core.ts   sign-in, token hashing, OAuth endpoints, pure helpers
+src/tokenOps.ts  registerTokenOps: tokens.list/create/revoke (web-only), with the app's descriptions
 src/mcp.ts, mcpConfig.ts, coerce.ts, rpc.ts       MCP tools per op, configureMcp, RPC route
 src/config.ts    HostConfig (public URL, sign-in options, naming); assertHostConfig
 src/origin.ts    crossOriginProblem: the same-origin rule for cookie-authenticated writes

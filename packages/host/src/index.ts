@@ -20,5 +20,6 @@ export * from './router.ts';
 export * from './rpc.ts';
 export * from './schema.ts';
 export * from './scoped.ts';
+export * from './tokenOps.ts';
 export * from './tokens.ts';
 export * from './worker.ts';
