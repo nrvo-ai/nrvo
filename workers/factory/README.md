@@ -156,11 +156,18 @@ After a deploy, check each of these (`$URL` as above, `$J` a cookie jar):
 11. **Missing secrets are optional:** a deploy without an optional secret (e.g. `POSTHOG_KEY`)
     starts, `/healthz` answers, and the feature reads as off (`/api/capabilities` shows
     `posthog: null`). (open-compute refuses an empty secret value.)
-12. **A claim right after an unclaimed delivery** (`sendEvent` before `waitForEvent`): post a
-    signed `issues` delivery for an installation no team has claimed, then claim it at once
-    (Setup, Install) before the instance has reached its wait. The card appears within seconds,
-    not after the hourly claim check: open-compute must keep an event sent before the instance
-    waits for it.
+12. **A claim right after an unclaimed delivery** (`sendEvent` before `waitForEvent`):
+    open-compute must keep an event sent before the instance waits for it, or a claim that lands
+    just then wakes nothing until the hourly claim check. An instance reaches its wait about
+    130 ms after the delivery, faster than any claim through GitHub, so a script makes the order
+    happen (pausing the waiting instance, sending the claim's event, resuming it) and checks the
+    usual order too. It needs `DEV_LOGIN=1` and the webhook secret:
+
+    ```bash
+    node workers/factory/scripts/smoke-claim-signal.mjs --url $URL   # --secrets <path>
+    ```
+
+    Both lines say PASS (exit 0) when each instance woke and ran its `apply` step.
 13. **A long `inbox.wait` over ocd:** with an orchestrator key, call `inbox_wait` with
     `{"waitSec":55}` on an empty inbox; it answers `[]` after about 25 s, the server's cap
     (open-compute ends a Durable Object call after 30 s), not a 503, and a message routed to the
