@@ -42,6 +42,7 @@ export const inputs = {
   'items.rename': z.object({ space, id: z.string(), name: z.string() }),
   'items.wait': z.object({ space, after: z.number().int() }),
   'me.get': z.object({}),
+  'me.note': z.object({ text: z.string() }),
   'bad.home': z.object({ space }),
   'items.edit': z.object({ space, id: z.string(), name: z.string() }),
   'items.remove': z.object({ space, id: z.string() }),
@@ -195,6 +196,26 @@ defineOp({
   allowPending: true,
   async run(ctx: Ctx) {
     return { id: ctx.actor.user.id, role: ctx.role };
+  },
+});
+
+// An account-object op (no home) that records a change.
+defineOp({
+  name: 'me.note',
+  description: 'Record a note in the account object.',
+  kind: 'write',
+  surfaces: ['web'],
+  async run(ctx: Ctx, input: unknown) {
+    const { text } = input as { text: string };
+    await ctx.record({
+      entity: 'item',
+      entityId: text,
+      kind: 'create',
+      summary: text,
+      showId: null,
+      teamId: 'acct',
+    });
+    return null;
   },
 });
 

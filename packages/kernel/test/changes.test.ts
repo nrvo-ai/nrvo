@@ -60,7 +60,7 @@ describe('revertChange', () => {
     expect(undo!.before).toEqual({ id: 'a', name: 'Apple' });
     expect(undo!.after).toBeNull();
     expect(undo!.groupId).not.toBe(orig!.groupId);
-    expect(undo!.groupId).toMatch(/^grp_/);
+    expect(undo!.groupId).toMatch(/^grp_space\./);
     const marked = (await s.changes())[0]!;
     expect(marked.revertedAt).toBeInstanceOf(Date);
   });

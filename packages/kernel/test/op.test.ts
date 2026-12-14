@@ -4,6 +4,7 @@ import { env, runInDurableObject } from 'cloudflare:test';
 import { asc, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { scopeTopic } from '../src/bus.ts';
+import { homeOfId } from '../src/home.ts';
 import {
   type Actor,
   createOpQueue,
@@ -84,9 +85,21 @@ describe('executeOp', () => {
       after: { id: 'a', name: 'Apple' },
       seq: 0,
     });
-    expect(c!.id).toMatch(/^chg_/);
-    expect(c!.groupId).toMatch(/^grp_/);
+    // In a scoped object, change and group ids name it, so changes.revert can be routed home.
+    expect(homeOfId(c!.id)).toEqual(s.self);
+    expect(c!.id).toMatch(/^chg_space\./);
+    expect(homeOfId(c!.groupId!)).toEqual(s.self);
+    expect(c!.groupId).toMatch(/^grp_space\./);
     expect(c!.at).toBeInstanceOf(Date);
+  });
+
+  it('the account object (self null) records plain change and group ids', async () => {
+    const s = space();
+    expect(await s.run('me.note', { text: 'n' }, { self: null })).toBeNull();
+    const [c] = await s.changes();
+    expect(c!.id).toMatch(/^chg_[0-9a-z]+$/);
+    expect(c!.groupId).toMatch(/^grp_[0-9a-z]+$/);
+    expect(homeOfId(c!.id)).toBeNull();
   });
 
   it('failed op leaves nothing', async () => {

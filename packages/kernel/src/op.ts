@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { Bus, Topic } from './bus.ts';
 import { issuePath, type Via } from './contract.ts';
 import { AppError, forbidden } from './errors.ts';
+import { newScopedId } from './home.ts';
 import { newId } from './ids.ts';
 import type {
   BusMessage,
@@ -414,7 +415,10 @@ async function runInTransaction<N extends OpName>(
   const name = op.name;
   const outbox: [Topic, BusMessage][] = [];
   const tasks: (() => Promise<void>)[] = [];
-  const groupId = newId('grp');
+  // In a scoped object, change and group ids name it, so an op on a change id (undo) is routed
+  // home like any entity id; the account object (self null) keeps plain ids.
+  const idOf = (prefix: string) => (env.self ? newScopedId(prefix, env.self) : newId(prefix));
+  const groupId = idOf('grp');
   let seq = 0;
   const ctx: Ctx = {
     actor,
@@ -431,7 +435,7 @@ async function runInTransaction<N extends OpName>(
     async recordMany(list) {
       const at = new Date();
       const rows = list.map((c) => ({
-        id: newId('chg'),
+        id: idOf('chg'),
         at,
         // The clock does not advance inside a request, so `seq` keeps record order (undo needs it).
         seq: seq++,
