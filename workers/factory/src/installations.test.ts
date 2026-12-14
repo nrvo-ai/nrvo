@@ -52,6 +52,23 @@ const setup = async (url: string, who?: Awaited<ReturnType<typeof signUp>>) =>
   handleGitHubSetup(new Request(url, { headers: who ? { cookie: await cookieOf(who) } : {} }), env);
 const where = (r: Response) => r.headers.get('location');
 
+/** Starts a connect and returns the URL GitHub's sign-in would send the person back to. */
+async function connect(actor: Awaited<ReturnType<typeof signUp>>, teamId: string, login?: string) {
+  await setAccountSetting('GITHUB_APP_CLIENT_ID', 'Iv-test');
+  const { connectUrl } = await call(actor, 'installations.connect', {
+    teamId,
+    ...(login ? { accountLogin: login } : {}),
+  });
+  const state = new URL(connectUrl).searchParams.get('state')!;
+  return { state, url: `http://x/github/setup?code=c&state=${state}` };
+}
+
+const org = (id: string, accountLogin: string) => ({
+  id,
+  accountLogin,
+  accountType: 'Organization' as const,
+});
+
 describe('installations', () => {
   it('claims an installation for an org admin', async () => {
     const { actor, teamId } = await teamOf('claim@x.io');
@@ -304,6 +321,97 @@ describe('installations', () => {
       throw unavailable('down');
     };
     expect(where(await setup((await start(actor, teamId)).url, actor))).toBe('/setup?error=github');
+    expect(await inAccount((db) => db.select().from(installations))).toEqual([]);
+    log.mockRestore();
+  });
+
+  it('connect claims the one unclaimed installation the person administers', async () => {
+    const { actor, teamId } = await teamOf('connect-one@x.io');
+    gh.userToken = 'tok';
+    gh.userInstallations.set('tok', [org('42', 'acme')]);
+    gh.admins.add('tok:42');
+    gh.installationRepos.set('42', [{ id: '7', fullName: 'acme/web' }]);
+    expect(where(await setup((await connect(actor, teamId)).url, actor))).toBe(
+      '/setup?installed=42',
+    );
+    expect(await call(actor, 'installations.list', { teamId })).toMatchObject([
+      { id: '42', accountLogin: 'acme', repos: [{ fullName: 'acme/web' }] },
+    ]);
+  });
+
+  it('connect offers a choice when several qualify, then claims the named one', async () => {
+    const { actor, teamId } = await teamOf('connect-two@x.io');
+    gh.userToken = 'tok';
+    gh.userInstallations.set('tok', [org('43', 'beta'), org('42', 'acme')]);
+    gh.admins.add('tok:42');
+    gh.admins.add('tok:43');
+    expect(where(await setup((await connect(actor, teamId)).url, actor))).toBe(
+      '/setup?choose=acme,beta',
+    );
+    expect(await inAccount((db) => db.select().from(installations))).toEqual([]);
+    expect(where(await setup((await connect(actor, teamId, 'BETA')).url, actor))).toBe(
+      '/setup?installed=43',
+    );
+  });
+
+  it('connect skips installations not administered or claimed by any team', async () => {
+    const mine = await teamOf('connect-mine@x.io');
+    const other = await teamOf('connect-other@x.io');
+    gh.userToken = 'tok';
+    gh.admins.add('tok:43');
+    gh.admins.add('tok:44');
+    expect(
+      where(await setup((await start(other.actor, other.teamId, '43')).url, other.actor)),
+    ).toBe('/setup?installed=43');
+    expect(where(await setup((await start(mine.actor, mine.teamId, '44')).url, mine.actor))).toBe(
+      '/setup?installed=44',
+    );
+    gh.userInstallations.set('tok', [org('42', 'acme'), org('43', 'beta'), org('44', 'gamma')]);
+    expect(where(await setup((await connect(mine.actor, mine.teamId)).url, mine.actor))).toBe(
+      '/setup?error=none_to_connect',
+    );
+  });
+
+  it('connect and install states do not cross', async () => {
+    const { actor, teamId } = await teamOf('connect-cross@x.io');
+    gh.userToken = 'tok';
+    gh.admins.add('tok:42');
+    gh.userInstallations.set('tok', [org('42', 'acme')]);
+    const c = await connect(actor, teamId);
+    expect(
+      where(await setup(`http://x/github/setup?installation_id=42&code=c&state=${c.state}`, actor)),
+    ).toBe('/setup?error=expired');
+    const i = await start(actor, teamId);
+    expect(where(await setup(`http://x/github/setup?code=c&state=${i.state}`, actor))).toBe(
+      '/setup?error=expired',
+    );
+    expect(await inAccount((db) => db.select().from(installations))).toEqual([]);
+  });
+
+  it('connect: wrong person, refused code and GitHub failure', async () => {
+    const { actor, teamId } = await teamOf('connect-fail@x.io');
+    const stranger = await signUp('connect-stranger@x.io');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    gh.userToken = 'tok';
+    gh.admins.add('tok:42');
+    gh.userInstallations.set('tok', [org('42', 'acme')]);
+    expect(where(await setup((await connect(actor, teamId)).url, stranger))).toBe(
+      '/setup?error=signin',
+    );
+    const exchange = gh.exchangeUserCode;
+    gh.exchangeUserCode = async () => {
+      throw badRequest('GitHub did not accept the sign-in code.');
+    };
+    expect(where(await setup((await connect(actor, teamId)).url, actor))).toBe(
+      '/setup?error=not_admin',
+    );
+    gh.exchangeUserCode = exchange;
+    gh.listUserInstallations = async () => {
+      throw unavailable('down');
+    };
+    expect(where(await setup((await connect(actor, teamId)).url, actor))).toBe(
+      '/setup?error=github',
+    );
     expect(await inAccount((db) => db.select().from(installations))).toEqual([]);
     log.mockRestore();
   });
