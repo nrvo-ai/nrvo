@@ -125,6 +125,16 @@ describe('executeOp', () => {
     expect(await s.rows()).toEqual([{ id: 'ok1', name: 'Y' }]);
   });
 
+  it('a required after-commit task that fails answers its error, the writes stay', async () => {
+    const s = space();
+    expect(
+      await err(s.run('items.add', { space: s.id, id: 'r1', name: 'R', requiredFails: true })),
+    ).toBe('unavailable: The follow-up failed.');
+    expect(await s.rows()).toEqual([{ id: 'r1', name: 'R' }]);
+    // The other after-commit tasks still ran.
+    expect(afterCommitRan).toContain('r1');
+  });
+
   it('runs one op transaction at a time per object', async () => {
     const s = space();
     const done: string[] = [];
@@ -346,7 +356,7 @@ describe('executeOp', () => {
         s.run('items.add', { space: s.id, id: 'a', name: 'A', colour: 1 }, { surface: 'mcp' }),
       ),
     ).toBe(
-      'bad_request: items_add has no field colour; it takes space, id, name, fail, waitMs, title.',
+      'bad_request: items_add has no field colour; it takes space, id, name, fail, waitMs, requiredFails, title.',
     );
     // The web surface drops them silently (parsing strips unknown keys).
     await s.run('items.add', { space: s.id, id: 'a', name: 'A', colour: 1 });

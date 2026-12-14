@@ -6,6 +6,7 @@ import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { type Bus, scopeTopic } from '../src/bus.ts';
 import { registerChangeEntity, revertChange } from '../src/changes.ts';
+import { AppError } from '../src/errors.ts';
 import { homeOfId } from '../src/home.ts';
 import {
   type Ctx,
@@ -36,6 +37,8 @@ export const inputs = {
     fail: z.boolean().optional(),
     /** Wait this long on a real timer inside `run` (after writing, before any throw). */
     waitMs: z.number().int().optional(),
+    /** Queue a required after-commit task that fails (unavailable) after the commit. */
+    requiredFails: z.boolean().optional(),
   }),
   'items.bulk': z.object({ space, count: z.number().int().min(1) }),
   'items.list': z.object({ space, compact: z.boolean().default(false) }),
@@ -80,6 +83,13 @@ defineOp({
     });
     ctx.publish(scopeTopic('space', input.space), { type: 'item.added' });
     ctx.afterCommit(async () => void afterCommitRan.push(input.id));
+    if (input.requiredFails)
+      ctx.afterCommit(
+        async () => {
+          throw new AppError('unavailable', 'The follow-up failed.');
+        },
+        { required: true },
+      );
     // Real I/O between the writes and the throw: the rollback must not depend on the op being sync.
     if (input.waitMs) await new Promise((r) => setTimeout(r, input.waitMs));
     if (input.fail) {
