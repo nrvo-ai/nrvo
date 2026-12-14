@@ -40,7 +40,7 @@ describe('dev login', () => {
     const cookie = await devLogin('ann@x.test');
     const res = await SELF.fetch('http://localhost/auth/logout', {
       method: 'POST',
-      headers: { cookie },
+      headers: { cookie, origin: 'http://localhost' },
     });
     expect(res.status).toBe(200);
     await res.text();
@@ -50,6 +50,42 @@ describe('dev login', () => {
   it('no credentials, or an unknown session, resolve to nobody', async () => {
     expect(await account().resolveActor([])).toBeNull();
     expect(await account().resolveActor([['cookie', 'tst_session=als_nope']])).toBeNull();
+  });
+
+  it('a malformed session cookie is signed out, not an error', async () => {
+    expect(await account().resolveActor([['cookie', 'tst_session=%E0%A4%A']])).toBeNull();
+    const res = await SELF.fetch('http://localhost/api/rpc/account.userCount', {
+      method: 'POST',
+      headers: {
+        cookie: 'tst_session=%E0%A4%A',
+        origin: 'http://localhost',
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    });
+    expect(res.status).toBe(401);
+    await res.text();
+  });
+
+  it('is refused on a request addressed to a host other than this machine', async () => {
+    for (const host of ['http://factory.example.com', 'http://10.0.0.5']) {
+      const res = await SELF.fetch(`${host}/auth/dev-login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'ann@x.test' }),
+      });
+      expect(res.status).toBe(404);
+      await res.text();
+    }
+    for (const host of ['http://127.0.0.1', 'http://[::1]', 'http://factory.dev.localhost']) {
+      const res = await SELF.fetch(`${host}/auth/dev-login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'ann@x.test' }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+    }
   });
 });
 

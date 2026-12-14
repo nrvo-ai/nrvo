@@ -64,9 +64,10 @@ export function createAnalytics(
       send('op_ran', e.userId, { ...e });
     },
     exception(err, context) {
-      // Raw error text can hold user input (zod messages name input keys): only an AppError's
-      // own message (already safe for clients) is sent, any other error as its name alone.
-      const safe = err instanceof AppError;
+      // Raw error text can hold user input (zod messages name input keys; an AppError's message
+      // may quote what was asked for): only an `internal` AppError's message (the sanitized,
+      // generic one) is sent; anything else as a fixed text and its name.
+      const safe = err instanceof AppError && err.code === 'internal';
       send('$exception', context.userId || `${config.app}-server`, {
         $exception_message: safe ? err.message : 'Unexpected error',
         $exception_type: err instanceof Error ? err.name : 'Error',

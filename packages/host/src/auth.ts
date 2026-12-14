@@ -6,7 +6,7 @@ import { decodeIdToken, Google, generateCodeVerifier, generateState } from 'arct
 import { and, count, eq, gt } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import type { HostConfig, HostCtx } from './config.ts';
+import { type HostConfig, type HostCtx, isLocalHost } from './config.ts';
 import { authSessions, teamInvites, teamMembers, type UserRow, users } from './schema.ts';
 
 /**
@@ -146,7 +146,7 @@ export async function actorFromSessionToken(
   return actorOf(row.user, 'web');
 }
 
-/** Parse the session cookie from a raw Cookie header. */
+/** Parse the session cookie from a raw Cookie header (undefined when absent or malformed). */
 export function sessionTokenFromCookieHeader(
   config: Pick<HostConfig, 'cookiePrefix'>,
   header: string | undefined | null,
@@ -154,7 +154,13 @@ export function sessionTokenFromCookieHeader(
   if (!header) return undefined;
   for (const part of header.split(';')) {
     const [k, ...v] = part.trim().split('=');
-    if (k === sessionCookie(config)) return decodeURIComponent(v.join('='));
+    if (k !== sessionCookie(config)) continue;
+    // A malformed value (bad percent-encoding) is no session: signed out.
+    try {
+      return decodeURIComponent(v.join('='));
+    } catch {
+      return undefined;
+    }
   }
   return undefined;
 }
@@ -222,7 +228,8 @@ export function authRoutes(h: HostCtx): Hono {
   });
 
   app.post('/auth/dev-login', async (c) => {
-    if (!config.devLogin || config.isProd)
+    // Also refused when the request itself is not addressed to this machine.
+    if (!config.devLogin || config.isProd || !isLocalHost(new URL(c.req.url).hostname))
       return c.json({ ok: false, error: { code: 'not_found', message: 'Not found.' } }, 404);
     const body = (await c.req.json().catch(() => ({}))) as { email?: string; name?: string };
     if (!body.email || !/^[^@\s]+@[^@\s]+$/.test(body.email)) {

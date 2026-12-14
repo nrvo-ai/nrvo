@@ -29,14 +29,14 @@ export interface HostConfig {
   cookiePrefix: string;
 }
 
-/** Hosts the password-less dev sign-in may run on. */
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+/** Hosts the password-less dev sign-in may run on (a URL's hostname keeps IPv6 brackets). */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 /**
- * This machine: localhost, 127.0.0.1, or a name under `.localhost`, which always resolves to the
- * loopback address (RFC 6761). open-compute serves each Worker at `<name>.<account>.localhost`.
+ * This machine: localhost, 127.0.0.1, ::1, or a name under `.localhost`, which always resolves to
+ * the loopback address (RFC 6761). open-compute serves each Worker at `<name>.<account>.localhost`.
  */
-const isLocalHost = (host: string) => LOCAL_HOSTS.has(host) || host.endsWith('.localhost');
+export const isLocalHost = (host: string) => LOCAL_HOSTS.has(host) || host.endsWith('.localhost');
 
 /**
  * Why `c` must not start, or null. DEV_LOGIN signs anyone in by email alone, so it is refused
@@ -73,6 +73,10 @@ export interface HostCtx {
    * (a throw rolls back every write `fn` made through `db`).
    */
   transaction<T>(fn: () => Promise<T>): Promise<T>;
-  /** Runs in the sign-up transaction after a new user row is inserted (e.g. a personal team). */
+  /**
+   * Runs in the sign-up transaction after a new user row is inserted (e.g. a personal team).
+   * It runs inside the host transaction, which holds the account object's op queue: never call
+   * executeOp or `transaction` from it (they wait on that queue and deadlock); write through `db`.
+   */
   onUserCreated(db: Db, user: { id: string; email: string; name: string }): Promise<void>;
 }

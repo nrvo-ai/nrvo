@@ -2,9 +2,9 @@
 // invites, OAuth clients and requests, and agent tokens. Columns as in `@nrvo/kernel-pg`'s schema,
 // on SQLite: timestamps are integers (Unix ms, read as Dates), booleans integers, JSON text.
 //
-// Until drizzle-kit generates migrations (Task 6), the account object creates these tables by
-// running HOST_IDENTITY_DDL on construction; it must match the tables below (test/schema.test.ts
-// compares them through PRAGMA table_info).
+// Tables are created from DDL on start: the account object runs HOST_IDENTITY_DDL on
+// construction, and it must match the tables below (test/schema.test.ts compares them through
+// PRAGMA table_info). A versioned migration path is due before any data must be kept (plan 2).
 
 import { sql } from 'drizzle-orm';
 import {

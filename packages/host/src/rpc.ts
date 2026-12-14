@@ -22,10 +22,24 @@ export function credentialHeaders(req: Request): [string, string][] {
   return out;
 }
 
-/** POST /api/rpc/:op. Bearer callers get the MCP surface; browsers get the web surface. */
+/**
+ * POST /api/rpc/:op (Content-Type: application/json, else 415). Bearer callers get the MCP surface;
+ * browsers get the web surface.
+ */
 export function rpcRoutes(env: RouterEnv): Hono<{ Variables: { analytics?: Analytics } }> {
   const app = new Hono<{ Variables: { analytics?: Analytics } }>();
   app.post('/api/rpc/:op', async (c) => {
+    // JSON only: a plain HTML form cannot send it, so no form can post an op.
+    const type = c.req.header('content-type')?.split(';')[0]?.trim().toLowerCase();
+    if (type !== 'application/json') {
+      return c.json(
+        {
+          ok: false,
+          error: { code: 'bad_request', message: 'Send the input as application/json.' },
+        },
+        415,
+      );
+    }
     const actor = await accountStub(env.ACCOUNT).resolveActor(credentialHeaders(c.req.raw));
     if (!actor) {
       return c.json(

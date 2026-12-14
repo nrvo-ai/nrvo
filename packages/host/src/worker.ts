@@ -4,8 +4,10 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { type Analytics, type AnalyticsConfig, createAnalytics } from './analytics.ts';
+import { sessionTokenFromCookieHeader } from './auth.ts';
 import { assertHostConfig, type HostConfig } from './config.ts';
 import { mcpRoutes } from './mcp.ts';
+import { crossOriginProblem, crossOriginResponse } from './origin.ts';
 import { accountStub, type RouterEnv } from './router.ts';
 import { rpcRoutes } from './rpc.ts';
 
@@ -21,8 +23,26 @@ export const securityHeaders: MiddlewareHandler = async (c, next) => {
   c.res = res;
 };
 
-/** Paths the account object serves (sign-in, OAuth, its discovery and consent API). */
-export const ACCOUNT_PATHS = ['/auth/*', '/oauth/*', '/.well-known/oauth-*', '/api/oauth/*'];
+/**
+ * Paths the account object serves: sign-in, the OAuth endpoints and discovery, and the consent
+ * API. Listed one by one: any other path (the web app's `/oauth/consent` page, say) falls
+ * through to the web app.
+ */
+export const ACCOUNT_PATHS = [
+  '/auth/*',
+  '/oauth/register',
+  '/oauth/authorize',
+  '/oauth/token',
+  '/oauth/revoke',
+  '/.well-known/oauth-protected-resource',
+  '/.well-known/oauth-protected-resource/mcp',
+  '/.well-known/oauth-authorization-server',
+  '/.well-known/oauth-authorization-server/mcp',
+  '/api/oauth/*',
+];
+
+/** OAuth endpoints that never read the session cookie (clients call them cross-origin). */
+const COOKIELESS_PATHS = new Set(['/oauth/register', '/oauth/token', '/oauth/revoke']);
 
 export interface WorkerAppConfig extends HostConfig {
   env: RouterEnv;
@@ -60,6 +80,20 @@ export function createWorkerApp(
       { ok: false, error: { code: 'internal', message: 'Something went wrong.' } },
       500,
     );
+  });
+  // Cookie-authenticated writes only from this app's own origin (origin.ts); bearer callers
+  // carry no session cookie and are unaffected.
+  app.use('*', async (c, next) => {
+    const { method } = c.req;
+    if (
+      method !== 'GET' &&
+      method !== 'HEAD' &&
+      !COOKIELESS_PATHS.has(c.req.path) &&
+      sessionTokenFromCookieHeader(config, c.req.header('cookie')) &&
+      crossOriginProblem(c.req.raw, config.publicUrl)
+    )
+      return crossOriginResponse();
+    await next();
   });
   app.get('/healthz', (c) => c.json({ ok: true }));
   for (const path of ACCOUNT_PATHS)

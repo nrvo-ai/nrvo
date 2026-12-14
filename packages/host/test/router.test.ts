@@ -101,6 +101,17 @@ describe('routeOp', () => {
     expect(out).toEqual({ id: 'n1', role: 'admin' });
   });
 
+  it('gives a superadmin no role in a team that does not exist', async () => {
+    const root = (await account().resolveActor([['cookie', await devLogin('root@x.test')]]))!;
+    await addTeam('team_a');
+    expect(await account().roleIn(root.user.id, 'team_a')).toBe('admin');
+    expect(await account().roleIn(root.user.id, 'team_nope')).toBeNull();
+    const err = await rejects(
+      routeOp(routerEnv(env), 'notes.add', { team: 'team_nope', id: 'n1', body: 'x' }, root, 'web'),
+    );
+    expect(err.code).toBe('not_found');
+  });
+
   it('brings errors back across RPC with their code, message and issues', async () => {
     const ann = await member();
     await addTeam('team_a', ann.user.id);
@@ -150,7 +161,7 @@ describe('HTTP', () => {
     const cookie = await devLogin('ann@x.test');
     const res = await SELF.fetch('http://localhost/api/rpc/account.userCount', {
       method: 'POST',
-      headers: { cookie, 'content-type': 'application/json' },
+      headers: { cookie, origin: 'http://localhost', 'content-type': 'application/json' },
       body: '{}',
     });
     expect(res.status).toBe(200);
@@ -161,6 +172,7 @@ describe('HTTP', () => {
   it('answers 401 without credentials and 404 for a team the caller is not in', async () => {
     const anon = await SELF.fetch('http://localhost/api/rpc/account.userCount', {
       method: 'POST',
+      headers: { 'content-type': 'application/json' },
       body: '{}',
     });
     expect(anon.status).toBe(401);
@@ -170,7 +182,7 @@ describe('HTTP', () => {
     await addTeam('team_a');
     const res = await SELF.fetch('http://localhost/api/rpc/notes.add', {
       method: 'POST',
-      headers: { cookie, 'content-type': 'application/json' },
+      headers: { cookie, origin: 'http://localhost', 'content-type': 'application/json' },
       body: JSON.stringify({ team: 'team_a', id: 'n1', body: 'x' }),
     });
     expect(res.status).toBe(404);
@@ -270,7 +282,7 @@ describe('internal ops', () => {
     for (const body of [input, {}]) {
       const res = await SELF.fetch('http://localhost/api/rpc/notes.internal', {
         method: 'POST',
-        headers: { cookie, 'content-type': 'application/json' },
+        headers: { cookie, origin: 'http://localhost', 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
       expect(res.status).toBe(404);

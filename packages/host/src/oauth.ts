@@ -20,6 +20,7 @@ import {
   verifyPkce,
   withParams,
 } from './oauth-core.ts';
+import { crossOriginProblem } from './origin.ts';
 import { oauthClients, oauthCodes, oauthRequests, users } from './schema.ts';
 import { issueGrantTokens, revokeByValue, rotateRefreshToken } from './tokens.ts';
 
@@ -302,9 +303,9 @@ export function oauthRoutes(h: HostCtx): Hono {
   });
 
   app.post('/api/oauth/requests/:id/decision', async (c) => {
-    // Cookies are SameSite=Lax, so cross-site POSTs arrive without a session; reject them explicitly too.
-    if (c.req.header('sec-fetch-site') === 'cross-site')
-      return apiErr(c, 'forbidden', 'Cross-site request.', 403);
+    // Only from this app's own origin: a same-site sibling Worker carries the session cookie too.
+    if (crossOriginProblem(c.req.raw, config.publicUrl))
+      return apiErr(c, 'forbidden', 'Cross-origin request refused.', 403);
     const body = (await c.req.json().catch(() => null)) as { approve?: unknown } | null;
     if (!body || typeof body.approve !== 'boolean')
       return apiErr(c, 'bad_request', 'Body must be {"approve": true|false}.', 400);

@@ -4,7 +4,7 @@
 import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { HTTPException } from 'hono/http-exception';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createWorkerApp, teamMembers, teams } from '../src/index.ts';
+import { AppError, createAnalytics, createWorkerApp, teamMembers, teams } from '../src/index.ts';
 import { account, devLogin } from './helpers.ts';
 import { routerEnv, TEST_CONFIG } from './worker.ts';
 
@@ -45,6 +45,7 @@ async function rpc(cookie: string, op: string, input: unknown, on = true) {
     method: 'POST',
     headers: {
       cookie,
+      origin: 'http://localhost',
       'content-type': 'application/json',
       ...(on ? { 'x-test-posthog': 'on' } : {}),
     },
@@ -135,6 +136,18 @@ describe('analytics', () => {
     const { cookie } = await signedInMember('team_a');
     await rpc(cookie, 'notes.boom', { team: 'team_a' });
     expect(sent.map((x) => x.body).join()).not.toContain('secret detail');
+  });
+
+  it("exception() sends an AppError's message only when its code is internal", () => {
+    const out: string[] = [];
+    const a = createAnalytics({ key: 'phc_test', host: 'https://ph.test', app: 'Test' }, () =>
+      out.push('sent'),
+    );
+    a.exception(new AppError('internal', 'Something went wrong on the server.'), {});
+    a.exception(new AppError('not_found', 'Card "my secret plan" not found.'), {});
+    const bodies = sent.map((x) => JSON.parse(x.body).batch[0].properties.$exception_message);
+    expect(bodies).toEqual(['Something went wrong on the server.', 'Unexpected error']);
+    expect(out).toHaveLength(2);
   });
 
   it('a bad request is not an exception', async () => {

@@ -56,7 +56,7 @@ describe('OAuth', () => {
 
     const decision = await at(
       `/api/oauth/requests/${request}/decision`,
-      json({ approve: true }, { cookie }),
+      json({ approve: true }, { cookie, 'sec-fetch-site': 'same-origin' }),
     );
     const { data } = (await decision.json()) as { data: { redirectTo: string } };
     const code = new URL(data.redirectTo).searchParams.get('code')!;

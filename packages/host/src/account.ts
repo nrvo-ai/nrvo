@@ -23,7 +23,7 @@ import { assertHostConfig, type HostConfig, type HostCtx } from './config.ts';
 import { oauthRoutes } from './oauth.ts';
 import { type AccountRpc, type OpOutcome, outcome } from './router.ts';
 import { bearerFrom } from './rpc.ts';
-import { HOST_IDENTITY_DDL, teamMembers, users } from './schema.ts';
+import { HOST_IDENTITY_DDL, teamMembers, teams, users } from './schema.ts';
 import { actorFromBearer } from './tokens.ts';
 
 export abstract class AccountObjectBase<E = unknown>
@@ -61,7 +61,9 @@ export abstract class AccountObjectBase<E = unknown>
 
   /**
    * Runs in the sign-up transaction after a new user row is inserted (e.g. a personal team).
-   * A throw rolls the sign-up back.
+   * A throw rolls the sign-up back. It runs inside the host transaction, which holds this
+   * object's op queue: never call executeOp or `host.transaction` from it (both wait on that
+   * queue: a deadlock); write through the `db` it is given.
    */
   async onUserCreated(_db: Db, _user: { id: string; email: string; name: string }): Promise<void> {}
 
@@ -80,7 +82,7 @@ export abstract class AccountObjectBase<E = unknown>
     return this.#host;
   }
 
-  /** /auth/*, /oauth/*, /.well-known/oauth-* and /api/oauth/*, forwarded by the Worker. */
+  /** Sign-in, OAuth and the consent API (the Worker's ACCOUNT_PATHS), forwarded by the Worker. */
   override fetch(req: Request): Promise<Response> | Response {
     this.#routes ??= new Hono()
       .route('/', authRoutes(this.host))
@@ -98,13 +100,18 @@ export abstract class AccountObjectBase<E = unknown>
     return bearer ? actorFromBearer(this.db, bearer) : null;
   }
 
-  /** The user's role in the team; a superadmin who is not a member acts as 'admin'. */
+  /**
+   * The user's role in the team; a superadmin who is not a member acts as 'admin' in a team that
+   * exists. No role (null) in a team that does not exist.
+   */
   async roleIn(userId: string, teamId: string): Promise<TeamRole | null> {
     const [row] = await this.db
       .select({ role: teamMembers.role })
       .from(teamMembers)
       .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
     if (row) return row.role;
+    const [team] = await this.db.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId));
+    if (!team) return null;
     const [user] = await this.db
       .select({ isSuperadmin: users.isSuperadmin, status: users.status })
       .from(users)
