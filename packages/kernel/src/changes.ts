@@ -7,7 +7,7 @@
 import type { Column } from 'drizzle-orm';
 import { eq, getTableColumns, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
-import { conflict } from './errors.ts';
+import { conflict, isUniqueViolation } from './errors.ts';
 import { type Ctx, snapshot } from './op.ts';
 import type { ChangeEntity } from './register.ts';
 import { type ChangeRow, changes } from './schema.ts';
@@ -60,12 +60,6 @@ export function changeEntity(entity: ChangeEntity): ChangeEntityDef {
   if (!def) throw new Error(`unregistered change entity ${entity}`);
   return def;
 }
-
-// SQLite reports "UNIQUE constraint failed: table.col" (the Durable Object runtime may wrap it).
-const isUniqueViolation = (e: unknown) =>
-  /UNIQUE constraint failed/.test(
-    `${(e as Error)?.message ?? ''} ${(e as { cause?: Error })?.cause?.message ?? ''}`,
-  );
 
 /**
  * Turn a JSON snapshot back into insertable values: timestamp columns (stored as integers, but
