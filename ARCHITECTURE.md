@@ -171,10 +171,12 @@ and runs it with the kernel's migration runner under an advisory lock. A kernel 
 change therefore regenerates every app's migrations that include it. `packages/documents` owns its
 own migrations. Generated migrations are never edited.
 
-Factory (SQLite Durable Objects) generates migrations for its own tables only, in two sets
+Factory (SQLite Durable Objects) has one migration set per kind of object
 (`workers/factory/drizzle/account` and `drizzle/team`), and each object applies its set when it
-starts. The host's identity tables and the kernel's change log are created from DDL on start; a
-versioned migration path for them is due before their data must be kept.
+starts. The sets include the host's identity tables and the kernel's change log (their schema
+files are in Factory's drizzle config), so a host or kernel schema change regenerates every
+Workers app's sets; objects made by the earlier DDL are upgraded by the host's
+`migrateWithBaseline`.
 
 ## Modules and hosts
 

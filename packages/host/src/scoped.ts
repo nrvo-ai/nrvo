@@ -15,7 +15,6 @@ import {
   createOpQueue,
   type Db,
   executeOp,
-  KERNEL_CHANGES_DDL,
   type ObjectRef,
   type OpName,
   type Surface,
@@ -41,15 +40,17 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
     void ctx.blockConcurrencyWhile(async () => {
       // After construction, so a subclass's migrate() can use its own fields.
       await Promise.resolve();
-      ctx.storage.sql.exec(KERNEL_CHANGES_DDL);
       await this.migrate();
       this.#self = (await ctx.storage.get<ObjectRef>(SELF_KEY)) ?? null;
     });
   }
 
   /**
-   * Create the object's tables (DDL through `this.ctx.storage.sql`, or drizzle's durable-sqlite
-   * `migrate`). Runs before any request reaches the object; a throw fails the object's start.
+   * Create every table of this object: the kernel's `changes` (packages/kernel/src/schema.ts,
+   * which the app's Drizzle config for this object includes) and the app's own, by running the
+   * app's migration set (`migrateWithBaseline` for an app whose objects predate generated
+   * migrations, else drizzle's durable-sqlite `migrate`). Runs before any request reaches the
+   * object; a throw fails the object's start.
    */
   abstract migrate(): void | Promise<void>;
 

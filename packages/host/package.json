@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:generate": "HOST_DB=account drizzle-kit generate && HOST_DB=team drizzle-kit generate"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",
@@ -20,6 +22,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "~0.12.21",
-    "@cloudflare/workers-types": "^4.20260702.1"
+    "@cloudflare/workers-types": "^4.20260702.1",
+    "drizzle-kit": "^0.31.0"
   }
 }

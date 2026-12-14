@@ -16,5 +16,8 @@ in-object realtime bus and the per-object op queue. The Postgres twin is `packag
   `afterCommit`. `createOpQueue` serialises op transactions per object, so an op never calls
   `executeOp` on its own object.
 - **Ids:** `newScopedId(prefix, home)` / `homeOfId(id)` make ids that name their home object.
+- **`changes` comes from `src/schema.ts` through generated migrations:** every Workers app's
+  Drizzle config includes it, so each object's set creates it. A change here regenerates every
+  Workers app's sets and the kernel's test set (`npm run db:generate -w @nrvo/kernel`).
 - A failed op leaves no rows, no change entries and sends no realtime message.
 - Tests: `npm test -w @nrvo/kernel` (Workers pool, no Postgres).

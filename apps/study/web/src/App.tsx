@@ -8,6 +8,8 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  type ConsentCopy,
+  ConsentScreen,
   Input,
   UiProvider,
   UiRoot,
@@ -16,7 +18,6 @@ import { type FormEvent, lazy, type ReactNode, Suspense, useEffect, useState } f
 import { Link, Redirect, Route, Switch, useLocation, useParams } from 'wouter';
 import { studyUi, useSpaceUi } from './adapter.ts';
 import { errorMessage, qk, RpcError, useCapabilities, useOp, useWrite } from './api.ts';
-import { ConsentScreen } from './ConsentScreen.tsx';
 import { ErrorText, LabeledField, LoadError, Loading, Muted, QueryState } from './parts.tsx';
 import { DocumentsScreen } from './screens/documents.tsx';
 import { SpaceHome } from './screens/home.tsx';
@@ -52,7 +53,7 @@ export function App() {
         <Switch>
           <Route path="/" component={SpacesScreen} />
           <Route path="/tokens" component={TokensScreen} />
-          <Route path="/oauth/consent" component={ConsentScreen} />
+          <Route path="/oauth/consent" component={StudyConsent} />
           <Route path="/s/:spaceId" nest>
             <SpaceLayout />
           </Route>
@@ -63,6 +64,21 @@ export function App() {
       </Gate>
     </UiRoot>
   );
+}
+
+/** What an agent connecting over OAuth may do in Study, on the shared consent screen. */
+const STUDY_CONSENT: ConsentCopy = {
+  appName: 'Study',
+  access:
+    'it can read your spaces and documents, propose documents and sources, and write wiki pages. Approving sources and documents, skill approval and exports stay with you in this app.',
+  footer:
+    'Every change it makes is logged under your name and can be undone from a space’s recent changes. Revoke access any time under Connect an agent.',
+};
+
+/** `/oauth/consent`: an agent asks to act as the signed-in user. */
+function StudyConsent() {
+  const me = useOp(qk.me, 'me.get', {});
+  return <ConsentScreen user={me.data?.user ?? null} copy={STUDY_CONSENT} />;
 }
 
 /** Shows the sign-in screen until the session cookie names an active account. */

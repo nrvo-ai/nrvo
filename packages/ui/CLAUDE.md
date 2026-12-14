@@ -14,6 +14,9 @@
 | `./transcript` | `src/transcript`                                                | `SegmentRow`                                                                                                        |
 | `./styles.css` | `src/theme`                                                     | the Tailwind v4 theme, tokens and fonts (`src/assets/fonts`)                                                        |
 
+`.` also exports `src/oauth/consent.tsx`: `ConsentScreen` for `/oauth/consent` (the host's OAuth
+consent API; the app passes its signed-in user and its `ConsentCopy`).
+
 Design system: "Show Ignition" (dark, `si-*` tokens). Read `src/theme/tailwind.css` before adding
 colours or type; use the tokens, never literals.
 

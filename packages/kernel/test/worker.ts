@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
+import { migrate } from 'drizzle-orm/durable-sqlite/migrator';
 import { Bus } from '../src/bus.ts';
 import {
   type Actor,
@@ -11,7 +12,7 @@ import {
   type TeamRole,
 } from '../src/op.ts';
 import type { Db } from '../src/register.ts';
-import { KERNEL_CHANGES_DDL } from '../src/schema.ts';
+import migrations from './drizzle/migrations.js';
 import { ITEMS_DDL } from './ops.ts';
 
 /** One test "space": the kernel's ops run here against its own SQLite storage. */
@@ -25,7 +26,7 @@ export class TestObject extends DurableObject {
     this.db = drizzle(ctx.storage);
     void ctx.blockConcurrencyWhile(async () => {
       ctx.storage.sql.exec(ITEMS_DDL);
-      ctx.storage.sql.exec(KERNEL_CHANGES_DDL);
+      await migrate(this.db, migrations);
     });
   }
 

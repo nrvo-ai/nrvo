@@ -25,7 +25,9 @@ src/mcp.ts, mcpConfig.ts, coerce.ts, rpc.ts       MCP tools per op, configureMcp
 src/config.ts    HostConfig (public URL, sign-in options, naming); assertHostConfig
 src/origin.ts    crossOriginProblem: the same-origin rule for cookie-authenticated writes
 src/github.ts    appJwt: the GitHub App JWT for apps that act as a GitHub App
-src/schema.ts    the host's identity tables and the change-log DDL every object gets
+src/schema.ts    the host's identity tables (Drizzle; apps' account sets generate them)
+src/migrate.ts   migrateWithBaseline: an object's set, marking the baseline on DDL-made objects
+src/testing.ts   (@nrvo/host/testing) the legacy DDL and schemaSnapshot, for upgrade tests only
 test/            vitest in the Workers pool (@cloudflare/vitest-pool-workers), real objects
 ```
 
@@ -53,6 +55,13 @@ test/            vitest in the Workers pool (@cloudflare/vitest-pool-workers), r
   accepted only from the app's own origin (`origin.ts`: `Sec-Fetch-Site` same-origin or none, or
   else `Origin` equal to the public URL's): sibling Workers on open-compute are same-site.
   `/api/rpc` takes `application/json` only (415). Bearer callers are unaffected.
+- **Tables come from generated migrations.** The bases create no tables: each object's
+  `migrate()` runs its app's set, and an app's Drizzle config for its account object includes
+  `packages/host/src/schema.ts` and `packages/kernel/src/schema.ts` (a scoped object's, the
+  kernel's). A change to either schema file regenerates every Workers app's sets and the host's
+  test sets (`npm run db:generate -w @nrvo/host`); never edit a generated migration.
+  `migrateWithBaseline` is only for apps whose objects predate this (Factory): it marks the set's
+  baseline on objects the old DDL made.
 - **Long-polls** cannot carry an `AbortSignal` across RPC: they end at their own deadline.
 - Erasable TypeScript only; relative imports end in `.ts`.
 

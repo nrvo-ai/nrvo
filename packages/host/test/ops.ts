@@ -3,17 +3,12 @@
 
 import { type Ctx, defineOp, type ObjectRef, useOpInputs } from '@nrvo/kernel';
 import { count } from 'drizzle-orm';
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { users } from '../src/schema.ts';
 
-export const notes = sqliteTable('notes', {
-  id: text('id').primaryKey(),
-  body: text('body').notNull(),
-});
+import { notes } from './notes.schema.ts';
 
-export const NOTES_DDL =
-  'CREATE TABLE IF NOT EXISTS notes (id text PRIMARY KEY, body text NOT NULL)';
+export { notes };
 
 const team = z.string().min(1);
 export const inputs = {

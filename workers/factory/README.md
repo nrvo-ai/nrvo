@@ -174,6 +174,16 @@ After a deploy, check each of these (`$URL` as above, `$J` a cookie jar):
     agent during the wait ends it early.
 14. **Duplicate deliveries and an unknown instance:** items 7 and 8 above (open-compute's "already
     exists" and "not found" wording).
+15. **An MCP client signs in with OAuth:** register a client, authorize while signed in (the
+    host sends the browser to `/oauth/consent`), approve through the consent API the page uses,
+    exchange the code and list the MCP tools with the token. It needs `DEV_LOGIN=1`:
+
+    ```bash
+    node workers/factory/scripts/smoke-oauth.mjs --url $URL
+    ```
+
+    Seven lines say PASS (exit 0). Then open the consent page once in a browser (connect any MCP
+    client that signs in, such as a claude.ai connector) and check it shows Factory's text.
 
 ## Register a GitHub App
 
@@ -263,8 +273,14 @@ applied once the claim comes.
 
 ## Agents
 
-An agent connects over MCP at `/mcp` with a personal access token from Setup (`Authorization:
-Bearer <token>`) as the person who runs it, and adds a per-agent key: `orchestrator_register` and `leads_register` return
-one, shown once. `FACTORY_INSTRUCTIONS` in `src/mcp.ts` is what the agent reads. MCP clients that
-sign in with OAuth do not work yet: the host's OAuth server sends people to a consent screen
-(`/oauth/consent`) that Factory does not have.
+An agent connects over MCP at `/mcp` as the person who runs it, in one of two ways:
+
+- **OAuth**, for MCP clients that sign in (a claude.ai connector, for example): the client finds
+  the host's OAuth server through `/.well-known/oauth-protected-resource/mcp`, the person signs in
+  and approves it on `/oauth/consent` (the shared consent screen from `@nrvo/ui`), and the client
+  gets a token. To cut a client off, remove the connection in that client (Setup lists personal
+  access tokens only).
+- **A personal access token** from Setup (`Authorization: Bearer <token>`).
+
+Either way it adds a per-agent key: `orchestrator_register` and `leads_register` return one,
+shown once. `FACTORY_INSTRUCTIONS` in `src/mcp.ts` is what the agent reads.

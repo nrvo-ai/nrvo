@@ -2,9 +2,9 @@
 // teams live in the account object and are owned by the host, not here. Scope ids in a change
 // (session, show, team) are plain ids: there are no cross-object foreign keys.
 //
-// Tables are created from DDL on start: an object runs KERNEL_CHANGES_DDL on construction, and it
-// must match `changes` below. A versioned migration path is due before any data must be kept
-// (plan 2).
+// Tables come from migrations generated from this file: each Workers app's Drizzle config includes
+// it, so every Durable Object's migration set creates `changes`. Change it here, then regenerate
+// every Workers app's sets (and the kernel's test set: `npm run db:generate -w @nrvo/kernel`).
 
 import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
@@ -60,37 +60,3 @@ export const changes = sqliteTable(
 );
 
 export type ChangeRow = typeof changes.$inferSelect;
-
-/** Creates `changes` (idempotent). Run with `ctx.storage.sql.exec` in the object's constructor. */
-export const KERNEL_CHANGES_DDL = `
-CREATE TABLE IF NOT EXISTS changes (
-  id text PRIMARY KEY NOT NULL,
-  at integer NOT NULL,
-  seq integer NOT NULL,
-  actor_id text,
-  via text NOT NULL,
-  client_name text,
-  token_id text,
-  op text NOT NULL,
-  entity text NOT NULL,
-  entity_id text NOT NULL,
-  kind text NOT NULL,
-  summary text NOT NULL,
-  session_id text,
-  show_id text,
-  team_id text,
-  before text,
-  after text,
-  reverted_at integer,
-  revert_of text,
-  group_id text,
-  CONSTRAINT changes_scope CHECK (show_id is not null or team_id is not null)
-);
-CREATE INDEX IF NOT EXISTS changes_at ON changes (at, seq);
-CREATE INDEX IF NOT EXISTS changes_session ON changes (session_id, at, seq);
-CREATE INDEX IF NOT EXISTS changes_show ON changes (show_id, at, seq);
-CREATE INDEX IF NOT EXISTS changes_team ON changes (team_id, at, seq);
-CREATE INDEX IF NOT EXISTS changes_entity ON changes (entity, entity_id, at, seq);
-CREATE INDEX IF NOT EXISTS changes_entity_id ON changes (entity_id, at, seq);
-CREATE INDEX IF NOT EXISTS changes_group ON changes (group_id);
-`;

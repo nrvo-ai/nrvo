@@ -2,9 +2,9 @@
 // invites, OAuth clients and requests, and agent tokens. Columns as in `@nrvo/kernel-pg`'s schema,
 // on SQLite: timestamps are integers (Unix ms, read as Dates), booleans integers, JSON text.
 //
-// Tables are created from DDL on start: the account object runs HOST_IDENTITY_DDL on
-// construction, and it must match the tables below (test/schema.test.ts compares them through
-// PRAGMA table_info). A versioned migration path is due before any data must be kept (plan 2).
+// Tables come from migrations generated from this file: each Workers app's Drizzle config for its
+// account object includes it. Change it here, then regenerate every Workers app's account set and
+// the host's test sets (`npm run db:generate -w @nrvo/host`).
 
 import { sql } from 'drizzle-orm';
 import {
@@ -18,7 +18,7 @@ import {
 
 /** Unix time in milliseconds, read as a Date. */
 const ms = (name: string) => integer(name, { mode: 'timestamp_ms' });
-/** Set by the app on insert (the DDL has no default). */
+/** Set by the app on insert (the column has no default). */
 const now = (name: string) =>
   ms(name)
     .notNull()
@@ -167,95 +167,3 @@ export const hostTables = {
 };
 
 export type UserRow = typeof users.$inferSelect;
-
-/** Creates the tables above (idempotent). Run with `ctx.storage.sql.exec` in the constructor. */
-export const HOST_IDENTITY_DDL = `
-CREATE TABLE IF NOT EXISTS users (
-  id text PRIMARY KEY NOT NULL,
-  email text NOT NULL UNIQUE,
-  google_sub text UNIQUE,
-  name text NOT NULL DEFAULT '',
-  picture_url text,
-  status text NOT NULL DEFAULT 'pending',
-  is_superadmin integer NOT NULL DEFAULT false,
-  created_at integer NOT NULL,
-  last_login_at integer
-);
-CREATE TABLE IF NOT EXISTS auth_sessions (
-  id_hash text PRIMARY KEY NOT NULL,
-  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  created_at integer NOT NULL,
-  expires_at integer NOT NULL,
-  user_agent text
-);
-CREATE INDEX IF NOT EXISTS auth_sessions_user ON auth_sessions (user_id);
-CREATE TABLE IF NOT EXISTS teams (
-  id text PRIMARY KEY NOT NULL,
-  name text NOT NULL,
-  created_at integer NOT NULL
-);
-CREATE TABLE IF NOT EXISTS team_members (
-  team_id text NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
-  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  role text NOT NULL,
-  joined_at integer NOT NULL,
-  PRIMARY KEY (team_id, user_id)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS team_one_owner ON team_members (team_id) WHERE role = 'owner';
-CREATE INDEX IF NOT EXISTS team_members_user ON team_members (user_id);
-CREATE TABLE IF NOT EXISTS team_invites (
-  team_id text NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
-  email text NOT NULL,
-  role text NOT NULL,
-  invited_by text REFERENCES users(id) ON DELETE SET NULL,
-  invited_at integer NOT NULL,
-  PRIMARY KEY (team_id, email)
-);
-CREATE INDEX IF NOT EXISTS team_invites_email ON team_invites (email);
-CREATE TABLE IF NOT EXISTS oauth_clients (
-  id text PRIMARY KEY NOT NULL,
-  name text NOT NULL,
-  redirect_uris text NOT NULL,
-  metadata text NOT NULL DEFAULT '{}',
-  created_at integer NOT NULL
-);
-CREATE TABLE IF NOT EXISTS oauth_requests (
-  id text PRIMARY KEY NOT NULL,
-  client_id text NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
-  redirect_uri text NOT NULL,
-  code_challenge text NOT NULL,
-  state text,
-  scope text NOT NULL DEFAULT '',
-  resource text,
-  created_at integer NOT NULL,
-  expires_at integer NOT NULL
-);
-CREATE TABLE IF NOT EXISTS oauth_codes (
-  code_hash text PRIMARY KEY NOT NULL,
-  client_id text NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
-  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  redirect_uri text NOT NULL,
-  code_challenge text NOT NULL,
-  scope text NOT NULL DEFAULT '',
-  resource text,
-  expires_at integer NOT NULL,
-  used_at integer
-);
-CREATE TABLE IF NOT EXISTS api_tokens (
-  id text PRIMARY KEY NOT NULL,
-  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind text NOT NULL,
-  name text NOT NULL,
-  client_id text REFERENCES oauth_clients(id) ON DELETE CASCADE,
-  grant_id text,
-  token_hash text NOT NULL UNIQUE,
-  prefix text NOT NULL,
-  scope text NOT NULL DEFAULT '',
-  created_at integer NOT NULL,
-  last_used_at integer,
-  expires_at integer,
-  revoked_at integer
-);
-CREATE INDEX IF NOT EXISTS api_tokens_user ON api_tokens (user_id);
-CREATE INDEX IF NOT EXISTS api_tokens_grant ON api_tokens (grant_id);
-`;

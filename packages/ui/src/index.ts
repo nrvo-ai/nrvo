@@ -3,6 +3,7 @@
 export * from './lib/citationUrl';
 export * from './lib/store';
 export * from './lib/utils';
+export * from './oauth/consent';
 export * from './primitives/alert';
 export * from './primitives/alert-dialog';
 export * from './primitives/avatar';
