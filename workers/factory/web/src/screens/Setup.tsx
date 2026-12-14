@@ -42,6 +42,8 @@ const INSTALL_ERRORS: Record<string, string> = {
   not_admin: 'Only an administrator of the GitHub account can connect its installation.',
   claimed: 'This installation already belongs to another team.',
   github: 'GitHub could not be reached to check the installation. Try again in a moment.',
+  none_to_connect:
+    'No installation you administer is waiting to be connected. Install the GitHub App first.',
 };
 
 export function Setup() {
@@ -49,6 +51,8 @@ export function Setup() {
   const params = new URLSearchParams(useSearch());
   const error = params.get('error');
   const installed = params.get('installed');
+  // Several installations could be connected: the accounts to choose from (GitHub logins).
+  const choose = (params.get('choose') ?? '').split(',').filter(Boolean);
   return (
     <div className="flex max-w-3xl flex-col gap-8">
       <ScreenHeader
@@ -74,7 +78,7 @@ export function Setup() {
           </AlertDescription>
         </Alert>
       )}
-      <GitHubSection />
+      <GitHubSection choose={choose} />
       <OrchestratorSection />
       <MembersSection />
       <TokensSection />
@@ -82,17 +86,21 @@ export function Setup() {
   );
 }
 
-function GitHubSection() {
+function GitHubSection({ choose }: { choose: string[] }) {
   const { team } = useTeam();
   const installs = useOp(qk.installations(team.id), 'installations.list', { teamId: team.id });
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<unknown>(null);
-  const install = async () => {
+  /** Off to GitHub: install the App, or sign in to connect an installation (of `accountLogin`). */
+  const go = async (way: 'install' | 'connect', accountLogin?: string) => {
     setStarting(true);
     setStartError(null);
     try {
-      const { installUrl } = await rpc('installations.start', { teamId: team.id });
-      location.assign(installUrl);
+      const url =
+        way === 'install'
+          ? (await rpc('installations.start', { teamId: team.id })).installUrl
+          : (await rpc('installations.connect', { teamId: team.id, accountLogin })).connectUrl;
+      location.assign(url);
     } catch (e) {
       setStartError(e);
       setStarting(false);
@@ -106,14 +114,36 @@ function GitHubSection() {
       </Muted>
       {canManage(team) ? (
         <div className="flex flex-col items-start gap-2">
-          <Button onClick={install} disabled={starting}>
-            {starting ? 'Opening GitHub…' : 'Install the GitHub App'}
-          </Button>
+          {choose.length > 0 && (
+            <Alert role="status">
+              <AlertTitle>Choose the account to connect</AlertTitle>
+              <AlertDescription>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {choose.map((login) => (
+                    <Button
+                      key={login}
+                      variant="outline"
+                      onClick={() => go('connect', login)}
+                      disabled={starting}
+                    >
+                      Connect {login}
+                    </Button>
+                  ))}
+                </div>
+              </AlertDescription>
+            </Alert>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => go('install')} disabled={starting}>
+              {starting ? 'Opening GitHub…' : 'Install the GitHub App'}
+            </Button>
+            <Button variant="outline" onClick={() => go('connect')} disabled={starting}>
+              Connect an existing installation
+            </Button>
+          </div>
           <ErrorText error={startError} />
           <p className="text-sm text-si-dim">
-            Already installed on that account? GitHub then opens the installation’s settings and
-            never sends you back, so it can’t be connected from there: uninstall the App on GitHub,
-            then install it again from here.
+            Already installed on that account? Choose Connect an existing installation.
           </p>
         </div>
       ) : (

@@ -202,10 +202,11 @@ own): Settings, Developer settings, GitHub Apps, New GitHub App.
   authorization (OAuth) during installation**: GitHub then sends the installer back (to the
   Callback URL) with a one-time code, and Factory uses it to confirm that this GitHub user can
   administer the installation. The redirect must still carry Factory's `state` parameter: the
-  claim is refused without it. Only a new installation comes back here: when the App is already
-  installed on the account, Install opens that installation's settings on GitHub and Save never
-  returns (not even with **Redirect on update**), so to claim it, uninstall the App and install it
-  again from Setup.
+  claim is refused without it. Only a new installation comes back from the install page: when the
+  App is already installed on the account, Install opens that installation's settings on GitHub
+  and Save never returns. For that case Setup has **Connect an existing installation**: GitHub
+  sign-in only, back to the same Callback URL, where Factory claims an installation of the App
+  that the person administers and no team has claimed.
 - **Repository permissions**: Contents read and write, Pull requests read and write, Issues read
   and write, Checks read, Metadata read. **Organization permissions**: Members read (the claim
   confirms an organization admin; the event apply asks whether a private member is one).
@@ -227,6 +228,11 @@ a repeated `X-GitHub-Delivery` is answered 200 and applied once.
    same browser. It checks the code with GitHub, then attaches the installation to the team that
    started it. A different signed-in person, an expired state or a non-admin on GitHub gets a
    refusal on the Setup screen, and nothing is attached.
+4. Already installed on the account (GitHub never returns from an existing installation's
+   settings)? Choose **Connect an existing installation** instead. GitHub asks you to sign in (at
+   once, if you did before) and returns you to the same route, which finds the App's
+   installations you administer that no team has claimed: one is attached; with several, Setup
+   asks which account; with none, it says so.
 
 A delivery for an installation no team has claimed yet waits (its Workflow, up to 7 days) and is
 applied once the claim comes.
