@@ -15,8 +15,9 @@ browser / agent ──► Worker (router: auth, OAuth, MCP, /api/rpc, assets)
 - **Authorization.** The router reads the caller's role in the space's team (from the index) on
   every call; owners and admins manage, members write. Missing access answers `not_found`.
 - **Creating a space** is two steps: the index row (in the account's transaction: the code's
-  uniqueness holds even under a race), then the space object, started after the commit. The space
-  object enqueues `space.indexed`; its delivery marks the index row initialized. A failed start
+  uniqueness holds even under a race), then the space object, started after the commit; once it
+  answers, the account marks the row initialized before the create answers. The space object
+  also enqueues `space.indexed`, which redelivers the same record until it lands. A failed start
   leaves an uninitialized row that the same create finishes.
 - **The index's copy of a space** is what `spaces.list` returns; the space object sends a fresh
   copy on every change (outbox, delivered after the op and retried with backoff), so a list read

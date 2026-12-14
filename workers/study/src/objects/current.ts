@@ -6,11 +6,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Db, ObjectRef, TeamRole } from '@nrvo/kernel';
 import type { Env } from '../env.ts';
+import type { SpaceRecord } from '../schema/space.ts';
 
 /** Faults a test turns on in one object (never set outside tests). */
 export interface TestFaults {
   /** The next start of a new space's object fails (spaces.create answers unavailable). */
   failNextSpaceInit?: boolean;
+  /** The next report of a space to the account's index (upsertSpaceIndex) fails. */
+  failNextIndexUpsert?: boolean;
 }
 
 export interface CurrentObject {
@@ -21,6 +24,8 @@ export interface CurrentObject {
   /** The object's ref (null: the account object). */
   self: ObjectRef | null;
   faults?: TestFaults;
+  /** In the account object: record a started space in the index (AccountObject.upsertSpaceIndex). */
+  indexSpace?: (space: SpaceRecord) => Promise<void>;
 }
 
 const current = new AsyncLocalStorage<CurrentObject>();

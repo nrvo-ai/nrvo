@@ -101,6 +101,21 @@ describe('spaces', () => {
     expect(codes.sort()).toEqual(['DUP', 'RACE']);
   });
 
+  it('a create whose index report failed still holds its code', async () => {
+    const ana = await signUp('ana@study.test');
+    const bo = await signUp('bo@study.test');
+    const teamId = await sharedTeam(ana, [[bo, 'member']], 'team_hold');
+    // The new space's first report to the index (its outbox delivery) fails.
+    await runInDurableObject(account(), (obj) => {
+      obj.faults.failNextIndexUpsert = true;
+    });
+    const first = await call(ana, 'spaces.create', { teamId, name: 'First', code: 'HOLD' });
+    expect(await codeOf(call(bo, 'spaces.create', { teamId, name: 'Other', code: 'HOLD' }))).toBe(
+      'conflict',
+    );
+    expect(await call(bo, 'spaces.list', { teamId })).toEqual([{ ...first, access: 'write' }]);
+  });
+
   it("another team's space is not found", async () => {
     const ana = await signUp('ana@study.test');
     const bo = await signUp('bo@study.test');

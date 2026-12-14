@@ -38,8 +38,10 @@ scripts/        smoke.mjs (deployed checks), postgres-catalog.mjs (the parity sn
 - **The space object reports to the index through the outbox** (`space.indexed` at creation,
   `space.updated` on every settings or proposal change), never by writing the account's tables.
 - **spaces.create** runs in the account: it writes the index row (uninitialized), then starts the
-  space object (`SpaceObject.init`, a required after-commit task). A failed start answers
-  `unavailable`; the same create again finishes it. Uninitialized rows are never listed.
+  space object (`SpaceObject.init`, a required after-commit task) and marks the row initialized
+  itself before answering (the space's `space.indexed` report is the durable redelivery). A
+  failed start answers `unavailable`; the same create again finishes it. Uninitialized rows are
+  never listed.
 - Trust decisions are human: `spaces.update` and the other web-only ops never get `'mcp'`.
 - Schema changes: edit `src/schema/account.ts` or `src/schema/space.ts`, then `npm run
   db:generate -w @nrvo/study-worker`. Never edit generated migrations. The sets also create the

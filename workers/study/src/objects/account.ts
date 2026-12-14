@@ -49,7 +49,14 @@ export class AccountObject extends AccountObjectBase<Env> {
 
   /** Account ops run with this object's env at hand (currentObject). */
   override runOp(name: string, input: unknown, actor: Actor, surface: Surface): Promise<OpOutcome> {
-    const o = { env: this.env, db: this.db, role: null, self: null, faults: this.faults };
+    const o = {
+      env: this.env,
+      db: this.db,
+      role: null,
+      self: null,
+      faults: this.faults,
+      indexSpace: (space: SpaceRecord) => this.upsertSpaceIndex(space),
+    };
     return withCurrentObject(o, () => super.runOp(name, input, actor, surface));
   }
 
@@ -67,6 +74,10 @@ export class AccountObject extends AccountObjectBase<Env> {
    * marks the index row initialized and stores the space's latest record. Idempotent.
    */
   async upsertSpaceIndex(space: SpaceRecord): Promise<void> {
+    if (this.faults.failNextIndexUpsert) {
+      this.faults.failNextIndexUpsert = false;
+      throw new Error('test fault: the index is unavailable');
+    }
     await this.host.transaction(async () => {
       const set = { name: space.name, code: space.code, kind: space.kind, space };
       await this.db

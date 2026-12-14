@@ -130,9 +130,10 @@ defineOp({
         .values({ id, teamId, name: input.name, code, kind: input.kind, initialized: false });
     starting.add(id);
 
-    // After the index row commits: start the space's object (idempotent). It reports back
-    // through its outbox, which marks the row initialized before this call answers.
-    const { env, faults } = currentObject();
+    // After the index row commits: start the space's object (idempotent), then mark the row
+    // initialized here before answering, so the code is held from then on whatever happens to
+    // the space's own report (its outbox, which redelivers until it lands).
+    const { env, faults, indexSpace } = currentObject();
     const space = { id, teamId, name: input.name, kind: input.kind, code };
     const out = {} as Space;
     ctx.afterCommit(
@@ -148,6 +149,7 @@ defineOp({
             role,
           )) as unknown as OpOutcome;
           if (!started.ok) throw new Error(started.error.message);
+          await indexSpace!(started.data as SpaceRecord);
           Object.assign(out, toSpace(started.data as SpaceRecord, accessOf(role)!));
         } catch (e) {
           console.warn(`spaces.create: starting space ${id} failed: ${(e as Error).message}`);
