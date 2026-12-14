@@ -77,6 +77,8 @@ apps/autologger/      AutoLogger: server, web, contract, Companion module, impor
 apps/study/           Study: server and web (apps/study/CLAUDE.md, apps/study/docs/)
 workers/factory/      Factory: a Worker on open-compute (Durable Objects, Workflows) and its web app (workers/factory/CLAUDE.md,
                       workers/factory/ARCHITECTURE.md)
+workers/study/        Study on Workers: its own ops, MCP and OAuth so far, serving apps/study/web
+                      (workers/study/CLAUDE.md, workers/study/ARCHITECTURE.md)
 apps/stt/             speech-to-text service (Python, GPU; own image and CI job); contract in
                       docs/developers/transcripts-v2.md
 plugins/              Claude Code plugins: autologger, study, nrvo-dev (docs/developers/plugins.md)

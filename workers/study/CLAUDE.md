@@ -1,0 +1,49 @@
+# workers/study — working notes for agents
+
+Study on Workers: the same app as Postgres Study (`apps/study`), moving to open-compute in steps.
+This Worker runs Study's own ops (me, teams, tokens, spaces, changes, jobs), MCP and OAuth, and
+serves the Study web app (`apps/study/web`). Documents, the wiki and recordings are not ported
+yet (plans 2a-3, 2a-4, 2b): `/api/capabilities` reports `ported`, and the web app hides them.
+Design: `docs/superpowers/specs/2026-12-14-plan-2a-study-on-workers-design.md`.
+
+## Layout
+
+```
+src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config cloudflare.config.ts)
+  index.ts        entry: the host's router, /api/capabilities; exports the objects
+  env.ts          the Worker env (bindings, settings, secrets) and the host config
+  router.ts       routerEnv: a space's team comes from the account's index (teamOfSpace)
+  kernel.ts       Register/Names augmentation; op inputs from @nrvo/study-server/contract
+  mcp.ts          Study's MCP name and instructions (verbatim from Postgres Study)
+  objects/        AccountObject (identity, personal teams, the index of spaces), SpaceObject (one
+                  space: its row, jobs, change log, outbox); stubs.ts, current.ts
+  schema/         account.ts and space.ts: Study's SQLite tables on each side
+  scopes.ts       requireTeam (account side), requireSpace (space side)
+  ops/            Study's own ops; index.ts registers them
+drizzle/        account/ and space/: one migration set per kind of object
+scripts/        smoke.mjs (deployed checks), postgres-catalog.mjs (the parity snapshot)
+```
+
+## Rules
+
+- **Same ops as Postgres Study:** names, inputs, outputs, descriptions, surfaces, authorization
+  and trust rules. Inputs come from `@nrvo/study-server/contract` (its only allowed import from
+  `apps/study`; biome enforces it); descriptions are copied verbatim from
+  `apps/study/server/src/ops/study.ts`. `src/catalog.test.ts` checks them against
+  `src/__snapshots__/postgres-catalog.json` (`node scripts/postgres-catalog.mjs` rewrites it).
+- **Never import another Worker** or `@nrvo/kernel-pg` / `@nrvo/host-node`.
+- **A space lives in its own object;** the account object keeps the index of spaces (team, code,
+  the space's latest record). The router reads a space's team from the index; an id it does not
+  know answers `not_found`. A code is unique per team in the index.
+- **The space object reports to the index through the outbox** (`space.indexed` at creation,
+  `space.updated` on every settings or proposal change), never by writing the account's tables.
+- **spaces.create** runs in the account: it writes the index row (uninitialized), then starts the
+  space object (`SpaceObject.init`, a required after-commit task). A failed start answers
+  `unavailable`; the same create again finishes it. Uninitialized rows are never listed.
+- Trust decisions are human: `spaces.update` and the other web-only ops never get `'mcp'`.
+- Schema changes: edit `src/schema/account.ts` or `src/schema/space.ts`, then `npm run
+  db:generate -w @nrvo/study-worker`. Never edit generated migrations. The sets also create the
+  host's identity tables, the kernel's change log and the host's outbox.
+- Tests run in the Workers pool (`npm test -w @nrvo/study-worker`), on fresh objects per test.
+
+Run and deploy: `README.md`. Design notes: `ARCHITECTURE.md`.

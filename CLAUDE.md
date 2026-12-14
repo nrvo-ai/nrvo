@@ -4,8 +4,8 @@ Nrvo is a kernel for building agent-native apps; this monorepo holds the platfor
 built on it. Read ARCHITECTURE.md first. Shared code is in `packages/` (`@nrvo/*`: `kernel` and `host` for Workers on open-compute,
 `kernel-pg` and `host-node` (the Postgres platform AutoLogger and Study run on until they move),
 ui and the knowledge, transcripts, media and documents modules). Each app lives in one folder
-with its own `CLAUDE.md`: AutoLogger in `apps/autologger/`, Study in `apps/study/`, Factory in
-`workers/factory/`, the stt service in `apps/stt/`. Read the `CLAUDE.md` of the app or package you change. The rules that keep
+with its own `CLAUDE.md`: AutoLogger in `apps/autologger/`, Study in `apps/study/` (moving to
+`workers/study/`, which runs its ported parts on Workers), Factory in `workers/factory/`, the stt service in `apps/stt/`. Read the `CLAUDE.md` of the app or package you change. The rules that keep
 this codebase clean:
 
 - **New behaviour is an op in the registry.** Define it (`defineOp`) in the app's or module's ops
@@ -58,7 +58,7 @@ this codebase clean:
   the app through `UiProvider`. A change there ships to every app, so keep each app's screens
   identical unless the change is meant for them.
 - Tests: ops-level tests against real Postgres, next to the code they test (AutoLogger's in
-  `apps/autologger/server/src/test`). Workers code (`kernel`, `host`, `workers/factory`) is tested
+  `apps/autologger/server/src/test`). Workers code (`kernel`, `host`, `workers/factory`, `workers/study`) is tested
   in the Workers pool of vitest and needs no Postgres. Keep them lean.
 - `apps/stt` is the Python speech-to-text service (its own `CLAUDE.md`, pyproject and CI job;
   not an npm workspace). Apps talk to it only through the contract in
