@@ -33,9 +33,23 @@ export const CLAIM_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000;
  */
 export const CLAIM_POLL_MS = 60 * 60 * 1000;
 
-/** A `waitForEvent` that ran out of time (the runtime's WorkflowTimeoutError). */
-export const isWaitTimeout = (e: unknown) =>
-  (e as Error)?.name === 'WorkflowTimeoutError' || /timed out/i.test(String((e as Error)?.message));
+/**
+ * Whether `e` is a `waitForEvent` that ran out of time. Each runtime throws its own shape:
+ * - open-compute: `new Error('WORKFLOW_EVENT_TIMEOUT')` (name `Error`; open-compute's
+ *   packages/runtime/src/workflows/runner.ts, the failed-reply branch, via `workflowError` in
+ *   workflows/codec.ts);
+ * - Cloudflare and the vitest pool (miniflare): a `WorkflowTimeoutError`, "Execution timed out
+ *   after <n>ms".
+ * Any other error is not a timeout.
+ */
+export function isWaitTimeout(e: unknown): boolean {
+  const { name, message } = (e ?? {}) as { name?: unknown; message?: unknown };
+  return (
+    message === 'WORKFLOW_EVENT_TIMEOUT' ||
+    name === 'WorkflowTimeoutError' ||
+    /timed out/i.test(String(message ?? ''))
+  );
+}
 
 /**
  * Wait for installation `installationId` to be claimed; its team, or null when the delivery

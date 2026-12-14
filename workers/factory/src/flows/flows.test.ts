@@ -33,7 +33,7 @@ import {
   setAccountSetting,
   signUp,
 } from '../test/helpers.ts';
-import { CLAIM_TIMEOUT_MS, githubEventSteps, type Steps } from './github-event.ts';
+import { CLAIM_TIMEOUT_MS, githubEventSteps, isWaitTimeout, type Steps } from './github-event.ts';
 
 const SECRET = 'whsec_test';
 let gh: FakeGitHub;
@@ -265,18 +265,21 @@ describe('GitHub Workflows', () => {
 
   it('a claim after the 7-day cap finds the event forgotten', async () => {
     const { actor, teamId } = await teamOf('too-late@x.io');
-    // Delivered almost 7 days ago and never claimed: the waits run out at the cap.
+    // Never claimed: the first wait runs out, and the look-up after it finds the 7 days over (its
+    // clock reading is set past the cap), so no wait depends on real time.
     const body = JSON.stringify(fx('issues'));
     expect(await account().recordDelivery('late-1', 'issues', body, '42')).toBe(true);
-    await inAccount((db) =>
-      db
-        .update(webhookDeliveries)
-        .set({ receivedAt: new Date(Date.now() - CLAIM_TIMEOUT_MS + 2000) })
-        .where(eq(webhookDeliveries.id, 'late-1')),
+    const [row] = await inAccount((db) =>
+      db.select().from(webhookDeliveries).where(eq(webhookDeliveries.id, 'late-1')),
     );
+    const receivedAt = row!.receivedAt;
     await using flow = await introspectWorkflowInstance(env.GITHUB_EVENT_FLOW, 'late-1');
     await flow.modify(async (m) => {
       await m.forceEventTimeout({ name: 'claimed 1' });
+      await m.mockStepResult(
+        { name: 'claim check 1' },
+        { teamId: null, now: receivedAt.getTime() + CLAIM_TIMEOUT_MS },
+      );
     });
     await env.GITHUB_EVENT_FLOW.create({ id: 'late-1', params: { deliveryId: 'late-1' } });
     await flow.waitForStatus('complete');
@@ -320,5 +323,31 @@ describe('GitHub Workflows', () => {
     expect(await inAccount((db) => db.select().from(claimWaiters))).toMatchObject([
       { instanceId: 'werr-1' },
     ]);
+  });
+
+  describe('isWaitTimeout', () => {
+    it("accepts open-compute's WORKFLOW_EVENT_TIMEOUT", () => {
+      // As open-compute's runner throws it (workflowError in workflows/codec.ts).
+      const e = new Error('WORKFLOW_EVENT_TIMEOUT');
+      e.stack = 'Error: WORKFLOW_EVENT_TIMEOUT';
+      expect(isWaitTimeout(e)).toBe(true);
+    });
+
+    it("accepts Cloudflare's and miniflare's WorkflowTimeoutError", () => {
+      const e = new Error('Execution timed out after 3600000ms');
+      e.name = 'WorkflowTimeoutError';
+      expect(isWaitTimeout(e)).toBe(true);
+      // Its name may not survive serialization; the message still says so.
+      expect(isWaitTimeout(new Error('Execution timed out after 5ms'))).toBe(true);
+      expect(isWaitTimeout({ name: 'WorkflowTimeoutError', message: '' })).toBe(true);
+    });
+
+    it('takes no other error for a timeout', () => {
+      expect(isWaitTimeout(new Error('engine unavailable'))).toBe(false);
+      expect(isWaitTimeout(new Error('WORKFLOW_STEP_TIMEOUT'))).toBe(false);
+      expect(isWaitTimeout(new Error('WORKFLOW_RUNTIME_UNAVAILABLE'))).toBe(false);
+      expect(isWaitTimeout(undefined)).toBe(false);
+      expect(isWaitTimeout('boom')).toBe(false);
+    });
   });
 });
