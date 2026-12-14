@@ -2,10 +2,9 @@
 // swap in the fake. Installation and user tokens live only inside one call: never stored, never
 // logged, and never part of an error message (errors carry status codes, not response bodies).
 
-import { readFileSync } from 'node:fs';
-import { appJwt } from '@nrvo/host-node';
-import { badRequest, unavailable } from '@nrvo/kernel-pg';
-import { env, githubConfigured } from '../env.ts';
+import { appJwt } from '@nrvo/host';
+import { badRequest, unavailable } from '@nrvo/kernel';
+import { type Env, githubConfigured, type Settings, settings } from '../env.ts';
 
 export interface PullSnapshot {
   number: number;
@@ -66,7 +65,7 @@ export interface GitHubApi {
 }
 
 const NOT_SET_UP =
-  'This server has no GitHub App configured (the operator sets GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_PATH, GITHUB_WEBHOOK_SECRET and GITHUB_APP_SLUG).';
+  'This server has no GitHub App configured (the operator sets GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET and GITHUB_APP_SLUG).';
 const OAUTH_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const LIST_PAGE_LIMIT = 10;
 
@@ -77,18 +76,17 @@ interface Result {
 }
 
 export function createGitHubApi(
-  cfg: typeof env.github,
+  cfg: Settings['github'],
   fetchImpl: typeof fetch = fetch,
 ): GitHubApi {
   function appKey(): string {
-    try {
-      return readFileSync(cfg.privateKeyPath!, 'utf8');
-    } catch (e) {
-      console.error('github app: cannot read the private key', e);
+    if (!cfg.privateKey) {
+      console.error('github app: no private key (GITHUB_APP_PRIVATE_KEY)');
       throw unavailable(
         'The GitHub App is not configured correctly on this server (see the server log).',
       );
     }
+    return cfg.privateKey;
   }
 
   async function send(
@@ -360,16 +358,18 @@ export function createGitHubApi(
   return api;
 }
 
-let current: GitHubApi | null = null;
+// An injected API (tests): configuration only, no credentials or connections.
+let injected: GitHubApi | null = null;
 
 /** Inject an API (tests, or a server wired differently). */
 export function useGitHub(api: GitHubApi): void {
-  current = api;
+  injected = api;
 }
 
-export function github(): GitHubApi {
-  if (current) return current;
-  if (!githubConfigured()) throw unavailable(NOT_SET_UP);
-  current = createGitHubApi(env.github);
-  return current;
+/** The GitHub API for the Worker env `env` (its settings); the injected one if any. */
+export function github(env: Env): GitHubApi {
+  if (injected) return injected;
+  const s = settings(env);
+  if (!githubConfigured(s)) throw unavailable(NOT_SET_UP);
+  return createGitHubApi(s.github);
 }

@@ -1,37 +1,33 @@
 // Claiming a GitHub App installation: the start op, the setup redirect and the checks between.
+// Installations and install round trips live in the account object; repos and the claim's
+// change in the team object.
 
-import { createAuthSession } from '@nrvo/host-node';
-import { badRequest, changes, teamMembers, unavailable } from '@nrvo/kernel-pg';
+import { env } from 'cloudflare:test';
+import { teamMembers } from '@nrvo/host';
+import { badRequest, changes, unavailable } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db, sqlClient } from './db.ts';
-import { env } from './env.ts';
-import './app.ts'; // configures the host (sign-up hooks)
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGitHub } from './github/api.ts';
 import { type FakeGitHub, fakeGitHub } from './github/fake.ts';
 import { handleGitHubSetup } from './github/setup.ts';
-import './ops/index.ts';
 import { installations, installStates, repos } from './schema.ts';
-import { call, codeOf, resetDb, signUp } from './test/helpers.ts';
+import {
+  call,
+  codeOf,
+  cookieOf,
+  idIn,
+  inAccount,
+  inTeam,
+  setAccountSetting,
+  signUp,
+} from './test/helpers.ts';
 
 let gh: FakeGitHub;
-const cookieOf = async (actor: { user: { id: string } }) =>
-  `factory_session=${await createAuthSession(actor.user.id)}`;
-
-beforeAll(async () => {
-  env.github.appSlug = 'factory-test';
-  await resetDb();
-});
 
 beforeEach(async () => {
   gh = fakeGitHub();
   useGitHub(gh);
-  await db.delete(installations);
-  await db.delete(installStates);
-});
-
-afterAll(async () => {
-  await sqlClient.end();
+  await setAccountSetting('GITHUB_APP_SLUG', 'factory-test');
 });
 
 async function teamOf(email: string) {
@@ -52,8 +48,8 @@ async function start(actor: Awaited<ReturnType<typeof signUp>>, teamId: string, 
 }
 
 /** GitHub's redirect, as seen by a browser signed in as `who` (or by nobody). */
-const setup = async (url: string, who?: { user: { id: string } }) =>
-  handleGitHubSetup(new Request(url, { headers: who ? { cookie: await cookieOf(who) } : {} }));
+const setup = async (url: string, who?: Awaited<ReturnType<typeof signUp>>) =>
+  handleGitHubSetup(new Request(url, { headers: who ? { cookie: await cookieOf(who) } : {} }), env);
 const where = (r: Response) => r.headers.get('location');
 
 describe('installations', () => {
@@ -70,29 +66,41 @@ describe('installations', () => {
     const res = await setup(url, actor);
     expect(res.status).toBe(302);
     expect(where(res)).toBe('/setup?installed=42');
-    const [row] = await db.select().from(installations).where(eq(installations.id, '42'));
+    const [row] = await inAccount((db) =>
+      db.select().from(installations).where(eq(installations.id, '42')),
+    );
     expect(row).toMatchObject({ teamId, accountLogin: 'acme', claimedBy: actor.user.id });
     expect(await call(actor, 'repos.list', { teamId })).toEqual([
-      { id: '7', installationId: '42', fullName: 'acme/web' },
+      { id: expect.stringMatching(/^repo_team\./), installationId: '42', fullName: 'acme/web' },
     ]);
     expect(await call(actor, 'installations.list', { teamId })).toHaveLength(1);
-    const logged = await db.select().from(changes).where(eq(changes.entityId, '42'));
+    const logged = await inTeam(teamId, (db) =>
+      db.select().from(changes).where(eq(changes.entityId, '42')),
+    );
     expect(logged).toMatchObject([{ actorId: actor.user.id, via: 'web', teamId }]);
   });
 
   it('claims an installation the webhook already stored unclaimed, and replaces a recreated repo', async () => {
     const { actor, teamId } = await teamOf('webhook-first@x.io');
-    await db
-      .insert(installations)
-      .values({ id: '42', teamId: null, accountLogin: 'acme', accountType: 'Organization' });
-    await db.insert(repos).values({ id: 'old', installationId: '42', fullName: 'acme/web' });
+    await inAccount((db) =>
+      db
+        .insert(installations)
+        .values({ id: '42', teamId: null, accountLogin: 'acme', accountType: 'Organization' }),
+    );
+    const old = idIn(teamId, 'repo');
+    await inTeam(teamId, (db) =>
+      db
+        .insert(repos)
+        .values({ id: old, githubId: 'old', installationId: '42', fullName: 'acme/web' }),
+    );
     gh.userToken = 'tok';
     gh.admins.add('tok:42');
     gh.installationRepos.set('42', [{ id: 'new', fullName: 'acme/web' }]);
     expect(where(await setup((await start(actor, teamId)).url, actor))).toBe('/setup?installed=42');
-    expect((await call(actor, 'repos.list', { teamId })).map((r: { id: string }) => r.id)).toEqual([
-      'new',
-    ]);
+    const ids = (await call(actor, 'repos.list', { teamId })).map((r: { id: string }) => r.id);
+    // Repo ids are scoped: the recreated repo is a new row, the old one is gone.
+    expect(ids).toHaveLength(1);
+    expect(ids[0]).not.toBe(old);
   });
 
   it('refuses a non-admin', async () => {
@@ -100,8 +108,10 @@ describe('installations', () => {
     gh.installationRepos.set('42', [{ id: '7', fullName: 'acme/web' }]);
     const res = await setup((await start(actor, teamId)).url, actor);
     expect(where(res)).toBe('/setup?error=not_admin');
-    expect(await db.select().from(installations)).toEqual([]);
-    expect(await db.select().from(repos).where(eq(repos.installationId, '42'))).toEqual([]);
+    expect(await inAccount((db) => db.select().from(installations))).toEqual([]);
+    expect(
+      await inTeam(teamId, (db) => db.select().from(repos).where(eq(repos.installationId, '42'))),
+    ).toEqual([]);
   });
 
   it('refuses an expired or reused state', async () => {
@@ -113,10 +123,12 @@ describe('installations', () => {
     expect(where(await setup(url, actor))).toBe('/setup?error=expired');
 
     const again = await start(actor, teamId);
-    await db
-      .update(installStates)
-      .set({ expiresAt: new Date(Date.now() - 1000) })
-      .where(eq(installStates.state, again.state));
+    await inAccount((db) =>
+      db
+        .update(installStates)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(installStates.state, again.state)),
+    );
     expect(where(await setup(again.url, actor))).toBe('/setup?error=expired');
     expect(
       where(await setup('http://x/github/setup?installation_id=42&code=c&state=nope', actor)),
@@ -135,7 +147,9 @@ describe('installations', () => {
     expect(where(await setup((await start(b.actor, b.teamId)).url, b.actor))).toBe(
       '/setup?error=claimed',
     );
-    const [row] = await db.select().from(installations).where(eq(installations.id, '42'));
+    const [row] = await inAccount((db) =>
+      db.select().from(installations).where(eq(installations.id, '42')),
+    );
     expect(row!.teamId).toBe(a.teamId);
   });
 
@@ -157,8 +171,8 @@ describe('installations', () => {
     gh.userToken = 'tok';
     gh.admins.add('tok:42');
     const nothing = async () => {
-      expect(await db.select().from(installations)).toEqual([]);
-      expect(await db.select().from(installStates)).toEqual([]);
+      expect(await inAccount((db) => db.select().from(installations))).toEqual([]);
+      expect(await inAccount((db) => db.select().from(installStates))).toEqual([]);
     };
     // The victim follows a link carrying a's state: a different user's session.
     expect(where(await setup((await start(a.actor, a.teamId)).url, stranger.actor))).toBe(
@@ -171,14 +185,15 @@ describe('installations', () => {
     // The installer, demoted to member meanwhile.
     const owner = await teamOf('demoted-owner@x.io');
     const member = await signUp('demoted@x.io');
-    await db
-      .insert(teamMembers)
-      .values({ teamId: owner.teamId, userId: member.user.id, role: 'admin' });
+    await inAccount((db) =>
+      db
+        .insert(teamMembers)
+        .values({ teamId: owner.teamId, userId: member.user.id, role: 'admin' }),
+    );
     const { url } = await start(member, owner.teamId);
-    await db
-      .update(teamMembers)
-      .set({ role: 'member' })
-      .where(eq(teamMembers.userId, member.user.id));
+    await inAccount((db) =>
+      db.update(teamMembers).set({ role: 'member' }).where(eq(teamMembers.userId, member.user.id)),
+    );
     expect(where(await setup(url, member))).toBe('/setup?error=signin');
     await nothing();
   });
@@ -203,17 +218,13 @@ describe('installations', () => {
       throw unavailable('down');
     };
     expect(where(await setup((await start(actor, teamId)).url, actor))).toBe('/setup?error=github');
-    expect(await db.select().from(installations)).toEqual([]);
+    expect(await inAccount((db) => db.select().from(installations))).toEqual([]);
     log.mockRestore();
   });
 
   it('refuses to start without a configured app slug', async () => {
     const { actor, teamId } = await teamOf('noslug@x.io');
-    env.github.appSlug = null;
-    try {
-      expect(await codeOf(call(actor, 'installations.start', { teamId }))).toBe('unavailable');
-    } finally {
-      env.github.appSlug = 'factory-test';
-    }
+    await setAccountSetting('GITHUB_APP_SLUG', null);
+    expect(await codeOf(call(actor, 'installations.start', { teamId }))).toBe('unavailable');
   });
 });

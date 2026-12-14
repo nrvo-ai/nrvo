@@ -9,7 +9,9 @@ agent factory. Design: the spec "Factory: the board service and GitHub App" (202
 src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config cloudflare.config.ts)
   index.ts        entry: the host's router; exports the objects and Workflows
   env.ts          the Worker env (bindings, settings, secrets) and the host config
-  objects/        AccountObject (identity, personal teams, installations), TeamObject (a team's data)
+  objects/        AccountObject (identity, personal teams, installations), TeamObject (a team's data);
+                  stubs.ts (RPC stubs), current.ts (the object an op's `prepare` runs in)
+  scopes.ts       team and card scopes on the caller's `ctx.role`; team ops' homes (teamRef, teamHomeOf)
   kernel.ts       Register/Names augmentation, op input schemas
   schema/         account.ts and team.ts: Factory's SQLite tables on each side
   contract.ts     op inputs/outputs (web-safe; exported as @nrvo/factory/contract)

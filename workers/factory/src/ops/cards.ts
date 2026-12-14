@@ -1,27 +1,38 @@
 // Cards, the agent-facing half: listing, reading, the orchestrator's claim and the lane moves
-// agents may make. People create and decide cards in the web app (later tasks).
+// agents may make; people create cards and set lanes from the board. Every card op runs in its
+// team's object: homed by the teamId it takes, or by the card id (a scoped id naming the team).
 
-import type { Ctx } from '@nrvo/kernel-pg';
 import {
   badRequest,
+  type Ctx,
   conflict,
   defineOp,
-  newId,
+  newScopedId,
   notFound,
+  type ScopeCtx,
   scopeTopic,
   snapshot,
-} from '@nrvo/kernel-pg';
+} from '@nrvo/kernel';
 import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { preparing, requireLead, requireOrchestrator } from '../agents.ts';
+import { preparing, requireLead, requireOrchestrator, teamInstallations } from '../agents.ts';
 import type { BoardCard, CardDetail, CardLane, CardSummary } from '../contract.ts';
 import { github } from '../github/api.ts';
+import { currentObject } from '../objects/current.ts';
 import { cards, issueLinks, leads, messages, orchestrators, pulls, repos } from '../schema.ts';
-import { type CardRow, requireCard, requireTeam, teamOfRepo } from '../scopes.ts';
+import {
+  type CardRow,
+  repoOfTeam,
+  requireCard,
+  requireTeam,
+  type TeamInstallation,
+  teamHomeOf,
+  teamRef,
+} from '../scopes.ts';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 /** Held cards (an outsider's request) stay out of agents' sight until a person approves them. */
-const hiddenFromAgents = (ctx: Ctx, card: CardRow) => card.held && ctx.actor.via === 'mcp';
+const hiddenFromAgents = (ctx: ScopeCtx, card: CardRow) => card.held && ctx.actor.via === 'mcp';
 
 const summary = (c: CardRow, repoFullName: string): CardSummary => ({
   id: c.id,
@@ -125,6 +136,7 @@ defineOp({
     'A team’s cards (teamId from teams_list), newest change first, each with its lead label, pull request and when its oldest unanswered message arrived; `lanes` narrows to those lanes (requested, starting, building, in_review, merged, blocked, closed).',
   kind: 'read',
   surfaces: ['web', 'mcp'],
+  home: ({ teamId }) => teamRef(teamId),
   async run(ctx, { teamId, lanes }) {
     await requireTeam(ctx, teamId, 'read');
     const waiting = ctx.db
@@ -163,8 +175,8 @@ defineOp({
         leadLabel: r.leadLabel,
         leadLastSeenAt: iso(r.leadLastSeenAt),
         prNumber: r.leadPr ?? (r.card.source === 'pr' ? r.card.sourceNumber : null),
-        // A raw aggregate may come back as text from the driver.
-        waitingSince: r.waitingSince ? new Date(r.waitingSince).toISOString() : null,
+        // A raw aggregate comes back as the stored integer (ms), not a Date.
+        waitingSince: r.waitingSince != null ? new Date(r.waitingSince).toISOString() : null,
       }),
     );
   },
@@ -176,6 +188,7 @@ defineOp({
     'One card (cardId from cards_list) with its lead, pull request, linked issues and message counts by state.',
   kind: 'read',
   surfaces: ['web', 'mcp'],
+  home: ({ cardId }) => teamHomeOf(cardId),
   async run(ctx, { cardId }) {
     const card = await requireCard(ctx, cardId, 'read');
     if (hiddenFromAgents(ctx, card)) throw notFound('Card');
@@ -189,6 +202,7 @@ defineOp({
     'Orchestrator: take a requested card (cardId from cards_list) and start working it; the card moves to starting. Also re-claims a starting card with no lead whose orchestrator was retired (a stranded card). Answers conflict when another claim won.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
+  home: ({ cardId }) => teamHomeOf(cardId),
   async run(ctx, { orchestratorId, key, cardId }) {
     const orchestrator = await requireOrchestrator(ctx, orchestratorId, key);
     const before = await requireCard(ctx, cardId, 'write');
@@ -249,6 +263,7 @@ defineOp({
     'Move a card between lanes as an agent (orchestrator or lead key): building <-> in_review, either to blocked (reason required), blocked back to where it was, starting to blocked. Merging and closing follow GitHub.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
+  home: ({ cardId }) => teamHomeOf(cardId),
   async run(ctx, { agent, cardId, lane, reason }) {
     let card: CardRow;
     if ('leadId' in agent) {
@@ -286,6 +301,7 @@ defineOp({
     'A team owner or admin moves a card to another lane from the board (out of blocked, back to requested, closed). Requeueing a card a lead still works needs the lead retired first.',
   kind: 'write',
   surfaces: ['web'],
+  home: ({ cardId }) => teamHomeOf(cardId),
   async run(ctx, { cardId, lane, reason }) {
     const card = await requireCard(ctx, cardId, 'manage');
     if (lane === 'requested' && card.leadId)
@@ -324,7 +340,7 @@ defineOp({
       const [msg] = await ctx.db
         .insert(messages)
         .values({
-          id: newId('msg'),
+          id: newScopedId('msg', teamRef(after.teamId)),
           teamId: after.teamId,
           target: 'orchestrator',
           cardId: after.id,
@@ -361,9 +377,9 @@ defineOp({
 const BOARD_FOOTER = '\n\n— opened from the Factory board';
 
 /** The repo a team may open issues in: it belongs to an installation the team claimed. */
-async function teamRepo(database: Ctx['db'], teamId: string, repoId: string) {
+async function teamRepo(database: Ctx['db'], installs: TeamInstallation[], repoId: string) {
   const [repo] = await database.select().from(repos).where(eq(repos.id, repoId));
-  if (!repo || (await teamOfRepo(database, repoId)) !== teamId) throw notFound('Repository');
+  if (!repo || !repoOfTeam(installs, repo)) throw notFound('Repository');
   return repo;
 }
 
@@ -373,20 +389,23 @@ defineOp({
     'A person opens a new card from the board: a GitHub issue is created in the repository and the card waits in requested for the orchestrator.',
   kind: 'write',
   surfaces: ['web'],
+  home: ({ teamId }) => teamRef(teamId),
   async prepare(actor, { teamId, repoId, title, body }) {
     const scope = preparing(actor);
     await requireTeam(scope, teamId, 'write');
-    const repo = await teamRepo(scope.db, teamId, repoId);
-    const issue = await github().createIssue(repo.installationId, repo.fullName, {
-      title,
-      body: `${body}${BOARD_FOOTER}`,
-    });
-    return { issue };
+    const installs = await teamInstallations(teamId);
+    const repo = await teamRepo(scope.db, installs, repoId);
+    const issue = await github(currentObject().env).createIssue(
+      repo.installationId,
+      repo.fullName,
+      { title, body: `${body}${BOARD_FOOTER}` },
+    );
+    return { issue, installs };
   },
-  async run(ctx, { teamId, repoId, title, body }, { issue }) {
+  async run(ctx, { teamId, repoId, title, body }, { issue, installs }) {
     await requireTeam(ctx, teamId, 'write');
-    const repo = await teamRepo(ctx.db, teamId, repoId);
-    const id = newId('card');
+    const repo = await teamRepo(ctx.db, installs, repoId);
+    const id = newScopedId('card', teamRef(teamId));
     const [card] = await ctx.db
       .insert(cards)
       .values({
@@ -414,7 +433,7 @@ defineOp({
     const [msg] = await ctx.db
       .insert(messages)
       .values({
-        id: newId('msg'),
+        id: newScopedId('msg', teamRef(teamId)),
         teamId,
         target: 'orchestrator',
         cardId: id,

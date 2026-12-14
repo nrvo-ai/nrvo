@@ -1,38 +1,31 @@
-// Factory's server against real Postgres (its own migration set, never AutoLogger's database).
+// Factory's Worker: health, migrations, the MCP catalog and instructions, capabilities.
 
-import { mcpTools } from '@nrvo/host-node';
-import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApp } from './app.ts';
-import { db, sqlClient } from './db.ts';
-import { env, githubConfigured } from './env.ts';
+import { runInDurableObject, SELF } from 'cloudflare:test';
+import { mcpTools } from '@nrvo/host';
+import { describe, expect, it } from 'vitest';
+import { type Env, githubConfigured, settings } from './env.ts';
 import { FACTORY_INSTRUCTIONS } from './mcp.ts';
 import './ops/index.ts';
-import { resetDb } from './test/helpers.ts';
-
-beforeAll(async () => {
-  await resetDb();
-});
-
-afterAll(async () => {
-  await sqlClient.end();
-});
+import { teamObject } from './test/helpers.ts';
 
 describe('scaffold', () => {
   it('serves /healthz and applies its migrations', async () => {
-    const res = await createApp().request('/healthz');
+    const res = await SELF.fetch('http://localhost/healthz');
     expect(await res.json()).toEqual({ ok: true });
-    const [row] = await db.execute(sql`select to_regnamespace('factory') is not null as ok`);
-    expect(row).toMatchObject({ ok: true });
+    const rows = await runInDurableObject(teamObject('team_scaffold'), (_obj, state) =>
+      state.storage.sql
+        .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cards'")
+        .toArray(),
+    );
+    expect(rows).toEqual([{ name: 'cards' }]);
   });
 });
 
 describe('MCP', () => {
   it('the MCP catalog has the agent ops and no human-only ones', () => {
     const names = mcpTools().tools.map((t) => t.name);
+    // inbox_wait and inbox_ack join the catalog with the inbox's port (Task 8, PORTING.md).
     for (const n of [
-      'inbox_wait',
-      'inbox_ack',
       'cards_claim',
       'cards_move',
       'leads_register',
@@ -78,7 +71,6 @@ describe('MCP', () => {
       'closed',
     ])
       expect(FACTORY_INSTRUCTIONS).toContain(lane);
-    expect(mcpTools().tools.find((t) => t.name === 'inbox_wait')).toBeTruthy();
   });
 
   it('instructions match the plugin on merged, closed and stopped leads', () => {
@@ -99,22 +91,19 @@ describe('MCP', () => {
   });
 
   it('/api/capabilities reports github, appSlug and publicUrl', async () => {
-    const res = await createApp().request('/api/capabilities');
+    const res = await SELF.fetch('http://localhost/api/capabilities');
     const { data } = (await res.json()) as { data: Record<string, unknown> };
     expect(data).toMatchObject({ github: expect.any(Boolean), appSlug: null });
     expect(typeof data.publicUrl).toBe('string');
   });
 
   it('GitHub counts as configured only with its app slug', () => {
-    const saved = { ...env.github };
-    try {
-      Object.assign(env.github, { appId: '1', privateKeyPath: '/k.pem', webhookSecret: 's' });
-      env.github.appSlug = null;
-      expect(githubConfigured()).toBe(false);
-      env.github.appSlug = 'factory';
-      expect(githubConfigured()).toBe(true);
-    } finally {
-      Object.assign(env.github, saved);
-    }
+    const github = {
+      GITHUB_APP_ID: '1',
+      GITHUB_APP_PRIVATE_KEY: 'pem',
+      GITHUB_WEBHOOK_SECRET: 's',
+    } as Partial<Env> as Env;
+    expect(githubConfigured(settings(github))).toBe(false);
+    expect(githubConfigured(settings({ ...github, GITHUB_APP_SLUG: 'factory' }))).toBe(true);
   });
 });

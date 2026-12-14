@@ -1,6 +1,6 @@
 // A GitHubApi for tests: records every call and returns deterministic values. Tests only.
 
-import { unavailable } from '@nrvo/kernel-pg';
+import { unavailable } from '@nrvo/kernel';
 import type { GitHubApi, PullSnapshot } from './api.ts';
 
 export type FakeGitHub = GitHubApi & {

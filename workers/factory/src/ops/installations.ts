@@ -1,11 +1,16 @@
 // Installations and repos, the web half: an admin starts the GitHub App install for a team (the
 // claim itself completes in github/setup.ts) and the team's members see what is connected.
+// Installations and install round trips live in the account object, so installations.start and
+// installations.list are account ops (no home); repos live in the team object.
 
-import { defineOp, newSecret, unavailable } from '@nrvo/kernel-pg';
-import { eq } from 'drizzle-orm';
-import { env } from '../env.ts';
+import { defineOp, newSecret, unavailable } from '@nrvo/kernel';
+import { asc, eq, inArray } from 'drizzle-orm';
+import { preparing, teamInstallations } from '../agents.ts';
+import { settings } from '../env.ts';
+import { currentObject } from '../objects/current.ts';
 import { installations, installStates, repos } from '../schema.ts';
-import { requireTeam } from '../scopes.ts';
+import { requireTeam as requireTeamHere, teamRef } from '../scopes.ts';
+import { requireTeam } from './account.ts';
 
 const STATE_TTL_MS = 15 * 60 * 1000;
 
@@ -15,10 +20,12 @@ defineOp({
     'Web: begin installing the GitHub App for a team (admin). Returns the GitHub URL to send the installer to; the install is claimed when GitHub redirects back.',
   kind: 'write',
   surfaces: ['web'],
-  async run(ctx, { teamId }) {
+  async prepare() {
+    return settings(currentObject().env).github.appSlug;
+  },
+  async run(ctx, { teamId }, appSlug) {
     await requireTeam(ctx, teamId, 'manage');
-    if (!env.github.appSlug)
-      throw unavailable('This server has no GitHub App configured (GITHUB_APP_SLUG).');
+    if (!appSlug) throw unavailable('This server has no GitHub App configured (GITHUB_APP_SLUG).');
     const state = newSecret('fis');
     await ctx.db.insert(installStates).values({
       state,
@@ -26,7 +33,7 @@ defineOp({
       userId: ctx.actor.user.id,
       expiresAt: new Date(Date.now() + STATE_TTL_MS),
     });
-    const slug = encodeURIComponent(env.github.appSlug);
+    const slug = encodeURIComponent(appSlug);
     return { installUrl: `https://github.com/apps/${slug}/installations/new?state=${state}` };
   },
 });
@@ -54,14 +61,18 @@ defineOp({
   description: 'Web: the repositories of a team’s installations.',
   kind: 'read',
   surfaces: ['web'],
-  async run(ctx, { teamId }) {
-    await requireTeam(ctx, teamId, 'read');
-    const rows = await ctx.db
+  home: ({ teamId }) => teamRef(teamId),
+  async prepare(actor, { teamId }) {
+    await requireTeamHere(preparing(actor), teamId, 'read');
+    return (await teamInstallations(teamId)).map((i) => i.id);
+  },
+  async run(ctx, { teamId }, installationIds) {
+    await requireTeamHere(ctx, teamId, 'read');
+    if (!installationIds.length) return [];
+    return ctx.db
       .select({ id: repos.id, installationId: repos.installationId, fullName: repos.fullName })
       .from(repos)
-      .innerJoin(installations, eq(installations.id, repos.installationId))
-      .where(eq(installations.teamId, teamId))
-      .orderBy(repos.fullName);
-    return rows;
+      .where(inArray(repos.installationId, installationIds))
+      .orderBy(asc(repos.fullName));
   },
 });

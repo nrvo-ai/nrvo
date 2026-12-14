@@ -2,6 +2,11 @@
 // to the Worker yet are listed in PORTING.md and imported here as they are.
 import '../kernel.ts'; // gives the kernel Factory's op input schemas before any op registers
 import './account.ts';
+import './changes.ts';
+import './orchestrators.ts';
+import './cards.ts';
+import './installations.ts';
+import './leads.ts';
 import { type ChangeRow, type Ctx, conflict, registerChangeEntity } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
 import { cards, installations, leads, messages } from '../schema.ts';
@@ -36,7 +41,8 @@ registerChangeEntity('lead', {
   },
 } as never);
 // Removing an installation would cascade to its repos, cards and messages, and unclaiming it is a
-// GitHub-side act: never undone here.
+// GitHub-side act: never undone here. (Its changes are in the team's log; its row is in the
+// account object, which this never touches.)
 registerChangeEntity('installation', {
   table: installations,
   revert: async () => {

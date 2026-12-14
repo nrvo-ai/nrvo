@@ -1,19 +1,18 @@
-// Factory's change-log ops, split from account.ts and still on the Postgres platform: the
-// change log of team data lives in each team object now. Ported in Task 7 (PORTING.md).
+// Factory's change-log ops. A team's changes live in its team object's change log, so both are
+// team ops: changes.list is homed by its teamId, changes.revert by the change id (a scoped id
+// naming the team; an unscoped id has no home and answers not_found).
 
-import {
-  cancelsNewer,
-  changes,
-  conflict,
-  defineOp,
-  notFound,
-  revertChange,
-  users,
-} from '@nrvo/kernel-pg';
+import { cancelsNewer, changes, conflict, defineOp, notFound, revertChange } from '@nrvo/kernel';
 import { and, desc, eq, isNull, not, sql } from 'drizzle-orm';
-import { requireTeam } from '../scopes.ts';
+import { preparing } from '../agents.ts';
+import { currentObject } from '../objects/current.ts';
+import { accountObject } from '../objects/stubs.ts';
+import { requireTeam, teamHomeOf, teamRef } from '../scopes.ts';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
+
+/** Newest first; ties in one millisecond keep record and commit order. */
+const newestFirst = [desc(changes.at), desc(changes.seq), desc(sql`rowid`)];
 
 defineOp({
   name: 'changes.list',
@@ -21,16 +20,29 @@ defineOp({
     'Recent changes in a team (newest first): who made each (person or agent), what changed and whether it was undone.',
   kind: 'read',
   surfaces: ['web'],
-  async run(ctx, input) {
+  home: ({ teamId }) => teamRef(teamId),
+  // People's names live in the account object: read them before the transaction.
+  async prepare(actor, input) {
+    const scope = preparing(actor);
+    await requireTeam(scope, input.teamId, 'write');
+    const rows = await scope.db
+      .select({ actorId: changes.actorId })
+      .from(changes)
+      .where(eq(changes.teamId, input.teamId))
+      .orderBy(...newestFirst)
+      .limit(input.limit);
+    const ids = [...new Set(rows.flatMap((r) => (r.actorId ? [r.actorId] : [])))];
+    return accountObject(currentObject().env).userNames(ids);
+  },
+  async run(ctx, input, names) {
     await requireTeam(ctx, input.teamId, 'write');
     const rows = await ctx.db
-      .select({ c: changes, actorName: users.name })
+      .select()
       .from(changes)
-      .leftJoin(users, eq(users.id, changes.actorId))
       .where(eq(changes.teamId, input.teamId))
-      .orderBy(desc(changes.at))
+      .orderBy(...newestFirst)
       .limit(input.limit);
-    return rows.map(({ c, actorName }) => ({
+    return rows.map((c) => ({
       id: c.id,
       at: c.at.toISOString(),
       op: c.op,
@@ -40,7 +52,7 @@ defineOp({
       summary: c.summary,
       via: c.via,
       clientName: c.clientName,
-      actorName,
+      actorName: c.actorId ? (names[c.actorId] ?? null) : null,
       revertedAt: iso(c.revertedAt),
     }));
   },
@@ -52,6 +64,7 @@ defineOp({
     'Undo one change of a team (changeId from changes_list): restores what it changed. Only the latest change of an item can be undone (conflict otherwise); changes GitHub or the service made need an owner or admin, and lead, installation and orchestrator changes cannot be undone. The undo is itself a change.',
   kind: 'write',
   surfaces: ['web'],
+  home: ({ changeId }) => teamHomeOf(changeId),
   async run(ctx, input) {
     const [c] = await ctx.db.select().from(changes).where(eq(changes.id, input.changeId));
     if (!c?.teamId) throw notFound('Change');
@@ -67,11 +80,10 @@ defineOp({
           eq(changes.entity, c.entity),
           eq(changes.entityId, c.entityId),
           isNull(changes.revertedAt),
-          // Compare in SQL: `c.at` as a JS Date has lost its microseconds.
-          not(cancelsNewer(sql`(select at from kernel.changes where id = ${c.id})`)),
+          not(cancelsNewer(sql`(select at from ${changes} where id = ${c.id})`)),
         ),
       )
-      .orderBy(desc(changes.at))
+      .orderBy(...newestFirst)
       .limit(1);
     if (latest?.id !== c.id)
       throw conflict('This item changed again since; undo the newer change first.');

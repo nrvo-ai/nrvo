@@ -1,18 +1,18 @@
 // Orchestrators: the one agent per team that picks up requested cards. Registering issues its key
-// (shown once) and retires the team's previous orchestrator.
+// (shown once) and retires the team's previous orchestrator. They run in the team's object.
 
 import {
   conflict,
   defineOp,
-  newId,
+  newScopedId,
   registerChangeEntity,
   scopeTopic,
   snapshot,
-} from '@nrvo/kernel-pg';
+} from '@nrvo/kernel';
 import { desc } from 'drizzle-orm';
 import { activeOrchestrators, newAgentKey, requireOrchestrator } from '../agents.ts';
 import { orchestrators } from '../schema.ts';
-import { requireTeam } from '../scopes.ts';
+import { requireTeam, teamHomeOf, teamRef } from '../scopes.ts';
 
 // The log keeps no key hash, and undo must not bring a retired key back to life.
 registerChangeEntity('orchestrator', {
@@ -34,6 +34,7 @@ defineOp({
     'Register this machine as the team’s orchestrator (teamId from teams_list). Returns orchestratorId and a key, shown once: keep it and send both on every orchestrator call. Replaces the team’s previous orchestrator, which stops working.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
+  home: ({ teamId }) => teamRef(teamId),
   async run(ctx, { teamId, host }) {
     await requireTeam(ctx, teamId, 'write');
     const now = new Date();
@@ -43,7 +44,7 @@ defineOp({
       .where(activeOrchestrators(teamId))
       .returning();
     const { key, hash } = newAgentKey();
-    const id = newId('orc');
+    const id = newScopedId('orc', teamRef(teamId));
     const [row] = await ctx.db
       .insert(orchestrators)
       .values({ id, teamId, userId: ctx.actor.user.id, keyHash: hash, host, lastSeenAt: now })
@@ -80,6 +81,7 @@ defineOp({
     'Tell the service this orchestrator is alive (orchestratorId and key from orchestrator_register). Answers not found once a newer orchestrator replaced it.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
+  home: ({ orchestratorId }) => teamHomeOf(orchestratorId),
   async run(ctx, { orchestratorId, key }) {
     await requireOrchestrator(ctx, orchestratorId, key);
     return { ok: true as const };
@@ -92,6 +94,7 @@ defineOp({
     'Web: the team’s active orchestrator (its host and last call), or null when none is registered.',
   kind: 'read',
   surfaces: ['web'],
+  home: ({ teamId }) => teamRef(teamId),
   async run(ctx, { teamId }) {
     await requireTeam(ctx, teamId, 'read');
     const [row] = await ctx.db

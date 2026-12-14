@@ -1,18 +1,22 @@
 // Leads: the per-feature agents. An orchestrator registers one against a card it claimed; the lead
 // attaches its draft PR, asks for repo-scoped GitHub tokens and leaves once the card is done.
-// People retire a lead from the board (leads.remove).
+// People retire a lead from the board (leads.remove). Leads live in their team's object: lead ops
+// are homed by the card or lead id they take (scoped ids naming the team). GitHub calls happen in
+// `prepare`, with the team's installations from the account object; `run` checks again against
+// what `prepare` read.
 
 import {
   badRequest,
   type Ctx,
   conflict,
   defineOp,
-  newId,
+  newScopedId,
   notFound,
+  type ScopeCtx,
   scopeTopic,
   snapshot,
-} from '@nrvo/kernel-pg';
-import { and, eq, isNull, ne, sql } from 'drizzle-orm';
+} from '@nrvo/kernel';
+import { and, eq, isNull, ne } from 'drizzle-orm';
 import {
   type LeadRow,
   newAgentKey,
@@ -20,13 +24,23 @@ import {
   type RepoRow,
   requireLead,
   requireOrchestrator,
+  teamInstallations,
 } from '../agents.ts';
 import { DEFAULT_PERMISSIONS, github } from '../github/api.ts';
+import { currentObject } from '../objects/current.ts';
 import { cards, issueLinks, leads, messages, repos } from '../schema.ts';
-import { type CardRow, repoIsLive, requireCard, requireTeam } from '../scopes.ts';
+import {
+  type CardRow,
+  repoIsLive,
+  requireCard,
+  requireTeam,
+  type TeamInstallation,
+  teamHomeOf,
+  teamRef,
+} from '../scopes.ts';
 
 const FEATURE = /^[a-z0-9][a-z0-9-]{0,40}$/;
-type Scope = Pick<Ctx, 'actor' | 'db'>;
+type Scope = ScopeCtx & { preparing?: true };
 type LeadAgent = { leadId: string; key: string };
 
 /** The lead without its key hash: what the change log keeps. */
@@ -37,15 +51,15 @@ const publicLead = (row: LeadRow) => {
 
 /** Agents never touch a held card; a lead that is not active (parked) is gone to its caller. */
 async function activeLead(ctx: Scope, agent: LeadAgent) {
-  const found = await requireLead(ctx as Ctx, agent.leadId, agent.key);
+  const found = await requireLead(ctx, agent.leadId, agent.key);
   if (found.lead.state !== 'active' || found.card.held) throw notFound('Lead');
   return found;
 }
 
 /** An active lead whose repo its team still holds through a live installation (token, PR). */
-async function workingLead(ctx: Scope, agent: LeadAgent) {
+async function workingLead(ctx: Scope, installs: TeamInstallation[], agent: LeadAgent) {
   const found = await activeLead(ctx, agent);
-  if (!(await repoIsLive(ctx.db, found.repo.id, found.lead.teamId))) throw notFound('Lead');
+  if (!repoIsLive(installs, found.repo)) throw notFound('Lead');
   return found;
 }
 
@@ -89,6 +103,7 @@ const labelOf = (feature: string) => `lead:${feature}`;
 
 async function registerContext(
   ctx: Scope,
+  installs: TeamInstallation[],
   input: {
     orchestrator: { orchestratorId: string; key: string };
     cardId: string;
@@ -99,7 +114,7 @@ async function registerContext(
   if (!FEATURE.test(input.feature))
     throw badRequest('The feature must be lowercase letters, digits and dashes (at most 41).');
   const orchestrator = await requireOrchestrator(
-    ctx as Ctx,
+    ctx,
     input.orchestrator.orchestratorId,
     input.orchestrator.key,
   );
@@ -111,7 +126,7 @@ async function registerContext(
   if (input.prNumber != null && (card.source !== 'pr' || card.sourceNumber !== input.prNumber))
     throw badRequest('Adopting a pull request needs the card that is that pull request.');
   const [repo] = await ctx.db.select().from(repos).where(eq(repos.id, card.repoId));
-  if (!repo || !(await repoIsLive(ctx.db, repo.id, card.teamId))) throw notFound('Repository');
+  if (!repo || !repoIsLive(installs, repo)) throw notFound('Repository');
   return { orchestrator, card, repo };
 }
 
@@ -121,21 +136,22 @@ defineOp({
     'Orchestrator: register the lead agent for a card it claimed (cardId, lane starting). feature names the work (lowercase, digits, dashes) and becomes the GitHub label lead:<feature>. With prNumber the lead adopts that existing pull request (the card must be that pull request). Returns leadId and a key, shown once: the lead sends both on every lead call.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
+  home: ({ cardId }) => teamHomeOf(cardId),
   async prepare(actor, input) {
-    const { repo } = await registerContext(preparing(actor), input);
+    const installs = await teamInstallations(teamHomeOf(input.cardId).id);
+    const { repo } = await registerContext(preparing(actor), installs, input);
     const label = labelOf(input.feature);
-    await github().ensureLabel(repo.installationId, repo.fullName, label);
+    const gh = github(currentObject().env);
+    await gh.ensureLabel(repo.installationId, repo.fullName, label);
     if (input.prNumber != null)
-      await github().addLabels(repo.installationId, repo.fullName, input.prNumber, [label]);
-    return null;
+      await gh.addLabels(repo.installationId, repo.fullName, input.prNumber, [label]);
+    return installs;
   },
-  async run(ctx, input) {
-    const { orchestrator, card, repo } = await registerContext(ctx, input);
+  async run(ctx, input, installs) {
+    const { orchestrator, card, repo } = await registerContext(ctx, installs, input);
     const label = labelOf(input.feature);
-    // One registration per label and repo at a time.
-    await ctx.db.execute(
-      sql`select pg_advisory_xact_lock(hashtext(${`lead:${repo.id}:${label}`}))`,
-    );
+    // One registration per label and repo at a time: the team object runs one op transaction at
+    // a time, so the check below and the insert cannot interleave with another registration.
     const [taken] = await ctx.db
       .select({ id: leads.id })
       .from(leads)
@@ -143,7 +159,7 @@ defineOp({
       .where(and(eq(cards.repoId, repo.id), eq(leads.label, label), ne(leads.state, 'retired')));
     if (taken) throw conflict(`The label ${label} is already in use in ${repo.fullName}.`);
     const { key, hash } = newAgentKey();
-    const id = newId('lead');
+    const id = newScopedId('lead', teamRef(card.teamId));
     const now = new Date();
     const [lead] = await ctx.db
       .insert(leads)
@@ -194,8 +210,8 @@ defineOp({
   },
 });
 
-async function attachContext(ctx: Scope, lead: LeadAgent) {
-  const found = await workingLead(ctx, lead);
+async function attachContext(ctx: Scope, installs: TeamInstallation[], lead: LeadAgent) {
+  const found = await workingLead(ctx, installs, lead);
   if (found.card.lane !== 'starting')
     throw badRequest('A pull request attaches while the card is starting.');
   return found;
@@ -207,13 +223,17 @@ defineOp({
     'Lead: attach the draft pull request (prNumber) to the card; the card moves from starting to building and the PR gets the lead label.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
+  home: ({ lead }) => teamHomeOf(lead.leadId),
   async prepare(actor, { lead, prNumber }) {
-    const { lead: row, repo } = await attachContext(preparing(actor), lead);
-    await github().addLabels(repo.installationId, repo.fullName, prNumber, [row.label]);
-    return null;
+    const installs = await teamInstallations(teamHomeOf(lead.leadId).id);
+    const { lead: row, repo } = await attachContext(preparing(actor), installs, lead);
+    await github(currentObject().env).addLabels(repo.installationId, repo.fullName, prNumber, [
+      row.label,
+    ]);
+    return installs;
   },
-  async run(ctx, { lead, prNumber }) {
-    const { lead: before, card } = await attachContext(ctx, lead);
+  async run(ctx, { lead, prNumber }, installs) {
+    const { lead: before, card } = await attachContext(ctx, installs, lead);
     const now = new Date();
     const [after] = await ctx.db
       .update(leads)
@@ -237,6 +257,7 @@ defineOp({
   description: 'Lead: tell the service this lead is alive (leadId and key from leads_register).',
   kind: 'write',
   surfaces: ['web', 'mcp'],
+  home: ({ lead }) => teamHomeOf(lead.leadId),
   async run(ctx, { lead }) {
     await activeLead(ctx, lead);
     return { ok: true as const };
@@ -249,6 +270,7 @@ defineOp({
     'Lead: leave once the card is merged or closed. The lead stops working and its label is free again.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
+  home: ({ lead }) => teamHomeOf(lead.leadId),
   async run(ctx, { lead }) {
     const { lead: before, card } = await requireLead(ctx, lead.leadId, lead.key);
     if (card.lane !== 'merged' && card.lane !== 'closed')
@@ -269,6 +291,7 @@ defineOp({
     'A person removes a lead from the board: the lead is retired and told to stop, and its card goes back to requested or is closed.',
   kind: 'write',
   surfaces: ['web'],
+  home: ({ leadId }) => teamHomeOf(leadId),
   async run(ctx, { leadId, moveCardTo }) {
     const [row] = await ctx.db
       .select({ lead: leads, card: cards, repo: repos })
@@ -291,7 +314,7 @@ defineOp({
     const [msg] = await ctx.db
       .insert(messages)
       .values({
-        id: newId('msg'),
+        id: newScopedId('msg', teamRef(lead.teamId)),
         teamId: lead.teamId,
         target: 'lead',
         leadId: lead.id,
@@ -345,7 +368,7 @@ defineOp({
       const [request] = await ctx.db
         .insert(messages)
         .values({
-          id: newId('msg'),
+          id: newScopedId('msg', teamRef(lead.teamId)),
           teamId: lead.teamId,
           target: 'orchestrator',
           cardId: card.id,
@@ -385,19 +408,21 @@ defineOp({
     'Lead: a GitHub token for this lead’s repository only (leadId and key from leads_register), valid about an hour. Use it for git and the GitHub API; ask again when it expires. Never write it to a file or a log.',
   kind: 'read',
   surfaces: ['mcp'],
+  home: ({ lead }) => teamHomeOf(lead.leadId),
   async prepare(actor, { lead }) {
-    const { repo } = await workingLead(preparing(actor), lead);
-    return tokenFor(repo);
+    const installs = await teamInstallations(teamHomeOf(lead.leadId).id);
+    const { repo } = await workingLead(preparing(actor), installs, lead);
+    return { installs, token: await tokenFor(repo) };
   },
-  async run(ctx, { lead }, prepared) {
-    const { repo } = await workingLead(ctx, lead);
-    if (repo.fullName !== prepared.repoFullName) throw notFound('Lead');
-    return prepared;
+  async run(ctx, { lead }, { installs, token }) {
+    const { repo } = await workingLead(ctx, installs, lead);
+    if (repo.fullName !== token.repoFullName) throw notFound('Lead');
+    return token;
   },
 });
 
 async function tokenFor(repo: RepoRow) {
-  const { token, expiresAt } = await github().installationToken(
+  const { token, expiresAt } = await github(currentObject().env).installationToken(
     repo.installationId,
     repo.fullName,
     DEFAULT_PERMISSIONS,

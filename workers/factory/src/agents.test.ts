@@ -1,21 +1,11 @@
-// Agent keys, orchestrators and the card claim against real Postgres.
+// Agent keys, orchestrators and the card claim in the team object.
 
-import { newId, sha256, teamMembers } from '@nrvo/kernel-pg';
+import { teamMembers } from '@nrvo/host';
+import { type Db, newId, sha256 } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { db, sqlClient } from './db.ts';
-import './app.ts'; // configures the host (sign-up hooks)
-import './ops/index.ts';
+import { describe, expect, it } from 'vitest';
 import { cards, installations, leads, repos } from './schema.ts';
-import { call, codeOf, resetDb, signUp } from './test/helpers.ts';
-
-beforeAll(async () => {
-  await resetDb();
-});
-
-afterAll(async () => {
-  await sqlClient.end();
-});
+import { call, codeOf, idIn, inAccount, inTeam, signUp } from './test/helpers.ts';
 
 /** A user with their personal team, one repo in it and a way to add cards. */
 async function setup(email: string) {
@@ -23,19 +13,26 @@ async function setup(email: string) {
   const [team] = await call(actor, 'teams.list', {});
   const teamId: string = team.id;
   const installationId = newId('inst');
-  await db
-    .insert(installations)
-    .values({ id: installationId, teamId, accountLogin: email, accountType: 'User' });
-  const repoId = newId('repo');
-  await db.insert(repos).values({ id: repoId, installationId, fullName: `${email}/r` });
+  await inAccount((db) =>
+    db
+      .insert(installations)
+      .values({ id: installationId, teamId, accountLogin: email, accountType: 'User' }),
+  );
+  const repoId = idIn(teamId, 'repo');
+  const db = <T>(fn: (db: Db) => Promise<T>) => inTeam(teamId, fn);
+  await db((db) =>
+    db
+      .insert(repos)
+      .values({ id: repoId, githubId: newId('gh'), installationId, fullName: `${email}/r` }),
+  );
   const addCard = async (lane: (typeof cards.$inferInsert)['lane'] = 'requested', extra = {}) => {
-    const id = newId('card');
-    await db
-      .insert(cards)
-      .values({ id, teamId, repoId, title: 't', source: 'web', lane, ...extra });
+    const id = idIn(teamId, 'card');
+    await db((db) =>
+      db.insert(cards).values({ id, teamId, repoId, title: 't', source: 'web', lane, ...extra }),
+    );
     return id;
   };
-  return { actor, teamId, repoId, addCard };
+  return { actor, teamId, repoId, addCard, db };
 }
 
 const register = async (s: Awaited<ReturnType<typeof setup>>) =>
@@ -112,7 +109,7 @@ describe('claiming and moving cards', () => {
     const o2 = await register(s); // retires o1; o1's card is now stranded
     const withLead = await s.addCard();
     await call(s.actor, 'cards.claim', { ...o2, cardId: withLead });
-    await db.update(cards).set({ leadId: 'lead_x' }).where(eq(cards.id, withLead));
+    await s.db((db) => db.update(cards).set({ leadId: 'lead_x' }).where(eq(cards.id, withLead)));
     const o3 = await register(s); // retires o2
     expect(await codeOf(call(s.actor, 'cards.claim', { ...o3, cardId: withLead }))).toBe(
       'conflict',
@@ -160,19 +157,21 @@ describe('claiming and moving cards', () => {
     const s = await setup('f@example.com');
     const mine = await s.addCard('building');
     const other = await s.addCard('building');
-    const leadId = newId('lead');
-    await db.insert(leads).values({
-      id: leadId,
-      teamId: s.teamId,
-      userId: s.actor.user.id,
-      cardId: mine,
-      feature: 'x',
-      label: 'lead:x',
-      branch: 'x',
-      keyHash: sha256('fak_lead'),
-      host: 'box',
-      tmuxSession: 's',
-    });
+    const leadId = idIn(s.teamId, 'lead');
+    await s.db((db) =>
+      db.insert(leads).values({
+        id: leadId,
+        teamId: s.teamId,
+        userId: s.actor.user.id,
+        cardId: mine,
+        feature: 'x',
+        label: 'lead:x',
+        branch: 'x',
+        keyHash: sha256('fak_lead'),
+        host: 'box',
+        tmuxSession: 's',
+      }),
+    );
     const agent = { leadId, key: 'fak_lead' };
     expect(
       await call(s.actor, 'cards.move', { agent, cardId: mine, lane: 'in_review' }),
@@ -198,21 +197,25 @@ describe('lead keys', () => {
   it('a lead key works only for the user who registered it', async () => {
     const s = await setup('i@example.com');
     const card = await s.addCard('building');
-    const leadId = newId('lead');
-    await db.insert(leads).values({
-      id: leadId,
-      teamId: s.teamId,
-      userId: s.actor.user.id,
-      cardId: card,
-      feature: 'y',
-      label: 'lead:y',
-      branch: 'y',
-      keyHash: sha256('fak_other'),
-      host: 'box',
-      tmuxSession: 's',
-    });
+    const leadId = idIn(s.teamId, 'lead');
+    await s.db((db) =>
+      db.insert(leads).values({
+        id: leadId,
+        teamId: s.teamId,
+        userId: s.actor.user.id,
+        cardId: card,
+        feature: 'y',
+        label: 'lead:y',
+        branch: 'y',
+        keyHash: sha256('fak_other'),
+        host: 'box',
+        tmuxSession: 's',
+      }),
+    );
     const peer = await signUp('j@example.com');
-    await db.insert(teamMembers).values({ teamId: s.teamId, userId: peer.user.id, role: 'member' });
+    await inAccount((db) =>
+      db.insert(teamMembers).values({ teamId: s.teamId, userId: peer.user.id, role: 'member' }),
+    );
     const input = { agent: { leadId, key: 'fak_other' }, cardId: card, lane: 'in_review' };
     expect(await codeOf(call(peer, 'cards.move', input))).toBe('not_found');
     expect(await codeOf(call(s.actor, 'cards.move', input))).toBe('ok');

@@ -3,8 +3,15 @@
 // there is no database to reset.
 
 import { env, runInDurableObject } from 'cloudflare:test';
-import { ACCOUNT_NAME, objectName, routeOp, upsertUser, users } from '@nrvo/host';
-import type { Actor, Db, Surface } from '@nrvo/kernel';
+import {
+  ACCOUNT_NAME,
+  createAuthSession,
+  objectName,
+  routeOp,
+  upsertUser,
+  users,
+} from '@nrvo/host';
+import { type Actor, type Db, newScopedId, type Surface } from '@nrvo/kernel';
 import { count } from 'drizzle-orm';
 import { routerEnv } from '../index.ts';
 
@@ -62,3 +69,24 @@ export const codeOf = (p: Promise<unknown>) =>
     () => 'ok',
     (e: { code?: string }) => e.code ?? String(e),
   );
+
+/** A team object's ref. */
+export const teamRef = (teamId: string) => ({ kind: 'team', id: teamId });
+
+/** A new id of an entity in team `teamId`'s object (`card_team.<teamId>.<random>`). */
+export const idIn = (teamId: string, prefix: string) => newScopedId(prefix, teamRef(teamId));
+
+/**
+ * Set (or with null, clear) a Worker setting as the account object sees it (its `this.env`).
+ * Settings are bindings read on each call, so a test changes them on the live object.
+ */
+export const setAccountSetting = (name: 'GITHUB_APP_SLUG', value: string | null) =>
+  runInDurableObject(account(), (obj) => {
+    const e = (obj as unknown as { env: Record<string, unknown> }).env;
+    if (value === null) delete e[name];
+    else e[name] = value;
+  });
+
+/** A session cookie signing `actor` in on the web, as the browser sends it. */
+export const cookieOf = async (actor: Actor) =>
+  `factory_session=${await runInDurableObject(account(), (obj) => createAuthSession(obj.db, actor.user.id))}`;

@@ -5,21 +5,23 @@ ported they stay as they were, outside the Worker entry, `tsconfig.json` (`exclu
 `vitest.config.ts` (`include`). The task that ports a file removes its line here and from those
 lists.
 
-| File                                                                                                                                     | Ported in |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `src/ops/cards.ts`, `src/ops/installations.ts`, `src/ops/leads.ts`, `src/ops/orchestrators.ts`                                           | Task 7    |
-| `src/ops/changes.ts` (`changes.list`, `changes.revert`, split from `ops/account.ts`)                                                     | Task 7    |
-| `src/agents.ts`, `src/scopes.ts`                                                                                                         | Task 7    |
-| `src/board.test.ts`, `src/installations.test.ts`, `src/leads.test.ts`, `src/agents.test.ts`, `src/revert.test.ts`, `src/factory.test.ts` | Task 7    |
-| `src/ops/inbox.ts`, `src/inbox.test.ts`                                                                                                  | Task 8    |
-| `src/github/*` (with its tests and fixtures); `src/flows/*` are placeholders                                                             | Task 9    |
-| `src/seed.ts`, `src/seed.test.ts`; the web app served from the Worker's assets (`vite.config.ts`)                                        | Task 10   |
-| `Dockerfile`, `compose.yaml`, `docs/deploy.md`, `docs/factory.md` (the Node deployment)                                                  | Task 10   |
+| File                                                                                                                 | Ported in |
+| -------------------------------------------------------------------------------------------------------------------- | --------- |
+| `src/ops/inbox.ts`, `src/inbox.test.ts`                                                                              | Task 8    |
+| `src/github/{webhook,route,apply}.ts` and the `src/github/*.test.ts` (with fixtures); `src/flows/*` are placeholders | Task 9    |
+| `src/seed.ts`, `src/seed.test.ts`; the web app served from the Worker's assets (`vite.config.ts`)                    | Task 10   |
+| `Dockerfile`, `compose.yaml`, `docs/deploy.md`, `docs/factory.md` (the Node deployment)                              | Task 10   |
+
+Ported in Task 7: `github/api.ts` (`github(env)`), `github/fake.ts`, `github/repos.ts`
+(`upsertRepos` in a team object, keyed by `github_id`) and `github/setup.ts` (the install claim:
+account object, then team object).
 
 Notes for the ports:
 
 - Account ops run in the account object; `requireTeam` there reads `team_members` (src/ops/account.ts).
-  Team ops get the caller's role as `ctx.role` from the router.
-- `changes.revert` takes only a change id, but team changes live in each team object's change
-  log: the op needs a home (e.g. a `teamId` input, or scoped change ids).
+  Team ops get the caller's role as `ctx.role` from the router (scopes.ts).
+- Change and group ids in a team object are scoped ids naming it, so `changes.revert` is homed by
+  its change id.
 - `repos.id` is a scoped id; the GitHub repository id is `repos.github_id`.
+- An op's `prepare` reads its object through `currentObject()` (objects/current.ts) and the
+  account object through `accountObject(env)` (objects/stubs.ts), e.g. `installationsOf(teamId)`.

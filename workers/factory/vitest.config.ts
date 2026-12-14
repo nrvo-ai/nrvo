@@ -13,7 +13,16 @@ export default defineWorkersConfig({
   ],
   test: {
     // Test files not ported to the Worker yet are listed in PORTING.md and added here as they are.
-    include: ['src/account.test.ts', 'src/objects/*.test.ts'],
+    include: [
+      'src/account.test.ts',
+      'src/agents.test.ts',
+      'src/board.test.ts',
+      'src/factory.test.ts',
+      'src/installations.test.ts',
+      'src/leads.test.ts',
+      'src/objects/*.test.ts',
+      'src/revert.test.ts',
+    ],
     poolOptions: {
       workers: {
         main: './src/index.ts',

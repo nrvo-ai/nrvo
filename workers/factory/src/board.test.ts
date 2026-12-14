@@ -1,34 +1,31 @@
 // What the web board reads: each card's lead, pull request and waiting messages, and the team's
-// orchestrator status, against real Postgres.
+// orchestrator status, in the team object.
 
-import { changes, newId, sha256 } from '@nrvo/kernel-pg';
+import { changes, type Db, newId, sha256 } from '@nrvo/kernel';
 import { and, desc, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { db, sqlClient } from './db.ts';
-import './app.ts'; // configures the host (sign-up hooks)
-import './ops/index.ts';
+import { describe, expect, it } from 'vitest';
 import { cards, installations, leads, messages, repos } from './schema.ts';
-import { call, codeOf, resetDb, signUp } from './test/helpers.ts';
-
-beforeAll(async () => {
-  await resetDb();
-});
-
-afterAll(async () => {
-  await sqlClient.end();
-});
+import { call, codeOf, idIn, inAccount, inTeam, signUp } from './test/helpers.ts';
 
 async function setup(email: string) {
   const actor = await signUp(email);
   const [team] = await call(actor, 'teams.list', {});
   const teamId: string = team.id;
   const installationId = newId('inst');
-  await db
-    .insert(installations)
-    .values({ id: installationId, teamId, accountLogin: email, accountType: 'User' });
-  const repoId = newId('repo');
-  await db.insert(repos).values({ id: repoId, installationId, fullName: `${email}/r` });
-  return { actor, teamId, repoId };
+  await inAccount((db) =>
+    db
+      .insert(installations)
+      .values({ id: installationId, teamId, accountLogin: email, accountType: 'User' }),
+  );
+  const repoId = idIn(teamId, 'repo');
+  await inTeam(teamId, (db) =>
+    db
+      .insert(repos)
+      .values({ id: repoId, githubId: newId('gh'), installationId, fullName: `${email}/r` }),
+  );
+  // Writes and reads straight in the team's object.
+  const db = <T>(fn: (db: Db) => Promise<T>) => inTeam(teamId, fn);
+  return { actor, teamId, repoId, db };
 }
 
 const message = (
@@ -37,7 +34,7 @@ const message = (
   state: (typeof messages.$inferInsert)['state'],
   createdAt: Date,
 ) => ({
-  id: newId('msg'),
+  id: idIn(teamId, 'msg'),
   teamId,
   target: 'lead' as const,
   cardId,
@@ -54,53 +51,59 @@ const message = (
 describe('the board', () => {
   it('cards.list carries the lead, its pull request and the oldest waiting message', async () => {
     const s = await setup('board@example.com');
-    const withLead = newId('card');
-    const bare = newId('card');
-    await db.insert(cards).values([
-      {
-        id: withLead,
-        teamId: s.teamId,
-        repoId: s.repoId,
-        title: 'a',
-        source: 'web',
-        lane: 'building',
-      },
-      {
-        id: bare,
-        teamId: s.teamId,
-        repoId: s.repoId,
-        title: 'b',
-        source: 'pr',
-        sourceNumber: 9,
-        lane: 'requested',
-      },
-    ]);
-    const leadId = newId('lead');
+    const withLead = idIn(s.teamId, 'card');
+    const bare = idIn(s.teamId, 'card');
+    await s.db((db) =>
+      db.insert(cards).values([
+        {
+          id: withLead,
+          teamId: s.teamId,
+          repoId: s.repoId,
+          title: 'a',
+          source: 'web',
+          lane: 'building',
+        },
+        {
+          id: bare,
+          teamId: s.teamId,
+          repoId: s.repoId,
+          title: 'b',
+          source: 'pr',
+          sourceNumber: 9,
+          lane: 'requested',
+        },
+      ]),
+    );
+    const leadId = idIn(s.teamId, 'lead');
     const seen = new Date('2026-12-01T10:00:00Z');
-    await db.insert(leads).values({
-      id: leadId,
-      teamId: s.teamId,
-      userId: s.actor.user.id,
-      cardId: withLead,
-      feature: 'login',
-      label: 'lead:login',
-      branch: 'login',
-      prNumber: 12,
-      keyHash: sha256('fak_x'),
-      host: 'box',
-      tmuxSession: 's',
-      lastSeenAt: seen,
-    });
-    await db.update(cards).set({ leadId }).where(eq(cards.id, withLead));
+    await s.db((db) =>
+      db.insert(leads).values({
+        id: leadId,
+        teamId: s.teamId,
+        userId: s.actor.user.id,
+        cardId: withLead,
+        feature: 'login',
+        label: 'lead:login',
+        branch: 'login',
+        prNumber: 12,
+        keyHash: sha256('fak_x'),
+        host: 'box',
+        tmuxSession: 's',
+        lastSeenAt: seen,
+      }),
+    );
+    await s.db((db) => db.update(cards).set({ leadId }).where(eq(cards.id, withLead)));
     const old = new Date('2026-12-01T09:00:00Z');
-    await db
-      .insert(messages)
-      .values([
-        message(s.teamId, withLead, 'answered', new Date('2026-12-01T08:00:00Z')),
-        message(s.teamId, withLead, 'delivered', old),
-        message(s.teamId, withLead, 'pending', new Date('2026-12-01T11:00:00Z')),
-        message(s.teamId, bare, 'held', new Date('2026-12-01T08:00:00Z')),
-      ]);
+    await s.db((db) =>
+      db
+        .insert(messages)
+        .values([
+          message(s.teamId, withLead, 'answered', new Date('2026-12-01T08:00:00Z')),
+          message(s.teamId, withLead, 'delivered', old),
+          message(s.teamId, withLead, 'pending', new Date('2026-12-01T11:00:00Z')),
+          message(s.teamId, bare, 'held', new Date('2026-12-01T08:00:00Z')),
+        ]),
+    );
 
     const list = await call(s.actor, 'cards.list', { teamId: s.teamId });
     const a = list.find((c: { id: string }) => c.id === withLead);
@@ -150,17 +153,19 @@ describe('the board', () => {
       email: member.user.email,
       role: 'member',
     });
-    const cardId = newId('card');
-    await db.insert(cards).values({
-      id: cardId,
-      teamId: s.teamId,
-      repoId: s.repoId,
-      title: 'stuck',
-      source: 'web',
-      lane: 'blocked',
-      prevLane: 'building',
-      blockedReason: 'CI is down',
-    });
+    const cardId = idIn(s.teamId, 'card');
+    await s.db((db) =>
+      db.insert(cards).values({
+        id: cardId,
+        teamId: s.teamId,
+        repoId: s.repoId,
+        title: 'stuck',
+        source: 'web',
+        lane: 'blocked',
+        prevLane: 'building',
+        blockedReason: 'CI is down',
+      }),
+    );
     const input = { cardId, lane: 'building' as const };
     expect(await codeOf(call(member, 'cards.setLane', input))).toBe('forbidden');
     expect(await codeOf(call(s.actor, 'cards.setLane', input, 'mcp'))).toBe('not_found');
@@ -169,11 +174,13 @@ describe('the board', () => {
 
     const out = await call(s.actor, 'cards.setLane', input);
     expect(out).toMatchObject({ lane: 'building', prevLane: null, blockedReason: null });
-    const [logged] = await db
-      .select()
-      .from(changes)
-      .where(and(eq(changes.entity, 'card'), eq(changes.entityId, cardId)))
-      .orderBy(desc(changes.at));
+    const [logged] = await s.db((db) =>
+      db
+        .select()
+        .from(changes)
+        .where(and(eq(changes.entity, 'card'), eq(changes.entityId, cardId)))
+        .orderBy(desc(changes.at)),
+    );
     expect(logged).toMatchObject({
       op: 'cards.setLane',
       actorId: s.actor.user.id,
@@ -193,30 +200,67 @@ describe('the board', () => {
       lane: 'requested',
       orchestratorId: null,
     });
-    const requests = await db
-      .select()
-      .from(messages)
-      .where(and(eq(messages.cardId, cardId), eq(messages.kind, 'new_request')));
+    const requests = await s.db((db) =>
+      db
+        .select()
+        .from(messages)
+        .where(and(eq(messages.cardId, cardId), eq(messages.kind, 'new_request'))),
+    );
     expect(requests).toMatchObject([{ target: 'orchestrator', state: 'pending' }]);
   });
 
   it('cards.setLane will not requeue a card a lead still works', async () => {
     const s = await setup('setlane-lead@example.com');
-    const cardId = newId('card');
-    await db.insert(cards).values({
-      id: cardId,
-      teamId: s.teamId,
-      repoId: s.repoId,
-      title: 'x',
-      source: 'web',
-      lane: 'building',
-      leadId: 'lead_x',
-    });
+    const cardId = idIn(s.teamId, 'card');
+    await s.db((db) =>
+      db.insert(cards).values({
+        id: cardId,
+        teamId: s.teamId,
+        repoId: s.repoId,
+        title: 'x',
+        source: 'web',
+        lane: 'building',
+        leadId: 'lead_x',
+      }),
+    );
     expect(await codeOf(call(s.actor, 'cards.setLane', { cardId, lane: 'requested' }))).toBe(
       'bad_request',
     );
     expect(await call(s.actor, 'cards.setLane', { cardId, lane: 'in_review' })).toMatchObject({
       lane: 'in_review',
     });
+  });
+});
+
+describe('team access', () => {
+  it('removed member loses access at once', async () => {
+    const s = await setup('rm-owner@example.com');
+    const member = await signUp('rm-member@example.com');
+    await call(s.actor, 'teams.invite', {
+      teamId: s.teamId,
+      email: member.user.email,
+      role: 'member',
+    });
+    expect(await codeOf(call(member, 'cards.list', { teamId: s.teamId }))).toBe('ok');
+    await call(s.actor, 'teams.removeMember', { teamId: s.teamId, userId: member.user.id });
+    expect(await codeOf(call(member, 'cards.list', { teamId: s.teamId }))).toBe('not_found');
+  });
+
+  it('cross-team card id', async () => {
+    const a = await setup('xa@example.com');
+    const b = await setup('xb@example.com');
+    const cardId = idIn(a.teamId, 'card');
+    await a.db((db) =>
+      db
+        .insert(cards)
+        .values({ id: cardId, teamId: a.teamId, repoId: a.repoId, title: 'a', source: 'web' }),
+    );
+    expect(await codeOf(call(a.actor, 'cards.get', { cardId }))).toBe('ok');
+    expect(await codeOf(call(b.actor, 'cards.get', { cardId }))).toBe('not_found');
+    // The same random part, hand-edited to name team B: B's object has no such card.
+    const forged = cardId.replace(a.teamId, b.teamId);
+    expect(await codeOf(call(b.actor, 'cards.get', { cardId: forged }))).toBe('not_found');
+    // An unscoped id has no home.
+    expect(await codeOf(call(a.actor, 'cards.get', { cardId: 'card_plain' }))).toBe('not_found');
   });
 });

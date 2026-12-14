@@ -32,8 +32,11 @@ async function teamRole(ctx: Ctx, teamId: string): Promise<TeamRole | null> {
   return ctx.actor.user.isSuperadmin ? 'admin' : null;
 }
 
-/** The caller's role in a team they may use at level `need`; otherwise not_found or forbidden. */
-async function requireTeam(
+/**
+ * The caller's role in a team they may use at level `need`; otherwise not_found or forbidden.
+ * For account ops (installations.start/list too): team objects use scopes.ts's, on `ctx.role`.
+ */
+export async function requireTeam(
   ctx: Ctx,
   teamId: string,
   need: AccessLevel,

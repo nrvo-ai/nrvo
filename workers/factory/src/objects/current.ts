@@ -1,0 +1,27 @@
+// The object an op call is running in, for the part of an op outside its transaction (`prepare`):
+// the object's Worker env (bindings, settings), its database and the caller's role there. Each
+// object sets it around one `runOp` call (AsyncLocalStorage), so it never outlives the call and is
+// never shared between objects or calls; no database handle lives at module level.
+
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { Db, TeamRole } from '@nrvo/kernel';
+import type { Env } from '../env.ts';
+
+export interface CurrentObject {
+  env: Env;
+  db: Db;
+  /** The caller's role in the object's team (null in the account object). */
+  role: TeamRole | null;
+}
+
+const current = new AsyncLocalStorage<CurrentObject>();
+
+/** Run `fn` (one op call) as running in object `o`. */
+export const withCurrentObject = <T>(o: CurrentObject, fn: () => T): T => current.run(o, fn);
+
+/** The object the current op call runs in; throws outside an op call. */
+export function currentObject(): CurrentObject {
+  const o = current.getStore();
+  if (!o) throw new Error('No op call is running: currentObject() is for ops only.');
+  return o;
+}
