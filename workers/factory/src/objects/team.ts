@@ -4,10 +4,9 @@
 // (installations.importRepos), and so do GitHub's events and PR checks (github/apply.ts), which
 // the Workflows start through applyGitHubEvent and runPrCheck.
 
-import { type OpOutcome, ScopedObjectBase } from '@nrvo/host';
+import { migrateWithBaseline, type OpOutcome, ScopedObjectBase } from '@nrvo/host';
 import type { Actor, ObjectRef, Surface, TeamRole } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
-import { migrate } from 'drizzle-orm/durable-sqlite/migrator';
 import migrations from '../../drizzle/team/migrations.js';
 import type { Env } from '../env.ts';
 import { parsePullId } from '../github/apply.ts';
@@ -17,9 +16,15 @@ import { teamRef } from '../scopes.ts';
 import type { InstallationChange } from './account.ts';
 import { withCurrentObject } from './current.ts';
 
+/**
+ * The team set's migration that creates the kernel's change log. Objects made before it (by the
+ * kernel's old DDL) have it already: migrateWithBaseline marks it.
+ */
+export const TEAM_BASELINE = '0002_stormy_fenris';
+
 export class TeamObject extends ScopedObjectBase<Env> {
   migrate(): Promise<void> {
-    return migrate(this.db, migrations);
+    return migrateWithBaseline(this.db, this.ctx.storage, migrations, TEAM_BASELINE);
   }
 
   /** Team ops run with this object's env, db, ref and the caller's role at hand (currentObject). */

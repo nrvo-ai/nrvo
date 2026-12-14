@@ -6,6 +6,7 @@
 import {
   AccountObjectBase,
   type HostConfig,
+  migrateWithBaseline,
   type OpOutcome,
   teamMembers,
   teams,
@@ -13,7 +14,6 @@ import {
 } from '@nrvo/host';
 import { type Actor, type Db, newId, type Surface } from '@nrvo/kernel';
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import { migrate } from 'drizzle-orm/durable-sqlite/migrator';
 import migrations from '../../drizzle/account/migrations.js';
 import { type Env, hostConfig } from '../env.ts';
 import '../ops/index.ts';
@@ -59,13 +59,19 @@ const json = (row: InstallationRow): InstallationJson => ({
   createdAt: row.createdAt.toISOString(),
 });
 
+/**
+ * The account set's migration that creates the host's tables and the kernel's change log. Objects
+ * made before it (by the host's old DDL) have them already: migrateWithBaseline marks it.
+ */
+export const ACCOUNT_BASELINE = '0003_wealthy_omega_sentinel';
+
 export class AccountObject extends AccountObjectBase<Env> {
   hostConfig(): HostConfig {
     return hostConfig(this.env);
   }
 
   migrate(): Promise<void> {
-    return migrate(this.db, migrations);
+    return migrateWithBaseline(this.db, this.ctx.storage, migrations, ACCOUNT_BASELINE);
   }
 
   /**

@@ -68,8 +68,11 @@ README.md lists them, with the open-compute deploy and its checks). Never import
   the hold, and so does a person GitHub reports otherwise who is a member of the installation's
   organization (private membership; `withPrivateMembers` in `github/apply.ts` asks GitHub). Lead labels are `lead:<feature>` with `^[a-z0-9][a-z0-9-]{0,40}$`.
 - Schema changes: edit `src/schema/account.ts` or `src/schema/team.ts`, then `npm run db:generate
-  -w @nrvo/factory` (both migration sets). Never edit generated migrations. The host creates its
-  identity tables and the kernel's change log itself.
+  -w @nrvo/factory` (both migration sets). Never edit generated migrations. The sets also
+  create the host's identity tables and the kernel's change log (`drizzle.config.ts` includes
+  their schema files), so a host or kernel schema change regenerates them too. Objects made
+  before that (by the old DDL) are upgraded by `migrateWithBaseline` (`ACCOUNT_BASELINE`,
+  `TEAM_BASELINE`; `src/objects/upgrade.test.ts`).
 - Tests run in the Workers pool (`npm test -w @nrvo/factory`), on fresh objects per test.
 
 Run, deploy and register the GitHub App: `README.md`. Design notes: `ARCHITECTURE.md`.
