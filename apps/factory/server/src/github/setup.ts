@@ -7,6 +7,7 @@ import { actorFromSessionToken, sessionTokenFromCookieHeader } from '@nrvo/host'
 import { changes, newId, publish, scopeTopic, snapshot } from '@nrvo/kernel';
 import { eq, sql } from 'drizzle-orm';
 import { db } from '../db.ts';
+import { allows, env } from '../env.ts';
 import { installations, installStates } from '../schema.ts';
 import { accessOf, teamRole } from '../scopes.ts';
 import { github } from './api.ts';
@@ -15,7 +16,7 @@ import { upsertRepos } from './repos.ts';
 export const GITHUB_SETUP_ROUTE = '/github/setup';
 
 const to = (path: string) => new Response(null, { status: 302, headers: { Location: path } });
-const refuse = (error: 'expired' | 'signin' | 'not_admin' | 'claimed' | 'github') =>
+const refuse = (error: 'expired' | 'signin' | 'not_admin' | 'claimed' | 'github' | 'account') =>
   to(`/setup?error=${error}`);
 
 export async function handleGitHubSetup(req: Request): Promise<Response> {
@@ -56,6 +57,8 @@ export async function handleGitHubSetup(req: Request): Promise<Response> {
     console.error('github setup: GitHub call failed', (e as { code?: string }).code ?? 'error');
     return refuse('github');
   }
+  // While Factory is locked down, only the allowed accounts' installations can be claimed.
+  if (!allows(env.allow.accounts, info.accountLogin)) return refuse('account');
   const claimed = await db.transaction(async (tx) => {
     // Two claims of one installation take turns.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`install:${installationId}`}))`);

@@ -5,7 +5,7 @@ import { badRequest, changes, teamMembers, unavailable } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, sqlClient } from './db.ts';
-import { env } from './env.ts';
+import { allowlist, env } from './env.ts';
 import './app.ts'; // configures the host (sign-up hooks)
 import { useGitHub } from './github/api.ts';
 import { type FakeGitHub, fakeGitHub } from './github/fake.ts';
@@ -95,6 +95,28 @@ describe('installations', () => {
     expect((await call(actor, 'repos.list', { teamId })).map((r: { id: string }) => r.id)).toEqual([
       'new',
     ]);
+  });
+
+  it('refuses an installation on an account off FACTORY_GITHUB_ACCOUNTS', async () => {
+    const saved = env.allow.accounts;
+    try {
+      const { actor, teamId } = await teamOf('offlist@x.io');
+      gh.userToken = 'tok';
+      gh.admins.add('tok:42');
+      gh.installationRepos.set('42', [{ id: '7', fullName: 'acme/web' }]);
+      env.allow.accounts = ['nrvo-ai'];
+      expect(where(await setup((await start(actor, teamId)).url, actor))).toBe(
+        '/setup?error=account',
+      );
+      expect(await db.select().from(installations)).toEqual([]);
+      expect(await db.select().from(repos).where(eq(repos.installationId, '42'))).toEqual([]);
+      env.allow.accounts = allowlist('FACTORY_GITHUB_ACCOUNTS', 'ACME', true);
+      expect(where(await setup((await start(actor, teamId)).url, actor))).toBe(
+        '/setup?installed=42',
+      );
+    } finally {
+      env.allow.accounts = saved;
+    }
   });
 
   it('refuses a non-admin', async () => {

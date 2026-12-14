@@ -42,6 +42,7 @@ const INSTALL_ERRORS: Record<string, string> = {
   not_admin: 'Only an administrator of the GitHub account can connect its installation.',
   claimed: 'This installation already belongs to another team.',
   github: 'GitHub could not be reached to check the installation. Try again in a moment.',
+  account: "Factory doesn't accept installations on this GitHub account.",
 };
 
 export function Setup() {
