@@ -1,0 +1,25 @@
+{
+  "name": "@nrvo/host",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@nrvo/kernel": "*",
+    "arctic": "^3.7.0",
+    "drizzle-orm": "^0.45.0",
+    "hono": "^4.10.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "~0.12.21",
+    "@cloudflare/workers-types": "^4.20260702.1"
+  }
+}
