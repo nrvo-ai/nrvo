@@ -58,11 +58,10 @@ export default defineConfig(({ mode }) => ({
       GITHUB_APP_CLIENT_ID: text('GITHUB_APP_CLIENT_ID'),
       GITHUB_API_URL: text('GITHUB_API_URL', 'https://api.github.com'),
       POSTHOG_HOST: text('POSTHOG_HOST', 'https://us.i.posthog.com'),
-      GOOGLE_CLIENT_SECRET: bindings.secret(),
-      POSTHOG_KEY: bindings.secret(),
-      GITHUB_APP_PRIVATE_KEY: bindings.secret(),
-      GITHUB_WEBHOOK_SECRET: bindings.secret(),
-      GITHUB_APP_CLIENT_SECRET: bindings.secret(),
+      // Secrets are not declared here: a declared secret is required at every deploy, and
+      // open-compute refuses an empty one. Each is optional (src/env.ts) and set only when its
+      // feature is wanted: GOOGLE_CLIENT_SECRET, POSTHOG_KEY, GITHUB_APP_PRIVATE_KEY,
+      // GITHUB_WEBHOOK_SECRET, GITHUB_APP_CLIENT_SECRET (README.md, Secrets).
     },
   },
 }));

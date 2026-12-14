@@ -25,9 +25,9 @@ npm run typecheck -w @nrvo/factory         # generates .cloudflare/types, then t
 npm run build -w @nrvo/factory             # cf build --mode production → .cloudflare/output
 ```
 
-`cf dev` reads the settings below from the environment (text bindings) and wants each secret set,
-even to an empty value: put them in `workers/factory/.dev.vars` (git-ignored), for example `GITHUB_WEBHOOK_SECRET=dev` and the other three empty. The board polls every 5
-seconds; there is no socket.
+`cf dev` reads the settings below from the environment (text bindings). Secrets are optional: put
+the ones you want in `workers/factory/.dev.vars` (git-ignored), for example
+`GITHUB_WEBHOOK_SECRET=dev`. The board polls every 5 seconds; there is no socket.
 
 ## Settings
 
@@ -75,16 +75,13 @@ npm run deploy -w @nrvo/factory -- --secrets-file /secure/factory-secrets.json
 `.cloudflare/output` as is, so build first. Arguments after `--` go to `cf deploy`.
 
 Secrets: `--secrets-file` takes a flat JSON map of names to values. Keep the file outside the
-repository, readable only by you (`chmod 600`); never pass a secret on the command line. Give every
-secret, empty when unused:
+repository, readable only by you (`chmod 600`); never pass a secret on the command line. Every
+secret is optional: list only the ones you use. open-compute refuses an empty value, so leave an
+unused secret out rather than setting it to `""`; a missing secret turns its feature off.
 
 ```json
 {
-  "GITHUB_WEBHOOK_SECRET": "<random string, the same as on the GitHub App>",
-  "GITHUB_APP_PRIVATE_KEY": "",
-  "GITHUB_APP_CLIENT_SECRET": "",
-  "POSTHOG_KEY": "",
-  "GOOGLE_CLIENT_SECRET": ""
+  "GITHUB_WEBHOOK_SECRET": "<random string, the same as on the GitHub App>"
 }
 ```
 
@@ -155,9 +152,9 @@ After a deploy, check each of these (`$URL` as above, `$J` a cookie jar):
     `await ctx.storage.transaction(async () => { ctx.storage.sql.exec('INSERT INTO t VALUES (1)');
     throw new Error('x'); })` (table `t` created first), catches the throw, and answers
     `SELECT count(*) FROM t`: it must be 0. Delete the scratch Worker afterwards.
-11. **Empty secrets accepted:** a deploy with an optional secret set to `""` (e.g.
-    `POSTHOG_KEY`) starts, `/healthz` answers, and the feature reads as off (`/api/capabilities`
-    shows `posthog: null`).
+11. **Missing secrets are optional:** a deploy without an optional secret (e.g. `POSTHOG_KEY`)
+    starts, `/healthz` answers, and the feature reads as off (`/api/capabilities` shows
+    `posthog: null`). (open-compute refuses an empty secret value.)
 12. **A claim right after an unclaimed delivery** (`sendEvent` before `waitForEvent`): post a
     signed `issues` delivery for an installation no team has claimed, then claim it at once
     (Setup, Install) before the instance has reached its wait. The card appears within seconds,
