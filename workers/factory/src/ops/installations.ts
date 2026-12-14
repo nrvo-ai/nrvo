@@ -35,10 +35,41 @@ defineOp({
       state,
       teamId,
       userId: ctx.actor.user.id,
+      kind: 'install',
       expiresAt: new Date(Date.now() + STATE_TTL_MS),
     });
     const slug = encodeURIComponent(appSlug);
     return { installUrl: `https://github.com/apps/${slug}/installations/new?state=${state}` };
+  },
+});
+
+defineOp({
+  name: 'installations.connect',
+  description:
+    'Web: connect a GitHub App installation that already exists to a team (admin). Returns the GitHub sign-in URL to send the person to; back at /github/setup, an installation they administer that no team has claimed is claimed (with several, they choose by accountLogin).',
+  kind: 'write',
+  surfaces: ['web'],
+  async prepare() {
+    return settings(currentObject().env).github.clientId;
+  },
+  async run(ctx, { teamId, accountLogin }, clientId) {
+    await requireTeam(ctx, teamId, 'manage');
+    if (!clientId)
+      throw unavailable(
+        'This server has no GitHub App client id configured (GITHUB_APP_CLIENT_ID).',
+      );
+    const state = newSecret('fis');
+    await ctx.db.insert(installStates).values({
+      state,
+      teamId,
+      userId: ctx.actor.user.id,
+      kind: 'connect',
+      accountLogin: accountLogin ?? null,
+      expiresAt: new Date(Date.now() + STATE_TTL_MS),
+    });
+    const q = new URLSearchParams({ client_id: clientId, state });
+    // No redirect_uri: GitHub returns to the App's callback URL, /github/setup.
+    return { connectUrl: `https://github.com/login/oauth/authorize?${q}` };
   },
 });
 

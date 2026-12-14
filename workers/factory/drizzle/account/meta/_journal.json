@@ -15,6 +15,13 @@
       "when": 1797265668768,
       "tag": "0001_clean_tenebrous",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797281938116,
+      "tag": "0002_normal_lucky_pierre",
+      "breakpoints": true
     }
   ]
 }

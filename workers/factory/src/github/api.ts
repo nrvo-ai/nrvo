@@ -20,6 +20,12 @@ export interface PullSnapshot {
 
 export type Permissions = Record<string, 'read' | 'write'>;
 
+export interface UserInstallation {
+  id: string;
+  accountLogin: string;
+  accountType: 'User' | 'Organization';
+}
+
 /** What Factory asks of an installation token unless a caller narrows it. */
 export const DEFAULT_PERMISSIONS: Permissions = {
   contents: 'write',
@@ -39,6 +45,8 @@ export interface GitHubApi {
     installationId: string,
   ): Promise<{ id: string; accountLogin: string; accountType: 'User' | 'Organization' }>;
   listInstallationRepos(installationId: string): Promise<{ id: string; fullName: string }[]>;
+  /** The App's installations the person behind `userToken` can reach (GitHub sign-in token). */
+  listUserInstallations(userToken: string): Promise<UserInstallation[]>;
   createIssue(
     installationId: string,
     repoFullName: string,
@@ -202,6 +210,32 @@ export function createGitHubApi(
           ?.repositories;
         for (const r of repos ?? []) out.push({ id: String(r.id), fullName: r.full_name });
         if ((repos?.length ?? 0) < 100) break;
+      }
+      return out;
+    },
+
+    async listUserInstallations(userToken) {
+      const out: UserInstallation[] = [];
+      for (let page = 1; page <= LIST_PAGE_LIMIT; page++) {
+        const { json } = await send(
+          'user installations',
+          'GET',
+          `${cfg.apiUrl}/user/installations?per_page=100&page=${page}`,
+          `Bearer ${userToken}`,
+        );
+        const list = (
+          json as {
+            installations?: { id: number | string; account?: { login?: string; type?: string } }[];
+          }
+        )?.installations;
+        for (const i of list ?? [])
+          if (i.account?.login)
+            out.push({
+              id: String(i.id),
+              accountLogin: i.account.login,
+              accountType: i.account.type === 'Organization' ? 'Organization' : 'User',
+            });
+        if ((list?.length ?? 0) < 100) break;
       }
       return out;
     },

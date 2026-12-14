@@ -40,9 +40,12 @@ GitHub ── POST /hooks/github ──► verify, store in the account object, 
   delivery id answers 200 and starts nothing) and
   `GET /github/setup` (finish an installation claim). Neither holds business logic. Both follow
   `/hooks/stt/:jobId`, and both are listed in the root `ARCHITECTURE.md` and `CLAUDE.md`.
-- **The claim is bound to a person.** Starting an install stores a single-use state naming the
-  person and team; the setup route needs that person's session, and GitHub's OAuth code proves they
-  can administer the installation. A webhook for an unclaimed installation waits (its Workflow, up to 7 days from the delivery,
+- **The claim is bound to a person.** Starting an install (or a connect, for an installation that
+  already exists) stores a single-use state naming the person and team; the setup route needs that
+  person's session, and GitHub's OAuth code proves they can administer the installation. A connect
+  comes back without an installation id: the route lists the person's own installations of the App
+  and keeps those they administer that no team has claimed, so nothing about other accounts is
+  shown. A webhook for an unclaimed installation waits (its Workflow, up to 7 days from the delivery,
   looking the claim up again every hour in case its wake-up was lost) and is applied
   once the claim wakes it.
 - **Who is listened to.** `author_association` OWNER, MEMBER or COLLABORATOR is delivered. GitHub

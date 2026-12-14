@@ -147,6 +147,14 @@ export const factoryOpInputs = {
     moveCardTo: z.enum(['requested', 'closed']).describe('Where the card goes next.'),
   }),
   'installations.start': z.object({ teamId: Id }),
+  'installations.connect': z.object({
+    teamId: Id,
+    accountLogin: z
+      .string()
+      .regex(/^[A-Za-z0-9-]{1,100}$/)
+      .optional()
+      .describe('The GitHub account to connect, when the person administers several.'),
+  }),
   'installations.list': z.object({ teamId: Id }),
   /** Internal (no web or MCP surface): the team half of an install claim, run by /github/setup. */
   'installations.importRepos': z.object({
@@ -380,6 +388,7 @@ export interface FactoryOpOutputs {
   'leads.deregister': { ok: true };
   'leads.remove': { ok: true };
   'installations.start': { installUrl: string };
+  'installations.connect': { connectUrl: string };
   'installations.list': InstallationWithRepos[];
   'installations.importRepos': { ok: true };
   'github.token': { token: string; expiresAt: string; repoFullName: string };
