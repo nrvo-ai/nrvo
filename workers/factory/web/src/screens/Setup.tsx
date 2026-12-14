@@ -110,6 +110,11 @@ function GitHubSection() {
             {starting ? 'Opening GitHub…' : 'Install the GitHub App'}
           </Button>
           <ErrorText error={startError} />
+          <p className="text-sm text-si-dim">
+            Already installed on that account? GitHub then opens the installation’s settings and
+            never sends you back, so it can’t be connected from there: uninstall the App on GitHub,
+            then install it again from here.
+          </p>
         </div>
       ) : (
         <Muted>An owner or admin of the team installs the GitHub App.</Muted>

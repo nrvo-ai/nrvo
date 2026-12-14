@@ -195,7 +195,10 @@ own): Settings, Developer settings, GitHub Apps, New GitHub App.
   authorization (OAuth) during installation**: GitHub then sends the installer back (to the
   Callback URL) with a one-time code, and Factory uses it to confirm that this GitHub user can
   administer the installation. The redirect must still carry Factory's `state` parameter: the
-  claim is refused without it.
+  claim is refused without it. Only a new installation comes back here: when the App is already
+  installed on the account, Install opens that installation's settings on GitHub and Save never
+  returns (not even with **Redirect on update**), so to claim it, uninstall the App and install it
+  again from Setup.
 - **Repository permissions**: Contents read and write, Pull requests read and write, Issues read
   and write, Checks read, Metadata read. **Organization permissions**: Members read (the claim
   confirms an organization admin; the event apply asks whether a private member is one).
