@@ -1,6 +1,37 @@
 import { DurableObject } from 'cloudflare:workers';
+import { drizzle } from 'drizzle-orm/durable-sqlite';
+import { Bus } from '../src/bus.ts';
+import { type Actor, executeOp, type ObjectRef, type Surface, type TeamRole } from '../src/op.ts';
+import type { Db } from '../src/register.ts';
+import { KERNEL_CHANGES_DDL } from '../src/schema.ts';
+import { ITEMS_DDL } from './ops.ts';
 
-export class TestObject extends DurableObject {}
+/** One test "space": the kernel's ops run here against its own SQLite storage. */
+export class TestObject extends DurableObject {
+  readonly db: Db;
+  readonly bus = new Bus();
+
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    this.db = drizzle(ctx.storage);
+    void ctx.blockConcurrencyWhile(async () => {
+      ctx.storage.sql.exec(ITEMS_DDL);
+      ctx.storage.sql.exec(KERNEL_CHANGES_DDL);
+    });
+  }
+
+  /** Run op `name` here as `actor`; `self` is this object's ref (null: the account object). */
+  run(
+    self: ObjectRef | null,
+    name: string,
+    input: unknown,
+    actor: Actor,
+    opts: { surface?: Surface; role?: TeamRole | null; signal?: AbortSignal } = {},
+  ): Promise<unknown> {
+    const env = { db: this.db, storage: this.ctx.storage, bus: this.bus, self, role: opts.role };
+    return executeOp(env, name, input, actor, opts.surface ?? 'web', opts.signal);
+  }
+}
 
 export default {
   fetch: () => new Response('ok'),

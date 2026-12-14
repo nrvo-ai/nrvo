@@ -1,0 +1,173 @@
+// Test-only ops and scope kind, registered once per isolate (the registries hold definitions, not
+// data). Each TestObject is one "space": ops whose home is { kind: 'space', id } run only there.
+
+import { asc, eq } from 'drizzle-orm';
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { z } from 'zod';
+import { type Bus, scopeTopic } from '../src/bus.ts';
+import {
+  type Ctx,
+  defineOp,
+  type ObjectRef,
+  type OpWatch,
+  useInputAliases,
+  useOpInputs,
+} from '../src/op.ts';
+import { registerScopeKind, requireScope } from '../src/scopes.ts';
+
+export const items = sqliteTable('items', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+});
+
+export const ITEMS_DDL =
+  'CREATE TABLE IF NOT EXISTS items (id text PRIMARY KEY, name text NOT NULL)';
+
+const space = z.string().min(1);
+export const inputs = {
+  'items.add': z.object({
+    space,
+    id: z.string(),
+    name: z.string(),
+    /** Throw after writing, recording, publishing and queueing an after-commit task. */
+    fail: z.boolean().optional(),
+  }),
+  'items.bulk': z.object({ space, count: z.number().int().min(1) }),
+  'items.list': z.object({ space, compact: z.boolean().default(false) }),
+  'items.rename': z.object({ space, id: z.string(), name: z.string() }),
+  'items.wait': z.object({ space, after: z.number().int() }),
+  'me.get': z.object({}),
+};
+useOpInputs(inputs);
+useInputAliases({ title: 'name' });
+
+// Inputs are untyped here (no Register augmentation), so `home` reads the parsed input loosely.
+const home = (i: unknown): ObjectRef => ({ kind: 'space', id: (i as { space: string }).space });
+
+/** Calls of after-commit tasks, by item id (read by the tests). */
+export const afterCommitRan: string[] = [];
+
+defineOp({
+  name: 'items.add',
+  description: 'Add an item.',
+  kind: 'write',
+  surfaces: ['web', 'mcp'],
+  home,
+  async run(ctx: Ctx, input: z.output<(typeof inputs)['items.add']>) {
+    await ctx.db.insert(items).values({ id: input.id, name: input.name });
+    await ctx.record({
+      entity: 'item',
+      entityId: input.id,
+      kind: 'create',
+      summary: `Added ${input.name}`,
+      showId: null,
+      teamId: input.space,
+      after: { id: input.id, name: input.name },
+    });
+    ctx.publish(scopeTopic('space', input.space), { type: 'item.added' });
+    ctx.afterCommit(async () => void afterCommitRan.push(input.id));
+    if (input.fail) {
+      // Real I/O between the writes and the throw: the rollback must not depend on the op being sync.
+      await new Promise((r) => setTimeout(r, 5));
+      throw new Error('boom');
+    }
+    return { id: input.id };
+  },
+});
+
+defineOp({
+  name: 'items.bulk',
+  description: 'Record many changes at once.',
+  kind: 'write',
+  surfaces: ['web'],
+  home,
+  async run(ctx: Ctx, input: z.output<(typeof inputs)['items.bulk']>) {
+    const list = Array.from({ length: input.count }, (_, i) => ({
+      entity: 'item',
+      entityId: `i${i}`,
+      kind: 'create' as const,
+      summary: `Item ${i}`,
+      showId: null,
+      teamId: input.space,
+    }));
+    return { ids: await ctx.recordMany(list) };
+  },
+});
+
+defineOp({
+  name: 'items.list',
+  description: 'List items.',
+  kind: 'read',
+  surfaces: ['web', 'mcp'],
+  home,
+  async run(ctx: Ctx, input: z.output<(typeof inputs)['items.list']>) {
+    const rows = await ctx.db.select().from(items).orderBy(asc(items.id));
+    return input.compact ? rows.map((r) => r.id) : rows;
+  },
+});
+
+// Items are a scope kind: a member may read, an admin or owner may write.
+registerScopeKind<{ id: string; name: string }>('item', {
+  label: 'Item',
+  async resolve(ctx, id) {
+    const [row] = await ctx.db.select().from(items).where(eq(items.id, id));
+    return row ? { teamId: 'space', parent: null, row } : null;
+  },
+  async access(ctx) {
+    if (ctx.role === 'owner' || ctx.role === 'admin') return 'write';
+    return ctx.role === 'member' ? 'read' : null;
+  },
+});
+
+defineOp({
+  name: 'items.rename',
+  description: 'Rename an item.',
+  kind: 'write',
+  surfaces: ['web'],
+  home,
+  async run(ctx: Ctx, input: z.output<(typeof inputs)['items.rename']>) {
+    await requireScope(ctx, { kind: 'item', id: input.id }, 'write');
+    await ctx.db.update(items).set({ name: input.name }).where(eq(items.id, input.id));
+    return { ok: true };
+  },
+});
+
+// Long-poll: answers the item count once it is above `after`, waking on the space's topic.
+defineOp({
+  name: 'items.wait',
+  description: 'Wait until there are more than `after` items.',
+  kind: 'read',
+  surfaces: ['web'],
+  home,
+  async run(ctx: Ctx) {
+    return { count: (await ctx.db.select().from(items)).length };
+  },
+  watch(
+    input: z.output<(typeof inputs)['items.wait']>,
+    bus: Bus,
+    signal?: AbortSignal,
+  ): OpWatch<{ count: number }> {
+    let wake: () => void = () => {};
+    const woken = new Promise<void>((r) => {
+      wake = r;
+    });
+    const off = bus.subscribe(scopeTopic('space', input.space), () => wake());
+    signal?.addEventListener('abort', () => wake());
+    return {
+      wait: (result) => (result.count > input.after ? null : woken),
+      cancel: off,
+    };
+  },
+});
+
+// The account object's op: no home.
+defineOp({
+  name: 'me.get',
+  description: 'Who is calling.',
+  kind: 'read',
+  surfaces: ['web'],
+  allowPending: true,
+  async run(ctx: Ctx) {
+    return { id: ctx.actor.user.id, role: ctx.role };
+  },
+});
