@@ -53,8 +53,8 @@ npm run dev:web                            # AutoLogger's web app on :5173, prox
 
 Open http://localhost:5173 and sign in. More, including the worker:
 [AutoLogger's README](apps/autologger/README.md). Study runs beside it:
-[apps/study/docs/study.md](apps/study/docs/study.md). Factory too:
-[workers/factory/docs/factory.md](workers/factory/docs/factory.md).
+[apps/study/docs/study.md](apps/study/docs/study.md). Factory is a Worker on open-compute:
+[workers/factory/README.md](workers/factory/README.md).
 
 ## Tests
 
@@ -91,16 +91,15 @@ checks in CI.
 
 ## Repository
 
-| Path                   | What                                                                                    |
-| ---------------------- | --------------------------------------------------------------------------------------- |
-| `packages/`            | The kernel, host, shared UI and the modules (`@nrvo/*`)                                 |
-| `apps/autologger/`     | AutoLogger: server, web, contract, Companion module, import helper, its docs and deploy |
-| `apps/study/`          | Study: server, web and its docs                                                         |
-| `workers/factory/`     | Factory: server, web, its docs and deploy                                               |
-| `apps/stt/`            | The speech-to-text service (Python; not an npm workspace)                               |
-| `plugins/`             | Claude Code plugins; `.claude-plugin/marketplace.json` is the catalogue                 |
-| `docs/developers/`     | Repo-wide developer docs: contributing, plugins, the platform and transcripts designs   |
-| `deploy/postgres/`     | The Postgres 17 + pgvector image every app's compose uses                               |
-| `compose.dev.yaml`     | Local dev dependencies (Postgres, S3, optional worker and stt)                          |
-| `compose.study.yaml`   | Study's local dev dependencies                                                          |
-| `compose.factory.yaml` | Factory's local dev dependencies (Postgres)                                             |
+| Path                 | What                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `packages/`          | The kernel, host, shared UI and the modules (`@nrvo/*`)                                 |
+| `apps/autologger/`   | AutoLogger: server, web, contract, Companion module, import helper, its docs and deploy |
+| `apps/study/`        | Study: server, web and its docs                                                         |
+| `workers/factory/`   | Factory: the Worker, its web app, docs and open-compute deploy                          |
+| `apps/stt/`          | The speech-to-text service (Python; not an npm workspace)                               |
+| `plugins/`           | Claude Code plugins; `.claude-plugin/marketplace.json` is the catalogue                 |
+| `docs/developers/`   | Repo-wide developer docs: contributing, plugins, the platform and transcripts designs   |
+| `deploy/postgres/`   | The Postgres 17 + pgvector image every app's compose uses                               |
+| `compose.dev.yaml`   | Local dev dependencies (Postgres, S3, optional worker and stt)                          |
+| `compose.study.yaml` | Study's local dev dependencies                                                          |

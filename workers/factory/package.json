@@ -7,10 +7,11 @@
     "./contract": "./src/contract.ts"
   },
   "scripts": {
-    "dev:web": "vite web",
-    "build": "tsc -p web && vite build web",
+    "dev": "cf dev",
+    "build": "cf build --mode production",
+    "deploy": "ocd cf --system deploy --prebuilt --mode production",
     "db:generate": "FACTORY_DB=account drizzle-kit generate && FACTORY_DB=team drizzle-kit generate",
-    "typecheck": "tsc -p . && tsc -p web",
+    "typecheck": "cf workers types --mode production && tsc --noEmit && tsc -p web",
     "test": "vitest run"
   },
   "dependencies": {

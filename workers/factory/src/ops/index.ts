@@ -1,5 +1,4 @@
-// Importing a module registers its ops; the order is the MCP tool order. Op modules not ported
-// to the Worker yet are listed in PORTING.md and imported here as they are.
+// Importing a module registers its ops; the order is the MCP tool order.
 import '../kernel.ts'; // gives the kernel Factory's op input schemas before any op registers
 import './account.ts';
 import './changes.ts';
@@ -9,6 +8,7 @@ import './inbox.ts';
 import './installations.ts';
 import './leads.ts';
 import '../github/apply.ts'; // internal: github.event, github.prCheck
+import './dev.ts'; // dev servers only: dev.seed (web), dev.seedBoard (internal)
 import { type ChangeRow, type Ctx, conflict, registerChangeEntity } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
 import { cards, installations, leads, messages } from '../schema.ts';

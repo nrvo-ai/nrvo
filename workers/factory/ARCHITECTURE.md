@@ -3,7 +3,7 @@
 Factory is the third app on Nrvo. It holds the durable state of an agent factory (cards, leads,
 messages), receives GitHub's webhooks, routes each message to the right agent and issues the
 GitHub tokens agents act with. It never runs an agent or calls an LLM. Design:
-the spec "Factory: the board service and GitHub App" (2026-12-12, agent-coordination repository); running it: [docs/factory.md](docs/factory.md).
+the spec "Factory: the board service and GitHub App" (2026-12-12, agent-coordination repository); running and deploying it: [README.md](README.md).
 
 ```
 GitHub ── POST /hooks/github ──► verify, store in the account object, start a GitHubEventFlow
@@ -17,15 +17,18 @@ GitHub ── POST /hooks/github ──► verify, store in the account object, 
 
 ## Layout
 
-- `server/src/schema.ts`: Postgres schema `factory` (installations, repos, cards, leads, messages,
-  pulls, issue links, orchestrators, install states, webhook deliveries); kernel tables in `kernel`.
-- `server/src/ops/`: every capability, one op each, authorized inside `run`.
+- `src/index.ts`: the Worker (a thin router); `src/objects/`: the account object (identity,
+  installations, install states, webhook deliveries) and one team object per team (repos, cards,
+  leads, messages, pulls, issue links, orchestrators and the team's change log), on SQLite
+  (`src/schema/`, migrations in `drizzle/`).
+- `src/ops/`: every capability, one op each, authorized inside `run`.
 - `src/github/`: the webhook route, signature check, the router (`route.ts`: event to
   actions), `apply.ts` (the internal ops `github.event` and `github.prCheck`: actions to writes in
   a team object, as the system), the GitHub API client and the setup route.
 - `src/flows/`: the Workflows `GitHubEventFlow` (one per delivery, instance id = delivery id) and
-  `PrCheckFlow` (a delayed PR check). `src/seed.ts`: dev data.
-- `web/`: Board, Held and Setup screens on `@nrvo/ui`.
+  `PrCheckFlow` (a delayed PR check). `src/ops/dev.ts`: `dev.seed`, a demo board on dev servers.
+- `web/` (page: `index.html`): Board, Held and Setup screens on `@nrvo/ui`, served as the Worker's
+  static assets.
 
 ## Decisions
 
@@ -65,7 +68,7 @@ GitHub ── POST /hooks/github ──► verify, store in the account object, 
 
 - The orchestrator plugin and lead lifecycles (project 2, `agent-factory`), and slimming `nrvo-dev`
   (project 3).
-- A public GitHub App, open sign-up and a production deployment: no `compose.yaml` for this app.
+- A public GitHub App and open sign-up. The deployment is one open-compute instance (README.md).
 - A live socket: the board polls every 5 seconds.
 - GitHub Enterprise Server, GitLab and other forges; billing and quotas.
 - A module mount: Factory uses only the kernel and host.

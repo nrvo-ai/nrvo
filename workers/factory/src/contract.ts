@@ -159,6 +159,10 @@ export const factoryOpInputs = {
     /** `<repo id>#<number>` (pullIdOf). */
     pullId: z.string().min(3).max(200),
   }),
+  /** Dev servers only (DEV_LOGIN=1, never production); superadmin: a demo board (ops/dev.ts). */
+  'dev.seed': z.object({}),
+  /** Internal: the team half of dev.seed. */
+  'dev.seedBoard': z.object({ teamId: Id, installationId: Id }),
 };
 
 export type TeamRole = 'owner' | 'admin' | 'member';
@@ -365,6 +369,8 @@ export interface FactoryOpOutputs {
   /** `pullChecks`: the pulls (pullIdOf) to check again after a delay (PrCheckFlow). */
   'github.event': { summary: string; pullChecks: string[] };
   'github.prCheck': { summary: string };
+  'dev.seed': { teamId: string };
+  'dev.seedBoard': { ok: true };
 }
 export type FactoryCompactOpOutputs = Record<never, never>;
 export type FactoryOpName = keyof typeof factoryOpInputs;

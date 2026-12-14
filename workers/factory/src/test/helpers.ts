@@ -81,7 +81,10 @@ export const idIn = (teamId: string, prefix: string) => newScopedId(prefix, team
  * Set (or with null, clear) a Worker setting as the account object sees it (its `this.env`).
  * Settings are bindings read on each call, so a test changes them on the live object.
  */
-export const setAccountSetting = (name: 'GITHUB_APP_SLUG', value: string | null) =>
+export const setAccountSetting = (
+  name: 'GITHUB_APP_SLUG' | 'DEV_LOGIN' | 'NODE_ENV',
+  value: string | null,
+) =>
   runInDurableObject(account(), (obj) => {
     const e = (obj as unknown as { env: Record<string, unknown> }).env;
     if (value === null) delete e[name];

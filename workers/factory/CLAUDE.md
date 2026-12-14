@@ -15,22 +15,22 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
   kernel.ts       Register/Names augmentation, op input schemas
   schema/         account.ts and team.ts: Factory's SQLite tables on each side
   contract.ts     op inputs/outputs (web-safe; exported as @nrvo/factory/contract)
-  ops/            Factory's ops; index.ts registers the ported ones
+  ops/            Factory's ops; index.ts registers them (dev.ts: dev.seed, dev servers only)
   held.ts         releasing a held card (messages.approve and the GitHub router)
   github/         webhook (verify, store, start a Workflow), route.ts (event → actions), apply.ts
                   (internal ops github.event / github.prCheck), setup.ts (install claim), api client
   flows/          Workflows: GitHubEventFlow (one per delivery), PrCheckFlow (a delayed PR check)
 drizzle/        account/ and team/: one migration set per kind of object
+index.html      the web app's page; vite.config.ts builds it and the Worker together (cf build)
 web/            Vite + React on @nrvo/ui: the board, the hold queue, setup
   src/api.ts      typed rpc, query keys, hooks; no socket: live screens poll (LIVE, 5 s)
   src/shell.tsx   top bar, team switcher (the chosen team is remembered), useTeam
   src/screens/    Board, Held, Setup
 ```
 
-The move onto Workers is under way: files not ported yet are listed in `PORTING.md`.
-
-Ports: API 8791, web 5184. Env: `.env.factory`, variables prefixed `FACTORY_`. Never import
-another app.
+`npm run dev -w @nrvo/factory` (`cf dev`) serves the Worker and the web app on :5184. Settings are
+text bindings read from the build's environment and secrets set at deploy (`cloudflare.config.ts`;
+README.md lists them, with the open-compute deploy and its checks). Never import another app.
 
 ## Rules
 
@@ -48,6 +48,9 @@ another app.
   the install claim that `GET /github/setup` runs with `routeOp(..., 'internal')`. `github.event` and
   `github.prCheck` are run by the Workflows through `TeamObject.applyGitHubEvent` / `runPrCheck`
   as the system (`runSystemOp`: no caller, no role; changes recorded `via: 'system'`, no actor).
+  `dev.seedBoard` is the team half of `dev.seed`, run after the account half commits.
+- **Dev-only:** `dev.seed` (web, superadmin) exists only when `DEV_LOGIN=1` and not in production;
+  otherwise it answers `not_found`.
 - **Agents may never** approve or dismiss held messages, create or close cards, retire leads,
   merge a PR or mark one ready. The service never runs an agent or calls an LLM.
 - **Held cards:** a request from an outsider is a card with `held = true` plus a `held` message.
@@ -67,4 +70,4 @@ another app.
   identity tables and the kernel's change log itself.
 - Tests run in the Workers pool (`npm test -w @nrvo/factory`), on fresh objects per test.
 
-Run and register the GitHub App: `docs/factory.md`. Design notes: `ARCHITECTURE.md`.
+Run, deploy and register the GitHub App: `README.md`. Design notes: `ARCHITECTURE.md`.

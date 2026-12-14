@@ -62,7 +62,7 @@ packages/documents    module: a space's allowlist, documents and dated snapshots
 apps/autologger/      AutoLogger: server, web, contract, Companion module, import helper, its
                       docs, compose.yaml and Dockerfile (apps/autologger/ARCHITECTURE.md)
 apps/study/           Study: server and web (apps/study/CLAUDE.md, apps/study/docs/)
-workers/factory/         Factory: server, web, docs, compose.yaml and Dockerfile (workers/factory/CLAUDE.md,
+workers/factory/      Factory: a Worker on open-compute and its web app (workers/factory/CLAUDE.md,
                       workers/factory/ARCHITECTURE.md)
 apps/stt/             speech-to-text service (Python, GPU; own image and CI job); contract in
                       docs/developers/transcripts-v2.md

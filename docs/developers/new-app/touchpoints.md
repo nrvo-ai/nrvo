@@ -23,7 +23,8 @@ whatever the sweep finds to this file.
 - Dev: `compose.<name>.yaml` at the root (own project name, ports, volumes) or the app's
   services in `compose.dev.yaml` (`working_dir`, bind mounts, build targets).
 - Deploy: `apps/<name>/compose.yaml` (run from the repo root with `-f apps/<name>/compose.yaml`,
-  so its build context is `../..`) and `apps/<name>/Dockerfile`, like AutoLogger's and Factory's.
+  so its build context is `../..`) and `apps/<name>/Dockerfile`, like AutoLogger's. (Factory is a
+  Worker deployed to open-compute instead: workers/factory/README.md.)
 - `Dockerfile`: `COPY <app>/package.json` lines in the deps stage (every workspace!), the web build
   stage, `WEB_DIST`, `WORKDIR`, files the server reads at runtime (e.g. the import helper). Also
   check every **package** the server imports is copied (an image once lacked
