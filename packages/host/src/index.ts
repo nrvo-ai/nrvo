@@ -16,6 +16,7 @@ export * from './migrate.ts';
 export * from './oauth.ts';
 export * from './oauth-core.ts';
 export * from './origin.ts';
+export * from './outbox.ts';
 export * from './router.ts';
 export * from './rpc.ts';
 export * from './schema.ts';

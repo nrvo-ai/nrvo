@@ -27,6 +27,8 @@ src/config.ts    HostConfig (public URL, sign-in options, naming); assertHostCon
 src/origin.ts    crossOriginProblem: the same-origin rule for cookie-authenticated writes
 src/github.ts    appJwt: the GitHub App JWT for apps that act as a GitHub App
 src/schema.ts    the host's identity tables (Drizzle; apps' account sets generate them)
+src/outbox.ts    enqueue / drainOutbox: messages a scoped object owes another, sent after commit;
+                 outboxSchema.ts is its table (in every scoped object's set that enqueues)
 src/migrate.ts   migrateWithBaseline: an object's set, marking the baseline on DDL-made objects
 src/testing.ts   (@nrvo/host/testing) the legacy DDL and schemaSnapshot, for upgrade tests only
 test/            vitest in the Workers pool (@cloudflare/vitest-pool-workers), real objects
@@ -63,6 +65,11 @@ test/            vitest in the Workers pool (@cloudflare/vitest-pool-workers), r
   test sets (`npm run db:generate -w @nrvo/host`); never edit a generated migration.
   `migrateWithBaseline` is only for apps whose objects predate this (Factory): it marks the set's
   baseline on objects the old DDL made.
+- **Cross-object writes after commit go through the outbox:** `enqueue(ctx.db, { kind, payload })`
+  in the op; the object overrides `deliver(kind, payload)` (idempotent: an RPC to the receiver).
+  The base delivers after each op and from `alarm()`, oldest first, retrying with backoff
+  (2^attempts s, at most 10 min); a message is never dropped and its payload is never logged.
+  Use `afterCommit` only for work whose failure the caller should see.
 - **Long-polls** cannot carry an `AbortSignal` across RPC: they end at their own deadline.
 - Erasable TypeScript only; relative imports end in `.ts`.
 

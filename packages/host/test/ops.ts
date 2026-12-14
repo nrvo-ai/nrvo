@@ -4,6 +4,7 @@
 import { type Ctx, defineOp, type ObjectRef, useOpInputs } from '@nrvo/kernel';
 import { count } from 'drizzle-orm';
 import { z } from 'zod';
+import { enqueue } from '../src/outbox.ts';
 import { users } from '../src/schema.ts';
 import { registerTokenOps, tokenOpInputs } from '../src/tokenOps.ts';
 
@@ -17,6 +18,7 @@ export const inputs = {
   'notes.add': z.object({ team, id: z.string(), body: z.string() }),
   'notes.boom': z.object({ team }),
   'notes.internal': z.object({ team, id: z.string() }),
+  'notes.send': z.object({ team, id: z.string(), fail: z.boolean().default(false) }),
   ...tokenOpInputs,
 };
 useOpInputs(inputs);
@@ -81,5 +83,20 @@ defineOp({
   home,
   async run(ctx, input) {
     return { id: (input as { id: string }).id, role: ctx.role };
+  },
+});
+
+// Sends a message through the outbox (to the account object); with `fail`, throws after enqueuing.
+defineOp({
+  name: 'notes.send',
+  description: 'Send a note to the account through the outbox.',
+  kind: 'write',
+  surfaces: ['web'],
+  home,
+  async run(ctx, input) {
+    const { id, fail } = input as { id: string; fail: boolean };
+    await enqueue(ctx.db, { kind: 'note.sent', payload: { id } });
+    if (fail) throw new Error('failed after enqueue');
+    return { id };
   },
 });

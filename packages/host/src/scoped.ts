@@ -22,6 +22,7 @@ import {
   type TeamRole,
 } from '@nrvo/kernel';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
+import { drainOutbox } from './outbox.ts';
 import { type OpOutcome, objectName, outcome, type ScopedRpc } from './router.ts';
 
 /** The storage key holding the object's ref. */
@@ -33,6 +34,11 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
   readonly bus = new Bus();
   readonly queue = createOpQueue();
   #self: ObjectRef | null = null;
+  /** Whether this object's set has the outbox table (outboxSchema.ts). */
+  #hasOutbox = false;
+  /** The delivery run in progress, and whether another must follow it. */
+  #delivering: Promise<void> | null = null;
+  #again = false;
 
   constructor(ctx: DurableObjectState, env: E) {
     super(ctx, env);
@@ -41,6 +47,10 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
       // After construction, so a subclass's migrate() can use its own fields.
       await Promise.resolve();
       await this.migrate();
+      this.#hasOutbox =
+        ctx.storage.sql
+          .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbox'")
+          .toArray().length > 0;
       this.#self = (await ctx.storage.get<ObjectRef>(SELF_KEY)) ?? null;
     });
   }
@@ -53,6 +63,47 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
    * object; a throw fails the object's start.
    */
   abstract migrate(): void | Promise<void>;
+
+  /**
+   * Send one outbox message (`enqueue`, outbox.ts) to the object it is for, e.g. an RPC to the
+   * app's account object. Must be idempotent: a message can arrive again after a delivery whose
+   * answer was lost. A throw is retried later. The default refuses: an app that enqueues
+   * overrides it.
+   */
+  protected deliver(kind: string, _payload: unknown): Promise<void> {
+    return Promise.reject(new Error(`no delivery for outbox message ${kind}`));
+  }
+
+  /** Retries the outbox's failed deliveries when their backoff ends. */
+  override async alarm(): Promise<void> {
+    await this.#flushOutbox();
+  }
+
+  /** Deliver due outbox messages (one run at a time); set the alarm for what is left. */
+  #flushOutbox(): Promise<void> {
+    if (!this.#hasOutbox) return Promise.resolve();
+    if (this.#delivering) {
+      this.#again = true;
+      return this.#delivering;
+    }
+    this.#delivering = (async () => {
+      do {
+        this.#again = false;
+        const next = await drainOutbox(this.db, (kind, payload) => this.deliver(kind, payload));
+        if (next !== null) await this.ctx.storage.setAlarm(next);
+      } while (this.#again);
+    })().finally(() => {
+      this.#delivering = null;
+    });
+    return this.#delivering;
+  }
+
+  /** Run an op, then (committed) deliver what it put in the outbox; delivery never fails it. */
+  async #afterOp<T>(run: () => Promise<T>): Promise<T> {
+    const out = await run();
+    await this.#flushOutbox().catch((e) => console.error('outbox:', (e as Error).message));
+    return out;
+  }
 
   /** This object's ref, once a call has named it (null before the first call). */
   get self(): ObjectRef | null {
@@ -72,7 +123,7 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
       await this.#claim(self);
       const { db, bus, queue } = this;
       const env = { db, storage: this.ctx.storage, bus, queue, self, role };
-      return executeOp(env, name as OpName, input, actor, surface);
+      return this.#afterOp(() => executeOp(env, name as OpName, input, actor, surface));
     });
   }
 
@@ -91,7 +142,9 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
       await this.#claim(self);
       const { db, bus, queue } = this;
       const env = { db, storage: this.ctx.storage, bus, queue, self, role: null };
-      return executeOp(env, name as OpName, input, systemActor(clientName), 'internal');
+      return this.#afterOp(() =>
+        executeOp(env, name as OpName, input, systemActor(clientName), 'internal'),
+      );
     });
   }
 
