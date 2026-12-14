@@ -25,15 +25,17 @@ re-exports the kernel and module tables; `apps/study/server/drizzle.config.ts` l
 knowledge, media and transcripts schema files plus Study's own. A kernel or module change missed in
 one of them leaves that app's database behind.
 
-**Factory** (Workers, SQLite Durable Objects) is different. Its drizzle config covers only
-Factory's own tables, in two sets: `src/schema/account.ts` → `drizzle/account` (the account
-object) and `src/schema/team.ts` → `drizzle/team` (each team object); `npm run db:generate -w
-@nrvo/factory` generates both. Each object applies its set itself when it starts (drizzle's
-durable-sqlite `migrate`, in its `migrate()`); there is no migrate command. The tables of
-`packages/host` (identity) and `packages/kernel` (the change log) are not migrations at all: each
-object creates them from DDL on start (`HOST_IDENTITY_DDL`, `KERNEL_CHANGES_DDL`), which must
-match their schema files (a versioned migration path for them is due before their data must be
-kept). `kernel-pg` changes never touch Factory. Timestamps on the Workers side are integer
+**Factory** (Workers, SQLite Durable Objects) is different. It has one migration set per kind of
+object: `drizzle/account` (the account object: `src/schema/account.ts` plus
+`packages/host/src/schema.ts` and `packages/kernel/src/schema.ts`) and `drizzle/team` (each team
+object: `src/schema/team.ts` plus the kernel's); `npm run db:generate -w @nrvo/factory` generates
+both. Each object applies its set itself when it starts (`migrateWithBaseline` from
+`@nrvo/host`, in its `migrate()`); there is no migrate command. So a change to
+`packages/host/src/schema.ts` or `packages/kernel/src/schema.ts` regenerates every Workers app's
+sets, plus the host's and kernel's test sets (`npm run db:generate -w @nrvo/host`, `-w
+@nrvo/kernel`). Objects made before the host and kernel tables were migrations (by the old DDL)
+are upgraded by `migrateWithBaseline`, which marks the set's baseline as applied instead of
+running it. `kernel-pg` changes never touch Factory. Timestamps on the Workers side are integer
 milliseconds whose defaults are set by the app (`$defaultFn`), not by SQLite: a raw SQL insert
 must set `created_at` and `updated_at` itself.
 
