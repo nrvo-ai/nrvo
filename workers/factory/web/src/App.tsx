@@ -1,7 +1,17 @@
 // Factory's web app: sign-in, then for the chosen team the board, the hold queue and setup.
 // Built from @nrvo/ui's primitives with Factory's adapter.
 
-import { Button, Card, CardContent, CardHeader, CardTitle, Input, UiRoot } from '@nrvo/ui';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  type ConsentCopy,
+  ConsentScreen,
+  Input,
+  UiRoot,
+} from '@nrvo/ui';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { Redirect, Route, Switch } from 'wouter';
 import { factoryUi } from './adapter.ts';
@@ -16,22 +26,49 @@ import { Shell, TeamProvider } from './shell.tsx';
 export function App() {
   return (
     <UiRoot adapter={factoryUi}>
-      <Gate>
-        <Switch>
-          <Route path="/" component={Board} />
-          <Route path="/held" component={Held} />
-          <Route path="/setup" component={Setup} />
-          <Route>
-            <Redirect to="/" />
-          </Route>
-        </Switch>
-      </Gate>
+      <Switch>
+        <Route path="/oauth/consent">
+          <Gate bare>
+            <FactoryConsent />
+          </Gate>
+        </Route>
+        <Route>
+          <Gate>
+            <Switch>
+              <Route path="/" component={Board} />
+              <Route path="/held" component={Held} />
+              <Route path="/setup" component={Setup} />
+              <Route>
+                <Redirect to="/" />
+              </Route>
+            </Switch>
+          </Gate>
+        </Route>
+      </Switch>
     </UiRoot>
   );
 }
 
-/** Shows the sign-in screen until the session cookie names an active account, then its teams. */
-function Gate({ children }: { children: ReactNode }) {
+/** What an agent connecting over OAuth may do in Factory, on the shared consent screen. */
+const FACTORY_CONSENT: ConsentCopy = {
+  appName: 'Factory',
+  access:
+    "it can see your teams' boards, claim and move cards, register orchestrators and leads, and get GitHub tokens for its leads. Approving held requests, connecting GitHub and managing teams and tokens stay with you in this app.",
+  footer:
+    'Every change it makes is logged under your name. To cut off its access, remove the connection in the app you are connecting.',
+};
+
+/** `/oauth/consent`: an agent asks to act as the signed-in user (a page of its own, no team). */
+function FactoryConsent() {
+  const me = useOp(qk.me, 'me.get', {}, { retry: false });
+  return <ConsentScreen user={me.data?.user ?? null} copy={FACTORY_CONSENT} />;
+}
+
+/**
+ * Shows the sign-in screen until the session cookie names an active account, then its teams
+ * (`bare`: the children alone, outside the team shell).
+ */
+function Gate({ children, bare = false }: { children: ReactNode; bare?: boolean }) {
   const me = useOp(qk.me, 'me.get', {}, { retry: false });
   const caps = useCapabilities();
   const posthog = caps.data?.posthog ?? null;
@@ -64,6 +101,7 @@ function Gate({ children }: { children: ReactNode }) {
       </Shell>
     );
   const user = me.data.user;
+  if (bare) return <>{children}</>;
   return (
     <TeamProvider
       fallback={(teams) => (
