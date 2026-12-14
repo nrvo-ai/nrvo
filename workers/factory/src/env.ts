@@ -31,6 +31,9 @@ export interface Env {
   GITHUB_APP_CLIENT_SECRET?: string;
   GITHUB_API_URL?: string;
   GITHUB_APP_SLUG?: string;
+  /** PostHog project key (secret); without it no analytics are sent or loaded. */
+  POSTHOG_KEY?: string;
+  POSTHOG_HOST?: string;
 }
 
 const bool = (v: string | undefined) => v?.trim() === '1' || v?.trim() === 'true';
@@ -72,6 +75,12 @@ export function settings(env: Env) {
     },
   };
 }
+
+/** The PostHog config (`key` absent: analytics off). */
+export const posthogConfig = (env: Env) => ({
+  key: env.POSTHOG_KEY?.trim() || undefined,
+  host: env.POSTHOG_HOST?.trim() || 'https://us.i.posthog.com',
+});
 
 export type Settings = ReturnType<typeof settings>;
 

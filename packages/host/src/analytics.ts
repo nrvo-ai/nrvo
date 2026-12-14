@@ -1,0 +1,75 @@
+// Product analytics over PostHog's capture API. One `op_ran` event per op a person runs and one
+// `$exception` per uncaught error. Events carry only the fields of OpEvent (never an op's input,
+// output or error message) and go out with `fetch` inside `waitUntil`, so analytics never delays
+// or fails a request. Without a key nothing is sent. (No posthog-node: it batches for long-lived
+// processes, which a Worker is not.)
+
+import type { Actor, Surface } from '@nrvo/kernel';
+
+/** The only properties an `op_ran` event carries. */
+export interface OpEvent {
+  app: string;
+  op: string;
+  surface: Surface;
+  via: Actor['via'];
+  clientName: string | null;
+  userId: string;
+  durationMs: number;
+  ok: boolean;
+  errorCode: string | null;
+}
+
+export interface AnalyticsConfig {
+  /** The PostHog project key; without it nothing is sent. */
+  key?: string;
+  host: string;
+  app: string;
+}
+
+export interface Analytics {
+  /** The app name every event carries. */
+  readonly app: string;
+  opRan(e: OpEvent): void;
+  exception(err: unknown, context: { op?: string; userId?: string }): void;
+}
+
+export const DEFAULT_POSTHOG_HOST = 'https://us.i.posthog.com';
+
+export function createAnalytics(
+  config: AnalyticsConfig,
+  waitUntil: (p: Promise<unknown>) => void,
+): Analytics {
+  const key = config.key?.trim();
+  const send = (event: string, distinctId: string, properties: Record<string, unknown>) => {
+    if (!key) return;
+    const url = `${config.host.replace(/\/$/, '')}/batch/`;
+    const body = JSON.stringify({
+      api_key: key,
+      batch: [{ event, distinct_id: distinctId, properties, timestamp: new Date().toISOString() }],
+    });
+    try {
+      waitUntil(
+        fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body })
+          .then((r) => r.body?.cancel())
+          .catch(() => {}),
+      );
+    } catch {
+      // Analytics must never fail a request.
+    }
+  };
+  return {
+    app: config.app,
+    opRan(e) {
+      send('op_ran', e.userId, { ...e });
+    },
+    exception(err, context) {
+      const error = err instanceof Error ? err : new Error(String(err));
+      send('$exception', context.userId || `${config.app}-server`, {
+        $exception_message: error.message,
+        $exception_type: error.name,
+        op: context.op ?? null,
+        ...(context.userId ? {} : { $process_person_profile: false }),
+      });
+    },
+  };
+}

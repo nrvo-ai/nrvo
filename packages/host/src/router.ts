@@ -22,6 +22,7 @@ import {
   type TeamRole,
   toRpcError,
 } from '@nrvo/kernel';
+import type { Analytics } from './analytics.ts';
 
 /** What an object's `runOp` returns across RPC. */
 export type OpOutcome = { ok: true; data: unknown } | { ok: false; error: RpcError };
@@ -100,6 +101,42 @@ function unwrap(o: OpOutcome): unknown {
  * code (a Worker route) passes 'internal'.
  */
 export async function routeOp(
+  env: RouterEnv,
+  name: string,
+  input: unknown,
+  actor: Actor,
+  surface: Surface,
+  analytics?: Analytics,
+): Promise<unknown> {
+  // Internal ops (server-side, run as the system) are not product usage: not reported.
+  if (!analytics || surface === 'internal') return dispatchOp(env, name, input, actor, surface);
+  const started = Date.now();
+  const report = (ok: boolean, errorCode: string | null) =>
+    analytics.opRan({
+      app: analytics.app,
+      op: name,
+      surface,
+      via: actor.via,
+      clientName: actor.clientName,
+      userId: actor.user.id,
+      durationMs: Date.now() - started,
+      ok,
+      errorCode,
+    });
+  try {
+    const data = await dispatchOp(env, name, input, actor, surface);
+    report(true, null);
+    return data;
+  } catch (e) {
+    const code = e instanceof AppError ? e.code : toRpcError(e).code;
+    report(false, code);
+    if (!(e instanceof AppError) || code === 'internal')
+      analytics.exception(e, { op: name, userId: actor.user.id });
+    throw e;
+  }
+}
+
+async function dispatchOp(
   env: RouterEnv,
   name: string,
   input: unknown,

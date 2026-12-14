@@ -23,6 +23,7 @@ import {
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
+import type { Analytics } from './analytics.ts';
 import {
   coerceArguments,
   looksLikeStaleToolList,
@@ -225,7 +226,7 @@ export const mcpInstructions = () =>
   `${mcpConfig().instructions}\n\nTool list version: ${mcpTools().version}. A tool error naming a different version means the server's tools changed after you connected; reconnect the ${mcpConfig().title} MCP server to refresh them.`;
 
 /** An MCP server for one request by `actor`; tool calls run through the router on `env`. */
-export function createMcpServer(env: RouterEnv, actor: Actor): Server {
+export function createMcpServer(env: RouterEnv, actor: Actor, analytics?: Analytics): Server {
   const server = new Server(
     { name: mcpConfig().name, title: mcpConfig().title, version: mcpServerVersion() },
     { capabilities: { tools: {}, prompts: {} }, instructions: mcpInstructions() },
@@ -247,7 +248,7 @@ export function createMcpServer(env: RouterEnv, actor: Actor): Server {
     );
     try {
       // No abort signal: it cannot cross a Durable Object call (long-polls end at their deadline).
-      const data = await routeOp(env, op, args, actor, 'mcp');
+      const data = await routeOp(env, op, args, actor, 'mcp', analytics);
       return resultContent(op, data);
     } catch (e) {
       const err = toRpcError(e);
@@ -290,8 +291,11 @@ export function createMcpServer(env: RouterEnv, actor: Actor): Server {
 }
 
 /** POST /mcp (and 405 for GET / DELETE), mounted by createWorkerApp. */
-export function mcpRoutes(env: RouterEnv, config: Pick<HostConfig, 'publicUrl'>): Hono {
-  const mcpRoutes = new Hono();
+export function mcpRoutes(
+  env: RouterEnv,
+  config: Pick<HostConfig, 'publicUrl'>,
+): Hono<{ Variables: { analytics?: Analytics } }> {
+  const mcpRoutes = new Hono<{ Variables: { analytics?: Analytics } }>();
 
   mcpRoutes.use(
     '/mcp',
@@ -329,7 +333,7 @@ export function mcpRoutes(env: RouterEnv, config: Pick<HostConfig, 'publicUrl'>)
         401,
       );
     }
-    const server = createMcpServer(env, actor);
+    const server = createMcpServer(env, actor, c.get('analytics'));
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

@@ -4,7 +4,7 @@
 
 import { createWorkerApp, securityHeaders } from '@nrvo/host';
 import { Hono } from 'hono';
-import { type Env, githubConfigured, hostConfig, settings } from './env.ts';
+import { type Env, githubConfigured, hostConfig, posthogConfig, settings } from './env.ts';
 import { GITHUB_SETUP_ROUTE, handleGitHubSetup } from './github/setup.ts';
 import { GITHUB_WEBHOOK_ROUTE, handleGitHubWebhook } from './github/webhook.ts';
 import './mcp.ts';
@@ -20,6 +20,7 @@ export { routerEnv } from './router.ts';
 
 function createApp(env: Env): Hono {
   const s = settings(env);
+  const ph = posthogConfig(env);
   const app = new Hono();
   app.use('/api/capabilities', securityHeaders);
   app.get('/api/capabilities', (c) =>
@@ -31,6 +32,7 @@ function createApp(env: Env): Hono {
         github: githubConfigured(s),
         appSlug: s.github.appSlug,
         publicUrl: s.publicUrl,
+        posthog: ph.key ? { key: ph.key, host: ph.host } : null,
       },
     }),
   );
@@ -38,7 +40,10 @@ function createApp(env: Env): Hono {
   app.post(GITHUB_WEBHOOK_ROUTE, (c) => handleGitHubWebhook(c.req.raw, env));
   // Where GitHub sends the installer back: completes the install claim (github/setup.ts).
   app.get(GITHUB_SETUP_ROUTE, (c) => handleGitHubSetup(c.req.raw, env));
-  app.route('/', createWorkerApp({ ...hostConfig(env), env: routerEnv(env), assets: env.ASSETS }));
+  app.route(
+    '/',
+    createWorkerApp({ ...hostConfig(env), env: routerEnv(env), assets: env.ASSETS, posthog: ph }),
+  );
   return app;
 }
 
@@ -46,8 +51,8 @@ function createApp(env: Env): Hono {
 let app: Hono | null = null;
 
 export default {
-  fetch(req: Request, env: Env): Promise<Response> | Response {
+  fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> | Response {
     app ??= createApp(env);
-    return app.fetch(req);
+    return app.fetch(req, env, ctx);
   },
 } satisfies ExportedHandler<Env>;

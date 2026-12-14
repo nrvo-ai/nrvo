@@ -4,6 +4,7 @@
 
 import { HTTP_STATUS, toRpcError } from '@nrvo/kernel';
 import { Hono } from 'hono';
+import type { Analytics } from './analytics.ts';
 import { accountStub, type RouterEnv, routeOp } from './router.ts';
 
 export function bearerFrom(header: string | undefined | null): string | undefined {
@@ -22,8 +23,8 @@ export function credentialHeaders(req: Request): [string, string][] {
 }
 
 /** POST /api/rpc/:op. Bearer callers get the MCP surface; browsers get the web surface. */
-export function rpcRoutes(env: RouterEnv): Hono {
-  const app = new Hono();
+export function rpcRoutes(env: RouterEnv): Hono<{ Variables: { analytics?: Analytics } }> {
+  const app = new Hono<{ Variables: { analytics?: Analytics } }>();
   app.post('/api/rpc/:op', async (c) => {
     const actor = await accountStub(env.ACCOUNT).resolveActor(credentialHeaders(c.req.raw));
     if (!actor) {
@@ -35,7 +36,7 @@ export function rpcRoutes(env: RouterEnv): Hono {
     const input = await c.req.json().catch(() => ({}));
     const surface = actor.via === 'mcp' ? 'mcp' : 'web';
     try {
-      const data = await routeOp(env, c.req.param('op'), input, actor, surface);
+      const data = await routeOp(env, c.req.param('op'), input, actor, surface, c.get('analytics'));
       return c.json({ ok: true, data });
     } catch (e) {
       const error = toRpcError(e);

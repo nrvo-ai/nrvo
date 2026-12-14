@@ -96,6 +96,7 @@ describe('MCP', () => {
     const { data } = (await res.json()) as { data: Record<string, unknown> };
     expect(data).toMatchObject({ github: expect.any(Boolean), appSlug: null });
     expect(typeof data.publicUrl).toBe('string');
+    expect(data.posthog).toBeNull(); // no POSTHOG_KEY in tests
   });
 
   it('GitHub counts as configured only with its app slug', () => {

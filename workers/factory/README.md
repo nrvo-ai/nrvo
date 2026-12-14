@@ -34,22 +34,24 @@ seconds; there is no socket.
 Text settings are read from the environment **when the Worker is built** (`npm run build`) and
 baked into the build; change one by building and deploying again. Secrets are set at deploy.
 
-| Setting                    | Kind   | What                                                                                                                                                                         |
-| -------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FACTORY_PUBLIC_URL`       | text   | **Required** for every deploy: the origin people use (sign-in redirects, OAuth issuer, MCP resource), no trailing slash. In production every request fails without it.       |
-| `FACTORY_NODE_ENV`         | text   | The Worker's `NODE_ENV`. Default `production` for `cf build --mode production`, `development` under `cf dev`. Production turns the dev sign-in off and makes cookies secure. |
-| `DEV_LOGIN`                | text   | `1`: the email-only dev sign-in and `dev.seed`. Never in production, and only when the public URL is localhost, 127.0.0.1 or a name under `.localhost`.                      |
-| `SUPERADMIN_EMAILS`        | text   | Comma-separated emails that become superadmins on sign-in (the first account ever is one too).                                                                               |
-| `FACTORY_REQUIRE_APPROVAL` | text   | `0` opens sign-up; by default new accounts wait for a superadmin.                                                                                                            |
-| `GOOGLE_CLIENT_ID`         | text   | Google sign-in, with `GOOGLE_CLIENT_SECRET`.                                                                                                                                 |
-| `GITHUB_APP_ID`            | text   | The GitHub App's id.                                                                                                                                                         |
-| `GITHUB_APP_SLUG`          | text   | The name in `github.com/apps/<slug>`. Installs start from it and the App's own comments (`<slug>[bot]`) are recognised by it.                                                |
-| `GITHUB_APP_CLIENT_ID`     | text   | The App's OAuth client id, used to check who finishes an install.                                                                                                            |
-| `GITHUB_API_URL`           | text   | Default `https://api.github.com`.                                                                                                                                            |
-| `GOOGLE_CLIENT_SECRET`     | secret | Google sign-in's client secret.                                                                                                                                              |
-| `GITHUB_APP_PRIVATE_KEY`   | secret | The App's private key (the PEM text).                                                                                                                                        |
-| `GITHUB_WEBHOOK_SECRET`    | secret | The secret set on the App; every delivery to `/hooks/github` is checked against it (without it the route answers 503).                                                       |
-| `GITHUB_APP_CLIENT_SECRET` | secret | The App's OAuth client secret.                                                                                                                                               |
+| Setting                    | Kind   | What                                                                                                                                                                                                                                                        |
+| -------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FACTORY_PUBLIC_URL`       | text   | **Required** for every deploy: the origin people use (sign-in redirects, OAuth issuer, MCP resource), no trailing slash. In production every request fails without it.                                                                                      |
+| `FACTORY_NODE_ENV`         | text   | The Worker's `NODE_ENV`. Default `production` for `cf build --mode production`, `development` under `cf dev`. Production turns the dev sign-in off and makes cookies secure.                                                                                |
+| `DEV_LOGIN`                | text   | `1`: the email-only dev sign-in and `dev.seed`. Never in production, and only when the public URL is localhost, 127.0.0.1 or a name under `.localhost`.                                                                                                     |
+| `SUPERADMIN_EMAILS`        | text   | Comma-separated emails that become superadmins on sign-in (the first account ever is one too).                                                                                                                                                              |
+| `FACTORY_REQUIRE_APPROVAL` | text   | `0` opens sign-up; by default new accounts wait for a superadmin.                                                                                                                                                                                           |
+| `GOOGLE_CLIENT_ID`         | text   | Google sign-in, with `GOOGLE_CLIENT_SECRET`.                                                                                                                                                                                                                |
+| `GITHUB_APP_ID`            | text   | The GitHub App's id.                                                                                                                                                                                                                                        |
+| `GITHUB_APP_SLUG`          | text   | The name in `github.com/apps/<slug>`. Installs start from it and the App's own comments (`<slug>[bot]`) are recognised by it.                                                                                                                               |
+| `GITHUB_APP_CLIENT_ID`     | text   | The App's OAuth client id, used to check who finishes an install.                                                                                                                                                                                           |
+| `GITHUB_API_URL`           | text   | Default `https://api.github.com`.                                                                                                                                                                                                                           |
+| `POSTHOG_HOST`             | text   | PostHog capture host. Default `https://us.i.posthog.com`.                                                                                                                                                                                                   |
+| `POSTHOG_KEY`              | secret | PostHog project key. Without it nothing is sent, the web app loads no PostHog and `/api/capabilities` reports `posthog: null`. Events: `op_ran` per op and `$exception`; session replay is off. Ops run by the system (webhook Workflows) are not reported. |
+| `GOOGLE_CLIENT_SECRET`     | secret | Google sign-in's client secret.                                                                                                                                                                                                                             |
+| `GITHUB_APP_PRIVATE_KEY`   | secret | The App's private key (the PEM text).                                                                                                                                                                                                                       |
+| `GITHUB_WEBHOOK_SECRET`    | secret | The secret set on the App; every delivery to `/hooks/github` is checked against it (without it the route answers 503).                                                                                                                                      |
+| `GITHUB_APP_CLIENT_SECRET` | secret | The App's OAuth client secret.                                                                                                                                                                                                                              |
 
 Without the App id, slug, key and webhook secret the service still runs (the board, `dev.seed` and
 the ops work); GitHub features report that GitHub is not configured.
@@ -81,6 +83,7 @@ secret, empty when unused:
   "GITHUB_WEBHOOK_SECRET": "<random string, the same as on the GitHub App>",
   "GITHUB_APP_PRIVATE_KEY": "",
   "GITHUB_APP_CLIENT_SECRET": "",
+  "POSTHOG_KEY": "",
   "GOOGLE_CLIENT_SECRET": ""
 }
 ```

@@ -5,6 +5,7 @@
 
 export { AppError } from '@nrvo/kernel';
 export * from './account.ts';
+export * from './analytics.ts';
 export * from './auth.ts';
 export * from './coerce.ts';
 export * from './config.ts';

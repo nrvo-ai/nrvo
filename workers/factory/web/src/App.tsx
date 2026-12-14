@@ -2,9 +2,10 @@
 // Built from @nrvo/ui's primitives with Factory's adapter.
 
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, UiRoot } from '@nrvo/ui';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { Redirect, Route, Switch } from 'wouter';
 import { factoryUi } from './adapter.ts';
+import { identifyUser, initAnalytics } from './analytics.ts';
 import { errorMessage, qk, RpcError, useCapabilities, useOp } from './api.ts';
 import { LoadError, Loading, Muted } from './parts.tsx';
 import { Board } from './screens/Board.tsx';
@@ -32,6 +33,15 @@ export function App() {
 /** Shows the sign-in screen until the session cookie names an active account, then its teams. */
 function Gate({ children }: { children: ReactNode }) {
   const me = useOp(qk.me, 'me.get', {}, { retry: false });
+  const caps = useCapabilities();
+  const posthog = caps.data?.posthog ?? null;
+  const userId = me.data?.user.id;
+  useEffect(() => {
+    initAnalytics(posthog);
+  }, [posthog]);
+  useEffect(() => {
+    if (posthog && userId) identifyUser(userId);
+  }, [posthog, userId]);
   if (me.isPending)
     return (
       <Shell>

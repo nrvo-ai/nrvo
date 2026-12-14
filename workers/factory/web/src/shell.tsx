@@ -37,6 +37,7 @@ import {
   useState,
 } from 'react';
 import { Link, useLocation } from 'wouter';
+import { resetAnalytics } from './analytics.ts';
 import { LIVE, qk, useOp, useWrite } from './api.ts';
 
 const TEAM_KEY = 'factory:team';
@@ -122,6 +123,7 @@ export function Shell({
 function TopBar({ user }: { user?: { name: string; email: string } }) {
   const signOut = async () => {
     await fetch('/auth/logout', { method: 'POST' });
+    await resetAnalytics();
     location.href = '/';
   };
   const team = useContext(TeamContext);

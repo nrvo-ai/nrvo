@@ -52,11 +52,16 @@ export const routerEnv = (env: Cloudflare.Env): RouterEnv => ({
   teamOf: teamOfTeam,
 });
 
-let app: ReturnType<typeof createWorkerApp> | null = null;
-
+// The app is built per request so a test can turn PostHog on (`x-test-posthog: on`); by default
+// no key is set and nothing is sent.
 export default {
-  fetch(req: Request, env: Cloudflare.Env): Promise<Response> | Response {
-    app ??= createWorkerApp({ ...TEST_CONFIG, env: routerEnv(env) });
-    return app.fetch(req);
+  fetch(req: Request, env: Cloudflare.Env, ctx: ExecutionContext): Promise<Response> | Response {
+    const key = req.headers.get('x-test-posthog') === 'on' ? 'phc_test' : undefined;
+    const app = createWorkerApp({
+      ...TEST_CONFIG,
+      env: routerEnv(env),
+      posthog: { key, host: 'https://ph.test' },
+    });
+    return app.fetch(req, env, ctx);
   },
 };

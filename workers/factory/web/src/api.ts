@@ -114,6 +114,7 @@ export interface Capabilities {
   github: boolean;
   appSlug: string | null;
   publicUrl: string;
+  posthog: { key: string; host: string } | null;
 }
 
 export function useCapabilities() {
