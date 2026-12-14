@@ -283,12 +283,14 @@ Expected: all pass, the same test count as before the move.
 ### Task 12: PostHog: op events, Worker errors and web analytics
 
 **Files:**
+
 - Create: `packages/host/src/analytics.ts`
 - Modify: `packages/host/src/router.ts` (report each op), `packages/host/src/worker.ts` (report uncaught errors; expose the web config in `/api/capabilities`)
 - Modify: `workers/factory/cloudflare.config.ts` (secret `POSTHOG_KEY`, text `POSTHOG_HOST` default `https://us.i.posthog.com`), `workers/factory/web/src/` (init, identify, reset), `workers/factory/package.json` (`posthog-js`)
 - Test: `packages/host/test/analytics.test.ts`
 
 **Interfaces:**
+
 - Consumes: `routeOp`, `createWorkerApp` (Task 5); Factory web sign-in state (Task 10).
 - Produces:
   - `interface OpEvent { app: string; op: string; surface: Surface; via: Via; clientName: string | null; userId: string; durationMs: number; ok: boolean; errorCode: string | null }`
