@@ -69,6 +69,9 @@ test/            vitest in the Workers pool (@cloudflare/vitest-pool-workers), r
   in the op; the object overrides `deliver(kind, payload)` (idempotent: an RPC to the receiver).
   The base delivers after each op and from `alarm()`, oldest first, retrying with backoff
   (2^attempts s, at most 10 min); a message is never dropped and its payload is never logged.
+  An op that leaves messages also arms the alarm in its own commit (30 s), so a crash before
+  delivery cannot strand them. An object with an outbox gives the base its only alarm: a subclass
+  that needs one of its own must merge its deadline with the outbox's and call `super.alarm()`.
   `afterCommit(task, { required: true })` is for follow-up work whose failure the caller must see.
 - **Long-polls** cannot carry an `AbortSignal` across RPC: they end at their own deadline.
 - Erasable TypeScript only; relative imports end in `.ts`.

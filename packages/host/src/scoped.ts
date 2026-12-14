@@ -25,6 +25,9 @@ import { drizzle } from 'drizzle-orm/durable-sqlite';
 import { drainOutbox } from './outbox.ts';
 import { type OpOutcome, objectName, outcome, type ScopedRpc } from './router.ts';
 
+/** How long after a commit the alarm delivers outbox messages the object did not get to send. */
+const OUTBOX_GUARD_MS = 30_000;
+
 /** The storage key holding the object's ref. */
 export const SELF_KEY = 'nrvo:self';
 
@@ -74,6 +77,23 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
     return Promise.reject(new Error(`no delivery for outbox message ${kind}`));
   }
 
+  /**
+   * The storage an op runs in: its transaction also arms the alarm when the op leaves messages in
+   * the outbox, in the same commit. Should the object die before delivering them, the alarm still
+   * does. (The kernel uses only `transaction`.)
+   */
+  readonly #opStorage = {
+    transaction: <T>(fn: (txn: DurableObjectTransaction) => Promise<T>): Promise<T> =>
+      this.ctx.storage.transaction(async (txn) => {
+        const out = await fn(txn);
+        if (this.#hasOutbox && (await this.ctx.storage.getAlarm()) === null) {
+          const waiting = this.ctx.storage.sql.exec('SELECT 1 FROM outbox LIMIT 1').toArray();
+          if (waiting.length) await this.ctx.storage.setAlarm(Date.now() + OUTBOX_GUARD_MS);
+        }
+        return out;
+      }),
+  } as unknown as DurableObjectStorage;
+
   /** Retries the outbox's failed deliveries when their backoff ends. */
   override async alarm(): Promise<void> {
     await this.#flushOutbox();
@@ -91,6 +111,7 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
         this.#again = false;
         const next = await drainOutbox(this.db, (kind, payload) => this.deliver(kind, payload));
         if (next !== null) await this.ctx.storage.setAlarm(next);
+        else await this.ctx.storage.deleteAlarm();
       } while (this.#again);
     })().finally(() => {
       this.#delivering = null;
@@ -122,7 +143,7 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
     return outcome(async () => {
       await this.#claim(self);
       const { db, bus, queue } = this;
-      const env = { db, storage: this.ctx.storage, bus, queue, self, role };
+      const env = { db, storage: this.#opStorage, bus, queue, self, role };
       return this.#afterOp(() => executeOp(env, name as OpName, input, actor, surface));
     });
   }
@@ -141,7 +162,7 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
     return outcome(async () => {
       await this.#claim(self);
       const { db, bus, queue } = this;
-      const env = { db, storage: this.ctx.storage, bus, queue, self, role: null };
+      const env = { db, storage: this.#opStorage, bus, queue, self, role: null };
       return this.#afterOp(() =>
         executeOp(env, name as OpName, input, systemActor(clientName), 'internal'),
       );

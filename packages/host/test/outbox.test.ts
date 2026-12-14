@@ -75,6 +75,27 @@ describe('outbox', () => {
     expect(await rows('ob3')).toEqual([]);
   });
 
+  it('a committed message has an alarm before its delivery ends', async () => {
+    const ann = await owner('ob-eve@x.test', 'ob5');
+    await account().hold();
+    const sent = send(ann, 'ob5', 'n1');
+    // The op has committed and its delivery is in flight: if the object died now, the alarm
+    // would still deliver the message.
+    let alarm: number | null = null;
+    for (let i = 0; i < 50 && alarm === null; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      alarm = await runInDurableObject(teamStub('ob5'), (_o, state) => state.storage.getAlarm());
+    }
+    expect(alarm).not.toBeNull();
+    await account().release();
+    await sent;
+    expect(await account().received()).toEqual([{ kind: 'note.sent', payload: { id: 'n1' } }]);
+    // Delivered: nothing left to wake for.
+    expect(
+      await runInDurableObject(teamStub('ob5'), (_o, state) => state.storage.getAlarm()),
+    ).toBeNull();
+  });
+
   it('keeps order', async () => {
     const ann = await owner('ob-dee@x.test', 'ob4');
     await send(ann, 'ob4', 'a');

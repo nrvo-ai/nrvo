@@ -46,12 +46,26 @@ export class TestAccountObject extends AccountObjectBase<Cloudflare.Env> {
   }
   /** The outbox tests' receiver: records messages, or refuses them while failing. */
   async receive(kind: string, payload: unknown): Promise<void> {
+    if (this.#held) await this.#held.promise;
     if (await this.ctx.storage.get<boolean>('test:failing')) throw new Error('unavailable');
     const got = (await this.ctx.storage.get<unknown[]>('test:received')) ?? [];
     await this.ctx.storage.put('test:received', [...got, { kind, payload }]);
   }
   async received(): Promise<{ kind: string; payload: unknown }[]> {
     return (await this.ctx.storage.get('test:received')) ?? [];
+  }
+  #held: { promise: Promise<void>; resolve: () => void } | null = null;
+  /** Hold every delivery until `release` (a delivery in flight, for the outbox tests). */
+  hold(): void {
+    let resolve = () => {};
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    this.#held = { promise, resolve };
+  }
+  release(): void {
+    this.#held?.resolve();
+    this.#held = null;
   }
   async setFailing(on: boolean): Promise<void> {
     await this.ctx.storage.put('test:failing', on);
