@@ -14,6 +14,7 @@ import { handleGitHubSetup } from '../github/setup.ts';
 import { AccountObject } from '../objects/account.ts';
 import { TeamObject } from '../objects/team.ts';
 import {
+  appliedDeliveries,
   cards,
   claimWaiters,
   installations,
@@ -323,6 +324,52 @@ describe('GitHub Workflows', () => {
     expect(await inAccount((db) => db.select().from(claimWaiters))).toMatchObject([
       { instanceId: 'werr-1' },
     ]);
+  });
+
+  it('an apply step that fails after its op committed is not applied twice when run again', async () => {
+    const { teamId } = await claimedTeam('retry@x.io');
+    const raw = JSON.stringify(fx('issues'));
+    expect(await account().recordDelivery('retry-1', 'issues', raw, '42')).toBe(true);
+    // The apply step's op commits, then the step fails (its result is lost) and is retried.
+    let applyRuns = 0;
+    const lostOnce: Steps = {
+      ...inlineStep,
+      do: (async (name: string, a: unknown, b: unknown) => {
+        const fn = (typeof a === 'function' ? a : b) as () => Promise<unknown>;
+        if (name !== 'apply') return fn();
+        // First attempt: the op commits, then the step fails before its result is kept.
+        applyRuns++;
+        await fn();
+        // The retry runs the step again.
+        applyRuns++;
+        return fn();
+      }) as Steps['do'],
+    };
+    expect(await githubEventSteps(env, 'retry-1', 'retry-1', lostOnce)).toBe('issues.opened: card');
+    expect(applyRuns).toBe(2);
+    expect(await inTeam(teamId, (db) => db.select().from(cards))).toHaveLength(1);
+    expect(await cardChanges(teamId)).toHaveLength(1);
+
+    // A later step fails and the whole flow runs again (apply included): still applied once.
+    expect(await account().recordDelivery('retry-2', 'issues', raw, '42')).toBe(true);
+    const failForget: Steps = {
+      ...inlineStep,
+      do: (async (name: string, a: unknown, b: unknown) => {
+        if (name === 'forget') throw new Error('engine unavailable');
+        return (typeof a === 'function' ? a : (b as () => unknown))();
+      }) as Steps['do'],
+    };
+    await expect(githubEventSteps(env, 'retry-2', 'retry-2', failForget)).rejects.toThrow(
+      /engine unavailable/,
+    );
+    const applied = await inTeam(teamId, (db) => db.select().from(appliedDeliveries));
+    expect(applied.map((r) => r.deliveryId).sort()).toEqual(['retry-1', 'retry-2']);
+    const cardsAfterFirst = await inTeam(teamId, (db) => db.select().from(cards));
+    expect(await githubEventSteps(env, 'retry-2', 'retry-2', inlineStep)).toBe(
+      (applied.find((r) => r.deliveryId === 'retry-2')!.result as { summary: string }).summary,
+    );
+    expect(await inTeam(teamId, (db) => db.select().from(cards))).toEqual(cardsAfterFirst);
+    expect(await inTeam(teamId, (db) => db.select().from(appliedDeliveries))).toHaveLength(2);
   });
 
   describe('isWaitTimeout', () => {
