@@ -4,8 +4,9 @@
 // plan 2b moves the contract here.
 
 import { useOpInputs } from '@nrvo/kernel';
-import { type Space, type StudyOwnOpOutputs, studyOwnOpInputs } from '@nrvo/study-server/contract';
+import { type StudyOwnOpOutputs, studyOwnOpInputs } from '@nrvo/study-server/contract';
 import { z } from 'zod';
+import type { SpaceRecord } from './schema/space.ts';
 
 /** Internal: the space half of spaces.create, run in the new space's object (SpaceObject.init). */
 const spacesInit = z.object({
@@ -31,7 +32,7 @@ declare module '@nrvo/kernel' {
   }
   interface Register {
     inputs: typeof workerOpInputs;
-    outputs: StudyOwnOpOutputs & { 'spaces.init': Space };
+    outputs: StudyOwnOpOutputs & { 'spaces.init': SpaceRecord };
     compactOutputs: Record<never, never>;
     busMessage: StudyBusMessage;
     device: { id: string };
