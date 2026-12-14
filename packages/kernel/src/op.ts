@@ -221,6 +221,24 @@ function homeOf<N extends OpName>(
   }
 }
 
+/**
+ * The home of op `name` for raw `input`, for the router to pick the Durable Object to call (null:
+ * the account object). Parses the input as executeOp does (aliases, schema) and throws what it
+ * would: unknown op or invalid input is bad_request / not_found. An input `home` cannot place
+ * (home throws, e.g. a malformed scoped id) is not_found "Not found.", never null: null means the
+ * op lives in the account object.
+ */
+export function opHome(name: OpName, rawInput: unknown): ObjectRef | null {
+  const op = registry.get(name);
+  if (!op) throw new AppError('not_found', `Unknown op ${name}.`);
+  const input = inputSchema(name).parse(withAliasesResolved(name, rawInput ?? {})) as OpParsed<
+    typeof name
+  >;
+  const home = homeOf(op as OpDef<typeof name, unknown>, input);
+  if (home === undefined) throw new AppError('not_found', 'Not found.');
+  return home;
+}
+
 const sameRef = (a: ObjectRef | null | undefined, b: ObjectRef | null): boolean =>
   a === undefined ? false : a === null || b === null ? a === b : a.kind === b.kind && a.id === b.id;
 

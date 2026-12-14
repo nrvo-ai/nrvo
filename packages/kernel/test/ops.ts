@@ -5,6 +5,8 @@ import { asc, eq } from 'drizzle-orm';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { type Bus, scopeTopic } from '../src/bus.ts';
+import { registerChangeEntity, revertChange } from '../src/changes.ts';
+import { homeOfId } from '../src/home.ts';
 import {
   type Ctx,
   defineOp,
@@ -13,6 +15,7 @@ import {
   useInputAliases,
   useOpInputs,
 } from '../src/op.ts';
+import { changes } from '../src/schema.ts';
 import { registerScopeKind, requireScope } from '../src/scopes.ts';
 
 export const items = sqliteTable('items', {
@@ -40,6 +43,11 @@ export const inputs = {
   'items.wait': z.object({ space, after: z.number().int() }),
   'me.get': z.object({}),
   'bad.home': z.object({ space }),
+  'items.edit': z.object({ space, id: z.string(), name: z.string() }),
+  'items.remove': z.object({ space, id: z.string() }),
+  'items.undo': z.object({ space, changeId: z.string() }),
+  /** Homed by the scoped id itself, as a card or lead op is. */
+  'items.byId': z.object({ itemId: z.string() }),
 };
 useOpInputs(inputs);
 useInputAliases({ title: 'name' });
@@ -187,5 +195,77 @@ defineOp({
   allowPending: true,
   async run(ctx: Ctx) {
     return { id: ctx.actor.user.id, role: ctx.role };
+  },
+});
+
+registerChangeEntity('item', { table: items });
+
+defineOp({
+  name: 'items.edit',
+  description: 'Rename an item, recording the change.',
+  kind: 'write',
+  surfaces: ['web'],
+  home,
+  async run(ctx: Ctx, input: z.output<(typeof inputs)['items.edit']>) {
+    const [before] = await ctx.db.select().from(items).where(eq(items.id, input.id));
+    await ctx.db.update(items).set({ name: input.name }).where(eq(items.id, input.id));
+    await ctx.record({
+      entity: 'item',
+      entityId: input.id,
+      kind: 'update',
+      summary: `Renamed to ${input.name}`,
+      showId: null,
+      teamId: input.space,
+      before,
+      after: { ...before, name: input.name },
+    });
+    return { ok: true };
+  },
+});
+
+defineOp({
+  name: 'items.remove',
+  description: 'Remove an item, recording the change.',
+  kind: 'write',
+  surfaces: ['web'],
+  home,
+  async run(ctx: Ctx, input: z.output<(typeof inputs)['items.remove']>) {
+    const [before] = await ctx.db.select().from(items).where(eq(items.id, input.id));
+    await ctx.db.delete(items).where(eq(items.id, input.id));
+    await ctx.record({
+      entity: 'item',
+      entityId: input.id,
+      kind: 'delete',
+      summary: `Removed ${before?.name}`,
+      showId: null,
+      teamId: input.space,
+      before,
+    });
+    return { ok: true };
+  },
+});
+
+defineOp({
+  name: 'items.undo',
+  description: 'Undo one change.',
+  kind: 'write',
+  surfaces: ['web'],
+  home,
+  async run(ctx: Ctx, input: z.output<(typeof inputs)['items.undo']>) {
+    const [c] = await ctx.db.select().from(changes).where(eq(changes.id, input.changeId));
+    if (!c) throw new Error('no such change');
+    return { revertId: await revertChange(ctx, c) };
+  },
+});
+
+defineOp({
+  name: 'items.byId',
+  description: 'Read an item by its scoped id.',
+  kind: 'read',
+  surfaces: ['web'],
+  home: (i: unknown) => homeOfId((i as { itemId: string }).itemId),
+  async run(ctx: Ctx, input: z.output<(typeof inputs)['items.byId']>) {
+    const [row] = await ctx.db.select().from(items).where(eq(items.id, input.itemId));
+    return row ?? null;
   },
 });

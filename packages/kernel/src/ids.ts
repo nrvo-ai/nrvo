@@ -10,7 +10,12 @@ function base32(bytes: Uint8Array): string {
 
 /** Short, prefixed, URL-safe ids: `ses_7k2m9q4x1c0z`. */
 export function newId(prefix: string, length = 14): string {
-  return `${prefix}_${base32(randomBytes(length))}`;
+  return `${prefix}_${randomPart(length)}`;
+}
+
+/** `length` random characters of the id alphabet. */
+export function randomPart(length = 14): string {
+  return base32(randomBytes(length));
 }
 
 /** A high-entropy secret with a recognisable prefix (`alp_…` tokens, `ald_…` device keys). */
