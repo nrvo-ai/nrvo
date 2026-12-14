@@ -33,11 +33,13 @@
 ### Task 1: Allowlists and the webhook gate
 
 **Files:**
+
 - Modify: `apps/factory/server/src/env.ts`
 - Modify: `apps/factory/server/src/github/webhook.ts`
 - Test: `apps/factory/server/src/github/webhook.test.ts`
 
 **Interfaces:**
+
 - Produces: `export type Allowlist = readonly string[] | '*'` and `export function allowlist(name: string, raw: string | undefined, prod: boolean): Allowlist` in `env.ts`; `env.github.accounts: Allowlist`, `env.github.users: Allowlist`; `export const allows = (list: Allowlist, login: string) => boolean` in `env.ts` (case-insensitive, `'*'` → true, empty login → false unless `'*'`).
 - Produces: `export function acceptDelivery(event: string, body: unknown): boolean` in `webhook.ts`.
 
@@ -61,11 +63,13 @@
 ### Task 2: Refuse claims on other accounts
 
 **Files:**
+
 - Modify: `apps/factory/server/src/github/setup.ts`
 - Modify: `apps/factory/web/src/screens/Setup.tsx` (`INSTALL_ERRORS`)
 - Test: `apps/factory/server/src/installations.test.ts`
 
 **Interfaces:**
+
 - Consumes: `env.github.accounts`, `allows` from Task 1.
 
 - [ ] **Step 1: Write failing test** `refuses an installation on an account off FACTORY_GITHUB_ACCOUNTS`: set `env.github.accounts = ['nrvo-ai']` (restore after); admin fixture as in "claims an installation for an org admin" (fake account login is `acme`); expect `where(res)` `'/setup?error=account'`, `installations` and `repos` for `'42'` empty. Second case in the same test: `['ACME']` claims (`/setup?installed=42`).
@@ -81,6 +85,7 @@
 ### Task 3: Config and docs
 
 **Files:**
+
 - Modify: `apps/factory/compose.yaml` (env block: `FACTORY_GITHUB_ACCOUNTS: ${FACTORY_GITHUB_ACCOUNTS:?set FACTORY_GITHUB_ACCOUNTS, e.g. nrvo-ai (* for any)}` and the same for `FACTORY_GITHUB_USERS`)
 - Modify: `.env.example` (two commented lines after `FACTORY_REQUIRE_APPROVAL`)
 - Modify: `apps/factory/docs/deploy.md` (settings table rows; note that `*` opens up)

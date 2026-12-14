@@ -38,21 +38,21 @@ person an empty "Factory dev" team. Seed one person per database.
 
 All in `.env.factory` at the repo root (see `.env.example`).
 
-| Variable                                            | What                                                                                                                                    |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `FACTORY_DATABASE_URL`                              | Required. Factory's own database (never `DATABASE_URL`, which is AutoLogger's).                                                         |
-| `FACTORY_PORT`                                      | API port, default 8791.                                                                                                                 |
-| `FACTORY_PUBLIC_URL`                                | The origin people use: sign-in redirects, OAuth issuer, MCP. Default http://localhost:5184 in dev.                                      |
-| `FACTORY_REQUIRE_APPROVAL`                          | `0` opens sign-up; default 1.                                                                                                           |
-| `FACTORY_GITHUB_ACCOUNTS`                           | Installation accounts Factory accepts (comma list, or `*`). Required in production; unset means `*` in dev.                             |
-| `FACTORY_GITHUB_USERS`                              | GitHub logins whose deliveries Factory accepts besides its own App and CI results (comma list, or `*`). Required in production; unset means `*` in dev.|
-| `FACTORY_WORKER_CONCURRENCY`                        | Jobs the worker runs at once, default 2.                                                                                                |
-| `GITHUB_APP_ID`                                     | The GitHub App's id.                                                                                                                    |
-| `GITHUB_APP_SLUG`                                   | Required: the name in `github.com/apps/<slug>`. Installs start from it and the App's own comments (`<slug>[bot]`) are recognised by it. |
-| `GITHUB_APP_PRIVATE_KEY_PATH`                       | Path to the App's private key (`.pem`). Never commit it.                                                                                |
-| `GITHUB_WEBHOOK_SECRET`                             | The secret you set on the App; every delivery is checked against it.                                                                    |
-| `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` | The App's OAuth credentials, used to check who finishes an install.                                                                     |
-| `GITHUB_API_URL`                                    | Default https://api.github.com.                                                                                                         |
+| Variable                                            | What                                                                                                                                                    |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FACTORY_DATABASE_URL`                              | Required. Factory's own database (never `DATABASE_URL`, which is AutoLogger's).                                                                         |
+| `FACTORY_PORT`                                      | API port, default 8791.                                                                                                                                 |
+| `FACTORY_PUBLIC_URL`                                | The origin people use: sign-in redirects, OAuth issuer, MCP. Default http://localhost:5184 in dev.                                                      |
+| `FACTORY_REQUIRE_APPROVAL`                          | `0` opens sign-up; default 1.                                                                                                                           |
+| `FACTORY_GITHUB_ACCOUNTS`                           | Installation accounts Factory accepts (comma list, or `*`). Required in production; unset means `*` in dev.                                             |
+| `FACTORY_GITHUB_USERS`                              | GitHub logins whose deliveries Factory accepts besides its own App and CI results (comma list, or `*`). Required in production; unset means `*` in dev. |
+| `FACTORY_WORKER_CONCURRENCY`                        | Jobs the worker runs at once, default 2.                                                                                                                |
+| `GITHUB_APP_ID`                                     | The GitHub App's id.                                                                                                                                    |
+| `GITHUB_APP_SLUG`                                   | Required: the name in `github.com/apps/<slug>`. Installs start from it and the App's own comments (`<slug>[bot]`) are recognised by it.                 |
+| `GITHUB_APP_PRIVATE_KEY_PATH`                       | Path to the App's private key (`.pem`). Never commit it.                                                                                                |
+| `GITHUB_WEBHOOK_SECRET`                             | The secret you set on the App; every delivery is checked against it.                                                                                    |
+| `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` | The App's OAuth credentials, used to check who finishes an install.                                                                                     |
+| `GITHUB_API_URL`                                    | Default https://api.github.com.                                                                                                                         |
 
 Without the App id, slug, key and webhook secret the service still runs (the board, seed and ops
 work); GitHub features report that GitHub is not configured.

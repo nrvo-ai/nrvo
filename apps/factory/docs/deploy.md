@@ -32,20 +32,20 @@ answer a challenge, and its deliveries would fail.
 
 Put the settings in `.env.factory` at the root of the checkout, mode 0600. Git ignores it.
 
-| Variable                                           |                                                                    |
-| -------------------------------------------------- | ------------------------------------------------------------------ |
-| `FACTORY_PUBLIC_URL`                               | Required. The public origin, e.g. `https://factory.example.com`.   |
-| `FACTORY_POSTGRES_PASSWORD`                        | Required. Generate one, e.g. `openssl rand -hex 24`.               |
-| `CLOUDFLARE_TUNNEL_TOKEN`                          | Required. The tunnel's token.                                      |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`         | The Google OAuth client.                                           |
-| `SUPERADMIN_EMAILS`                                | Comma-separated emails that approve new accounts.                  |
-| `FACTORY_REQUIRE_APPROVAL`                         | Default on: new accounts wait for a superadmin. `0` opens sign-up. |
-| `FACTORY_GITHUB_ACCOUNTS`                          | Required. GitHub accounts Factory accepts installs from, e.g. `nrvo-ai`; `*` for any.|
-| `FACTORY_GITHUB_USERS`                             | Required. GitHub logins whose activity Factory acts on; `*` for any trusted author.  |
-| `GITHUB_APP_ID`, `GITHUB_APP_SLUG`                 | From the App's settings page.                                      |
-| `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | The App's OAuth credentials (install check).                       |
-| `GITHUB_WEBHOOK_SECRET`                            | The App's webhook secret.                                          |
-| `FACTORY_WORKER_CONCURRENCY`                       | Optional. Jobs the worker runs at once (default 2).                |
+| Variable                                           |                                                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `FACTORY_PUBLIC_URL`                               | Required. The public origin, e.g. `https://factory.example.com`.                      |
+| `FACTORY_POSTGRES_PASSWORD`                        | Required. Generate one, e.g. `openssl rand -hex 24`.                                  |
+| `CLOUDFLARE_TUNNEL_TOKEN`                          | Required. The tunnel's token.                                                         |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`         | The Google OAuth client.                                                              |
+| `SUPERADMIN_EMAILS`                                | Comma-separated emails that approve new accounts.                                     |
+| `FACTORY_REQUIRE_APPROVAL`                         | Default on: new accounts wait for a superadmin. `0` opens sign-up.                    |
+| `FACTORY_GITHUB_ACCOUNTS`                          | Required. GitHub accounts Factory accepts installs from, e.g. `nrvo-ai`; `*` for any. |
+| `FACTORY_GITHUB_USERS`                             | Required. GitHub logins whose activity Factory acts on; `*` for any trusted author.   |
+| `GITHUB_APP_ID`, `GITHUB_APP_SLUG`                 | From the App's settings page.                                                         |
+| `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | The App's OAuth credentials (install check).                                          |
+| `GITHUB_WEBHOOK_SECRET`                            | The App's webhook secret.                                                             |
+| `FACTORY_WORKER_CONCURRENCY`                       | Optional. Jobs the worker runs at once (default 2).                                   |
 
 The App's private key goes in `apps/factory/secrets/github-app.pem`. Git ignores that folder too.
 The containers run as uid 1000, so make the key readable by that uid and nobody else:
