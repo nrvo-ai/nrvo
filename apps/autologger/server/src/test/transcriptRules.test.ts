@@ -1,4 +1,4 @@
-import { newId } from '@nrvo/kernel';
+import { newId } from '@nrvo/kernel-pg';
 import { applyShowRules, runRules } from '@nrvo/transcripts';
 import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,8 +20,8 @@ vi.mock('../env.ts', async (orig) => {
   const mod = await orig<typeof import('../env.ts')>();
   return { ...mod, transcriptionConfigured: true, env: { ...mod.env, deepgramApiKey: 'test' } };
 });
-vi.mock('@nrvo/kernel/storage', async (orig) => ({
-  ...(await orig<typeof import('@nrvo/kernel/storage')>()),
+vi.mock('@nrvo/kernel-pg/storage', async (orig) => ({
+  ...(await orig<typeof import('@nrvo/kernel-pg/storage')>()),
   getObjectStream: async () => ({ body: null, size: 0 }),
 }));
 vi.mock('../media/deepgram.ts', async (orig) => ({

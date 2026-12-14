@@ -12,7 +12,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@nrvo/kernel": "*",
+    "@nrvo/kernel-pg": "*",
     "@nrvo/knowledge": "*",
     "@nrvo/media": "*",
     "@nrvo/transcripts": "*",

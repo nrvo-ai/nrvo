@@ -20,7 +20,7 @@
 //
 // It prints one line per session and a summary; --dry-run rolls every session back.
 
-import { changes, type DbOrTx, newId, db as rootDb } from '@nrvo/kernel';
+import { changes, type DbOrTx, newId, db as rootDb } from '@nrvo/kernel-pg';
 import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { transcriptsHost } from './config.ts';
 import { flatLanes, type RWord, toLanes } from './core.ts';

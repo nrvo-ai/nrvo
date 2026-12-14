@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import type { Capabilities } from '@autologger/contract';
-import { type HostEnv, mountRpc, resolveActor, securityHeaders, serveWebApp } from '@nrvo/host';
+import {
+  type HostEnv,
+  mountRpc,
+  resolveActor,
+  securityHeaders,
+  serveWebApp,
+} from '@nrvo/host-node';
 import { Hono } from 'hono';
 import {
   env,
@@ -26,7 +32,7 @@ export function registerRoutes(routes: Hono): void {
   extraRoutes.push(routes);
 }
 
-export { bearerFrom } from '@nrvo/host';
+export { bearerFrom } from '@nrvo/host-node';
 
 export function createApp(): Hono<Env> {
   const app = new Hono<Env>();

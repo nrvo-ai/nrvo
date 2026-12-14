@@ -4,7 +4,7 @@
 // on (configureKnowledge `extensions`), so AutoLogger never reaches it.
 
 import { createHash } from 'node:crypto';
-import type { DbOrTx } from '@nrvo/kernel';
+import type { DbOrTx } from '@nrvo/kernel-pg';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { type KnowledgeExtensions, knowledgeExtensions, knowledgeHost } from './config.ts';
 import {

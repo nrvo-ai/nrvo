@@ -21,7 +21,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@nrvo/kernel": "*",
+    "@nrvo/kernel-pg": "*",
     "drizzle-orm": "^0.45.0",
     "zod": "^4.1.0"
   },

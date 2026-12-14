@@ -11,8 +11,8 @@ import {
   notFound,
   requireScope,
   users,
-} from '@nrvo/kernel';
-import type { UserRef } from '@nrvo/kernel/contract';
+} from '@nrvo/kernel-pg';
+import type { UserRef } from '@nrvo/kernel-pg/contract';
 import { and, asc, desc, eq, inArray, isNull, ne, or, type SQL, sql } from 'drizzle-orm';
 import { knowledgeConfig, knowledgeExtensions, knowledgeHost } from './config.ts';
 import {

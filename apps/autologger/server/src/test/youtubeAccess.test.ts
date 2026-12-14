@@ -1,7 +1,7 @@
 import { access, chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { failJob, loggable, PermanentError } from '@nrvo/kernel';
+import { failJob, loggable, PermanentError } from '@nrvo/kernel-pg';
 import {
   cookieValues,
   parseYoutubeCookies,

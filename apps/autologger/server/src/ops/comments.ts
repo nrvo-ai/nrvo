@@ -3,7 +3,7 @@
 // comments, hotspots) and running bits (references that recur across a show).
 
 import type { CommentHotspot, CommentSessionCount, YoutubeComment } from '@autologger/contract';
-import { type Ctx, defineOp } from '@nrvo/kernel';
+import { type Ctx, defineOp } from '@nrvo/kernel-pg';
 import {
   HOTSPOT_COMMENT_WEIGHT,
   HOTSPOT_MAX_STAMPS,

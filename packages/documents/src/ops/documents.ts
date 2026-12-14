@@ -11,7 +11,7 @@ import {
   newId,
   notFound,
   snapshot,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import {
   and,
   asc,

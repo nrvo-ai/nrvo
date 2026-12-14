@@ -6,7 +6,7 @@ import {
   newId,
   removeWorker,
   setProgress,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, schema } from '../db/client.ts';

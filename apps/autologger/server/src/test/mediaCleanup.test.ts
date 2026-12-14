@@ -2,7 +2,7 @@
 // reference a variant's tables): deleting a session, show or team must remove their rows as the
 // dropped cascades did, and the media sweep removes rows a racing write left behind (#452).
 
-import { changes, jobs, newId } from '@nrvo/kernel';
+import { changes, jobs, newId } from '@nrvo/kernel-pg';
 import { wikiCitations, wikiLinks, wikiPages } from '@nrvo/knowledge/schema';
 import {
   audioSegments,

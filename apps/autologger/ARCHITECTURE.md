@@ -38,7 +38,7 @@ in the change log, and can be undone from the session's **Agents** tab.
 
 ## Layout
 
-Shared packages (`@nrvo/kernel`, `@nrvo/host`, `@nrvo/ui` and the modules) are described in the
+Shared packages (`@nrvo/kernel-pg`, `@nrvo/host-node`, `@nrvo/ui` and the modules) are described in the
 root ARCHITECTURE.md. AutoLogger's folder:
 
 ```
@@ -66,7 +66,7 @@ apps/autologger/    the AutoLogger app, one folder (apps/autologger/CLAUDE.md):
                       and static web serving
     src/ws            session, show and companion WebSockets
     src/mcp           AutoLogger's MCP configuration (instructions, prompts); the MCP
-                      endpoint and OAuth server are @nrvo/host's
+                      endpoint and OAuth server are @nrvo/host-node's
     src/worker        job runner: transcribe, youtube_import, waveform, compile,
                       youtube_comments, embed; media sweep, orphan cleanup, nightly stt re-runs
   web               the SPA: AutoLogger's routes, data hooks and screens, built on @nrvo/ui

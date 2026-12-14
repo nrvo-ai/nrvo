@@ -33,7 +33,7 @@ Agent workflows live in the repo's plugins: the research-wiki and survey skills 
 ## Rules
 
 - **Never import `apps/autologger/server`, `apps/autologger/web` or `@autologger/contract`** (AutoLogger's). Biome
-  enforces it. Code both variants need moves into a package (`@nrvo/host`, the kernel, a
+  enforces it. Code both variants need moves into a package (`@nrvo/host-node`, the kernel, a
   module) in its own commit, with AutoLogger byte-identical (diff `listOps`, run its suite).
 - Study vocabulary in new code and descriptions: space, source, document. Module wire fields keep
   their names (`showId` is a space id in knowledge ops; callers may pass `spaceId` instead,

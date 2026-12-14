@@ -1,5 +1,13 @@
 import type { Me, Team, TeamDetail } from '@autologger/contract';
-import { badRequest, type Ctx, conflict, defineOp, forbidden, newId, notFound } from '@nrvo/kernel';
+import {
+  badRequest,
+  type Ctx,
+  conflict,
+  defineOp,
+  forbidden,
+  newId,
+  notFound,
+} from '@nrvo/kernel-pg';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { requireTeamRole } from '../core/authz.ts';
 import { schema } from '../db/client.ts';

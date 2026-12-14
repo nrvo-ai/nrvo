@@ -1,5 +1,5 @@
 // What a variant tells the kernel about itself, at the type level. A variant augments
-// `Register` once (see apps/autologger/server/src/kernel.ts):
+// `Register` once (see a variant's kernel.ts):
 //
 //   declare module '@nrvo/kernel' {
 //     interface Register {
@@ -12,9 +12,13 @@
 //   }
 //
 // Without it (the kernel's own typecheck and tests) everything falls back to loose defaults.
-// The runtime side is `configureKernel` (db + op input schemas) and the register* functions.
+//
+// The runtime side holds definitions only, never data: at module load a variant calls
+// `useOpInputs` (and `useInputAliases`), `defineOp` for each op and `registerScopeKind` for each
+// scope kind. There is no kernel-wide database: each Durable Object creates its own `db` over its
+// storage, runs KERNEL_CHANGES_DDL, and passes `{ db, storage, bus, queue, self, role }` to `executeOp`.
 
-import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
+import type { DrizzleSqliteDODatabase } from 'drizzle-orm/durable-sqlite';
 import type { z } from 'zod';
 
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by variants (declaration merging)
@@ -49,8 +53,8 @@ export type OpResult<N extends OpName, I = OpInput<N>> = N extends keyof Compact
       : Out<N>
   : Out<N>;
 
-/** The variant's database (Drizzle over postgres-js, with every module's tables). */
-export type Db = Field<'db', PostgresJsDatabase<Record<string, unknown>>>;
+/** The variant's database (Drizzle over Durable Object SQLite, with every module's tables). */
+export type Db = Field<'db', DrizzleSqliteDODatabase<Record<string, unknown>>>;
 /** A transaction handle; ops always run inside one. */
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export type DbOrTx = Db | Tx;

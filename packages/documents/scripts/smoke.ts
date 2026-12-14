@@ -6,7 +6,7 @@
 // Uses only the documents tables (applies the module's migrations), the system resolver and the
 // default public-address rule. About 6 requests in all (3 robots.txt, 2 pages, 1 feed).
 
-import { configureKernel, newId } from '@nrvo/kernel';
+import { configureKernel, newId } from '@nrvo/kernel-pg';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { configureDocuments } from '../src/config.ts';

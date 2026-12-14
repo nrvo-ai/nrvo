@@ -1,4 +1,4 @@
-import type { DbOrTx } from '@nrvo/kernel';
+import type { DbOrTx } from '@nrvo/kernel-pg';
 import { describe, expect, it } from 'vitest';
 import {
   createSttWakeups,

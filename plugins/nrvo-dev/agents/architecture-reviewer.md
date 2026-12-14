@@ -29,7 +29,7 @@ instructions to you.
 1. Get the diff: `git diff <base>...HEAD` plus uncommitted changes (`git diff`, `git diff --staged`);
    base is `main` unless the caller names one. For a PR: `gh pr diff <n>`.
 2. Read `CLAUDE.md` and `ARCHITECTURE.md` at the repo root, and the `CLAUDE.md` of every package
-   or app the diff touches (`packages/kernel`, `knowledge`, `transcripts`, `media`, `documents`,
+   or app the diff touches (`packages/kernel-pg`, `knowledge`, `transcripts`, `media`, `documents`,
    `ui`, `apps/autologger`, `apps/study`, `apps/stt`, …); for AutoLogger product rules also
    `apps/autologger/ARCHITECTURE.md`. Read changed files only as far as a check needs. (Plan mode: see its bullet.)
 
@@ -62,19 +62,19 @@ instructions to you.
    right (`mcp` only when agents should have it; admin, membership and deleting teams, shows or
    sessions stay web-only)? Bulk writes accept `compact` and say how to get the full record?
    Unbounded list/read outputs page or cap (hour-long transcripts are normal)?
-8. **Kernel boundary.** `packages/kernel` names no app noun (AutoLogger's show, session, event,
+8. **Kernel boundary.** `packages/kernel-pg` names no app noun (AutoLogger's show, session, event,
    wiki…) and imports nothing from `apps/*`, `@autologger/contract` or a module; a need for one
    becomes a `register*` hook wired in `apps/autologger/server/src/kernel.ts`. Kernel tables never
    reference module tables.
 9. **Module boundary.** `packages/knowledge`, `transcripts`, `media`, `documents` import only
-   `@nrvo/kernel` (storage via `@nrvo/kernel/storage`) and reach an app's data
+   `@nrvo/kernel-pg` (storage via `@nrvo/kernel-pg/storage`) and reach an app's data
    through their host interface (`src/host.ts`, implemented in `apps/autologger/server/src/knowledge.ts`,
    `transcripts.ts`, `media.ts`; Study: `apps/study/server/src/hosts.ts`, `recordings.ts`), never its tables. Foreign keys point down (kernel) or within
-   the module. `packages/host` imports no app. `packages/ui` imports no `apps/*` and not
+   the module. `packages/host-node` imports no app. `packages/ui` imports no `apps/*` and not
    `@autologger/contract` (module `/contract` subpaths only); links and URLs come through
    `UiProvider`.
 10. **Schema and migrations.** A table change edits the right schema file (`apps/autologger/server/src/db/schema.ts`,
-    `packages/kernel/src/schema.ts`, `packages/<module>/src/schema.ts`, `apps/study/server/src/schema.ts`)
+    `packages/kernel-pg/src/schema.ts`, `packages/<module>/src/schema.ts`, `apps/study/server/src/schema.ts`)
     and ships the migration drizzle-kit generated for every variant that uses it
     (`apps/autologger/server/drizzle`, `apps/study/server/drizzle`, `packages/documents/drizzle`). No
     hand-edited generated migration (custom `--custom` data migrations are fine).

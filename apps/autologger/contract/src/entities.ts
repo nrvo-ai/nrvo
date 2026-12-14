@@ -7,15 +7,15 @@ import type { DashboardSpec } from './dashboard.ts';
 export type TeamRole = 'owner' | 'admin' | 'member';
 export type UserStatus = 'pending' | 'active' | 'disabled';
 
-import type { Via } from '@nrvo/kernel/contract';
+import type { Via } from '@nrvo/kernel-pg/contract';
 import type { Moment, MomentEntity } from '@nrvo/knowledge/contract';
 
 export type { Via };
 export type ShowAccess = 'manage' | 'write' | 'read';
 
-export type { UserRef } from '@nrvo/kernel/contract';
+export type { UserRef } from '@nrvo/kernel-pg/contract';
 
-import type { UserRef } from '@nrvo/kernel/contract';
+import type { UserRef } from '@nrvo/kernel-pg/contract';
 import type { CompilationStatus } from '@nrvo/media/contract';
 
 export interface Me {

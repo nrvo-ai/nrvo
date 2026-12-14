@@ -1,4 +1,4 @@
-import { newId } from '@nrvo/kernel';
+import { newId } from '@nrvo/kernel-pg';
 import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, schema } from '../db/client.ts';

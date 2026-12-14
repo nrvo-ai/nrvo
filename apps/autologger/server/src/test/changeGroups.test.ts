@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { OpInput } from '@autologger/contract';
-import type { Actor } from '@nrvo/kernel';
+import type { Actor } from '@nrvo/kernel-pg';
 import { eq, sql } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, schema } from '../db/client.ts';

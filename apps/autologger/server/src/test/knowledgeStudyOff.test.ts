@@ -2,7 +2,7 @@
 // is plain text and plain links, exactly as before they existed, and the extension tables stay
 // empty. (The Study behaviour is tested in packages/knowledge against a fake course variant.)
 
-import { listOps } from '@nrvo/kernel';
+import { listOps } from '@nrvo/kernel-pg';
 import {
   knowledgeExtensions,
   knowledgeOpInputs,

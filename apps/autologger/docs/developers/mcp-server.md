@@ -91,6 +91,6 @@ With the server running (`DEV_LOGIN=1`):
 cd apps/autologger/server
 node scripts/mcp-smoke.ts http://localhost:18081           # PAT + full OAuth flow
 node scripts/mcp-sdk-client.ts http://localhost:18081 alp_…  # official SDK client
-npm test -w @nrvo/host                               # PKCE / redirect / rotation rules (oauth-core.test.ts)
+npm test -w @nrvo/host-node                               # PKCE / redirect / rotation rules (oauth-core.test.ts)
 npx vitest run src/test/mcp.test.ts                        # AutoLogger's MCP tools
 ```

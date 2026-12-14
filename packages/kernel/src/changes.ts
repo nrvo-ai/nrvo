@@ -6,18 +6,15 @@
 
 import type { Column } from 'drizzle-orm';
 import { eq, getTableColumns, type SQL, sql } from 'drizzle-orm';
-import type { PgTable } from 'drizzle-orm/pg-core';
-import { conflict } from './errors.ts';
+import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { conflict, isUniqueViolation } from './errors.ts';
 import { type Ctx, snapshot } from './op.ts';
 import type { ChangeEntity } from './register.ts';
-import { changes } from './schema.ts';
-
-/** A change-log row (entity: a name some module registered). */
-export type ChangeRow = typeof changes.$inferSelect;
+import { type ChangeRow, changes } from './schema.ts';
 
 // Loosely typed on purpose: undo works on any content table through its `id` column.
 // biome-ignore lint/suspicious/noExplicitAny: generic over several tables
-export type ChangeTable = PgTable & { id: any };
+export type ChangeTable = SQLiteTable & { id: any };
 
 /** `state` is whatever the caller of revertChange passes (e.g. work to batch per call). */
 export interface ChangeEntityDef<State = unknown> {
@@ -64,17 +61,21 @@ export function changeEntity(entity: ChangeEntity): ChangeEntityDef {
   return def;
 }
 
-const isUniqueViolation = (e: unknown) =>
-  ((e as { cause?: { code?: string } })?.cause?.code ?? (e as { code?: string })?.code) === '23505';
-
-/** Turn a JSON snapshot back into insertable values (timestamps → Date, drop generated cols). */
-export function revive(table: PgTable, snap: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Turn a JSON snapshot back into insertable values: timestamp columns (stored as integers, but
+ * snapshotted as ISO strings or numbers) become Dates; generated columns are dropped. JSON
+ * columns hold their value as is (drizzle serialises it on write).
+ */
+export function revive(table: SQLiteTable, snap: Record<string, unknown>): Record<string, unknown> {
   const cols = getTableColumns(table);
   const out: Record<string, unknown> = {};
   for (const [key, col] of Object.entries(cols)) {
     if (!(key in snap) || col.generated) continue;
     const v = snap[key];
-    out[key] = col.columnType === 'PgTimestamp' && typeof v === 'string' ? new Date(v) : v;
+    out[key] =
+      col.columnType === 'SQLiteTimestamp' && (typeof v === 'string' || typeof v === 'number')
+        ? new Date(v)
+        : v;
   }
   return out;
 }

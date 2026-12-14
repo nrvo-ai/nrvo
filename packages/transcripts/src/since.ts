@@ -3,7 +3,7 @@
 // transcript). The knowledge module asks for it, through its host, to tell a page whose
 // citations a later edit touched.
 
-import type { DbOrTx } from '@nrvo/kernel';
+import type { DbOrTx } from '@nrvo/kernel-pg';
 import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { sttRuns, transcriptEdits } from './schema.ts';
 

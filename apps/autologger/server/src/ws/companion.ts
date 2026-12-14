@@ -13,8 +13,8 @@ import {
   type CompanionState,
   type OpName,
 } from '@autologger/contract';
-import { heartbeat, registerWs } from '@nrvo/host/ws';
-import { type Actor, executeOp, sha256, toRpcError } from '@nrvo/kernel';
+import { heartbeat, registerWs } from '@nrvo/host-node/ws';
+import { type Actor, executeOp, sha256, toRpcError } from '@nrvo/kernel-pg';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { WebSocket } from 'ws';
 import { type BusMessage, publish, subscribe } from '../core/bus.ts';

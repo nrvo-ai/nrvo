@@ -1,10 +1,10 @@
-// What a variant app tells the web host: its public URL, sign-in options and naming. Set once at
-// startup with configureHost, before the first request; read lazily by every route.
+// What an app tells the host: its public URL, sign-in options and naming. The app builds it from
+// its Worker env and hands it to createWorkerApp and to its account object (hostConfig()); nothing
+// here is module state.
 
-import type { Tx } from '@nrvo/kernel';
-
+import type { Db } from '@nrvo/kernel';
 export interface HostConfig {
-  /** The app's name as people see it in OAuth metadata and sign-in errors ("AutoLogger", "Study"). */
+  /** The app's name as people see it in OAuth metadata and sign-in errors ("Factory"). */
   appName: string;
   /** Public origin, no trailing slash (OAuth issuer, redirect URIs, cookie `secure`). */
   publicUrl: string;
@@ -17,25 +17,26 @@ export interface HostConfig {
   superadminEmails: string[];
   /**
    * Status of a brand-new account that is neither the first account, a superadmin nor invited
-   * to a team. AutoLogger: 'pending' (a superadmin approves sign-ups).
+   * to a team.
    */
   newUserStatus: 'active' | 'pending';
-  /** Runs in the sign-up transaction after a new user row is inserted (e.g. a personal team). */
-  onUserCreated?: (tx: Tx, user: { id: string; email: string; name: string }) => Promise<void>;
   /** OAuth scope name advertised to MCP clients. */
   oauthScope: string;
   /**
    * Prefix of every cookie the host sets (session, Google sign-in state, verifier and return
-   * path): AutoLogger `al_` (its names must never change, or everyone is signed out), Study
-   * `study_`.
+   * path). Never change it for a running app: renaming signs everyone out.
    */
   cookiePrefix: string;
 }
 
-let config: HostConfig | null = null;
+/** Hosts the password-less dev sign-in may run on (a URL's hostname keeps IPv6 brackets). */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
-/** Hosts the password-less dev sign-in may run on. */
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+/**
+ * This machine: localhost, 127.0.0.1, ::1, or a name under `.localhost`, which always resolves to
+ * the loopback address (RFC 6761). open-compute serves each Worker at `<name>.<account>.localhost`.
+ */
+export const isLocalHost = (host: string) => LOCAL_HOSTS.has(host) || host.endsWith('.localhost');
 
 /**
  * Why `c` must not start, or null. DEV_LOGIN signs anyone in by email alone, so it is refused
@@ -47,19 +48,35 @@ export function hostConfigProblem(c: Pick<HostConfig, 'devLogin' | 'publicUrl'>)
   try {
     host = new URL(c.publicUrl).hostname;
   } catch {}
-  return LOCAL_HOSTS.has(host)
+  return isLocalHost(host)
     ? null
-    : `DEV_LOGIN=1 signs anyone in by email alone; it is allowed only when the public URL is localhost or 127.0.0.1 (it is ${c.publicUrl}). Unset DEV_LOGIN.`;
+    : `DEV_LOGIN=1 signs anyone in by email alone; it is allowed only when the public URL is localhost, a name under .localhost or 127.0.0.1 (it is ${c.publicUrl}). Unset DEV_LOGIN.`;
 }
 
-/** Set the host's configuration; throws (refusing to start) when it is unsafe. */
-export function configureHost(c: HostConfig): void {
+/** `c`, or a throw (refusing to serve) when it is unsafe. */
+export function assertHostConfig<C extends HostConfig>(c: C): C {
   const problem = hostConfigProblem(c);
   if (problem) throw new Error(problem);
-  config = c;
+  return c;
 }
 
-export function hostConfig(): HostConfig {
-  if (!config) throw new Error('@nrvo/host: configureHost() was not called.');
-  return config;
+/**
+ * What the host's sign-in, token and OAuth code works against: the account object's config and
+ * database. Built by AccountObjectBase; functions take it (or just its `db`) explicitly.
+ */
+export interface HostCtx {
+  config: HostConfig;
+  /** The account object's database. */
+  db: Db;
+  /**
+   * Runs `fn` as one storage transaction of the account object, one at a time with its ops
+   * (a throw rolls back every write `fn` made through `db`).
+   */
+  transaction<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * Runs in the sign-up transaction after a new user row is inserted (e.g. a personal team).
+   * It runs inside the host transaction, which holds the account object's op queue: never call
+   * executeOp or `transaction` from it (they wait on that queue and deadlock); write through `db`.
+   */
+  onUserCreated(db: Db, user: { id: string; email: string; name: string }): Promise<void>;
 }

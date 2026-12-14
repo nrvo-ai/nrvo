@@ -3,7 +3,7 @@
 // yt-dlp's rotated copy after each run. yt-dlp has no working YouTube account login (YouTube blocks
 // username/password and OAuth sign-ins), so cookies from a signed-in browser are the only way.
 
-import { db } from '@nrvo/kernel';
+import { db } from '@nrvo/kernel-pg';
 import { and, eq, inArray } from 'drizzle-orm';
 import { mediaHost } from './config.ts';
 import { teamYoutubeCookies } from './schema.ts';

@@ -4,25 +4,22 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./ws": "./src/ws.ts"
+    ".": "./src/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
   "dependencies": {
-    "@nrvo/kernel": "*",
-    "@hono/node-server": "^1.19.0",
     "@modelcontextprotocol/sdk": "^1.32.0",
+    "@nrvo/kernel": "*",
     "arctic": "^3.7.0",
     "drizzle-orm": "^0.45.0",
     "hono": "^4.10.0",
-    "ws": "^8.18.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {
-    "@types/ws": "^8.18.0",
-    "postgres": "^3.4.7"
+    "@cloudflare/vitest-pool-workers": "~0.12.21",
+    "@cloudflare/workers-types": "^4.20260702.1"
   }
 }

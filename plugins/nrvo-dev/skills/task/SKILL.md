@@ -42,7 +42,7 @@ features: each ends as its own PR and works without the others merged.
   refactor stands alone.
 - A request that is already one feature stays one: do not invent a split.
 - A feature that needs a new table, a kernel change or a contract change says so in its brief; the
-  lead reads the matching recipe (`docs/developers/recipes/add-op.md`, `schema-change.md`, the CLAUDE.md of `packages/kernel` and the module).
+  lead reads the matching recipe (`docs/developers/recipes/add-op.md`, `schema-change.md`, the CLAUDE.md of `packages/kernel-pg` and the module).
 - Before you split, check the repo's rules (`ARCHITECTURE.md`; "Deliberately removed" things such
   as in-app LLM calls or bespoke REST routes need an issue and a design discussion first, not a
   PR). Say so instead of starting a lead.

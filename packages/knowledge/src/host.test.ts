@@ -1,7 +1,7 @@
 // The knowledge module against a fake host: no database, no variant. A "course" variant with
 // lectures proves the module needs only its scopes, its host and its config.
 
-import { type Actor, type Ctx, registerScopeKind } from '@nrvo/kernel';
+import { type Actor, type Ctx, registerScopeKind } from '@nrvo/kernel-pg';
 import { describe, expect, it } from 'vitest';
 import { configureKnowledge, knowledgeConfig } from './config.ts';
 import { layoutIssues } from './contract/knowledge.ts';

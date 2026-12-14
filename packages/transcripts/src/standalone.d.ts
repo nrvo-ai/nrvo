@@ -8,7 +8,7 @@ import type {
   transcriptOpInputs,
 } from './contract/ops.ts';
 
-declare module '@nrvo/kernel' {
+declare module '@nrvo/kernel-pg' {
   interface Register {
     inputs: typeof transcriptOpInputs;
     outputs: TranscriptOpOutputs;

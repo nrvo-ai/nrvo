@@ -31,7 +31,7 @@ agents for building such applications.
 ## Modules
 
 ```
-packages/kernel       (exists)
+packages/kernel-pg       (exists)
 packages/media        recordings (step 4 of the platform plan)
 packages/transcripts  (exists) transcripts of recordings
 packages/documents    NEW: document sources — fetch, snapshot, extract, sections, anchors, feeds, allowlist
@@ -321,7 +321,7 @@ Each step is its own PR, reviewed like steps 1–3 of the platform plan.
   substring (`%` and `_` escaped). `documents.diff` matches sections by path (parts joined), then heading, and returns word counts and
   up to three excerpts per changed section.
 - **Anchors.** The plan said "the same matching as transcript re-anchoring". The generic part
-  (normalized tokens, word distance, token diff) moved into the kernel (`packages/kernel/src/text.ts`),
+  (normalized tokens, word distance, token diff) moved into the kernel (`packages/kernel-pg/src/text.ts`),
   shared by both modules; transcripts re-exports it unchanged. The quote matcher itself is
   documents' own (`findQuote`): exact match with whitespace, curly quotes and dashes normalized,
   disambiguated by prefix/suffix context and the selector's section; else a fuzzy word window

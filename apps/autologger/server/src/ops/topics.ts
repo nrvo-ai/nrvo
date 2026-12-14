@@ -1,5 +1,5 @@
 import { secondsToClock, type Topic } from '@autologger/contract';
-import { type Ctx, defineOp, newId, notFound, snapshot } from '@nrvo/kernel';
+import { type Ctx, defineOp, newId, notFound, snapshot } from '@nrvo/kernel-pg';
 import { asc, eq } from 'drizzle-orm';
 import { requireSession } from '../core/authz.ts';
 import { changeMessage } from '../core/bus.ts';

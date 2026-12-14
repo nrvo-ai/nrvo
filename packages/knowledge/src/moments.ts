@@ -3,7 +3,7 @@
 // merges these with its own moments (topics, events, transcript lines); the helpers it needs to
 // tag and fold them (nameMatcher, resolveEntities, mergeSameRange) come from graph.ts.
 
-import type { Ctx } from '@nrvo/kernel';
+import type { Ctx } from '@nrvo/kernel-pg';
 import { type Knowledge, loadKnowledge } from './graph.ts';
 
 export interface MomentProvider {

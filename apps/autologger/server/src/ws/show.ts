@@ -11,7 +11,7 @@
 // hint for the show's change log, throttled the same way.
 
 import type { Job, ShowClientMessage, ShowServerMessage } from '@autologger/contract';
-import { heartbeat, registerWs } from '@nrvo/host/ws';
+import { heartbeat, registerWs } from '@nrvo/host-node/ws';
 import { eq } from 'drizzle-orm';
 import { canReadShow } from '../core/authz.ts';
 import { type BusMessage, subscribe, subscribeAll, type Topic } from '../core/bus.ts';

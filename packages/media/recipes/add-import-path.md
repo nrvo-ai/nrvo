@@ -26,7 +26,7 @@ Pick the app (or both) that should offer the path; the downloader and storage st
    app (AutoLogger: `apps/autologger/server/src/media.ts`; Study: the `configureMedia` call in
    `apps/study/server/src/recordings.ts`). The module never reads `process.env`.
 3. **Storage.** Store under `recordingKeyFor(sessionId, recordingId, ext)` (`src/keys.ts`) with
-   `@nrvo/kernel/storage` (`putObjectFromFile`; `presignUploadTarget` for browser
+   `@nrvo/kernel-pg/storage` (`putObjectFromFile`; `presignUploadTarget` for browser
    multipart uploads). Keys stay inside the source's prefix so a delete and the sweep find them.
 4. **Op and job.** An op in the app's ops file (`docs/developers/recipes/add-op.md`: authorize with the app's
    wrapper, record the change, agent-quality description) that enqueues a job:

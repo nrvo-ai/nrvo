@@ -2,7 +2,7 @@
 // (modules point down only): deleting a session, show, team or recording must delete their
 // transcript rows as the cascades did.
 
-import { newId } from '@nrvo/kernel';
+import { newId } from '@nrvo/kernel-pg';
 import {
   sttRuns,
   transcriptEdits,

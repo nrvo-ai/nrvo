@@ -1,7 +1,7 @@
 // Parsing of transcripts imported with transcript.import: JSON segment lists, SubRip (SRT) and
 // WebVTT. Pure functions; errors are bad_request with the cue or item that failed.
 
-import { badRequest } from '@nrvo/kernel';
+import { badRequest } from '@nrvo/kernel-pg';
 import { MAX_TRANSCRIPT_IMPORT_SEGMENTS } from './contract/ops.ts';
 
 export interface ImportedSegment {

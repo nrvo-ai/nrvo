@@ -2,8 +2,15 @@
 
 For a new product on the platform (a variant like Study). A feature inside an existing app: the
 app's `CLAUDE.md`, [recipes/add-op.md](recipes/add-op.md) and
-[recipes/web-feature.md](recipes/web-feature.md). A new shared module: `packages/kernel/CLAUDE.md`
+[recipes/web-feature.md](recipes/web-feature.md). A new shared module: `packages/kernel-pg/CLAUDE.md`
 and the module `CLAUDE.md` files. Running an app locally: the `nrvo-dev:stack` skill.
+
+**New apps start on Workers.** Build on `@nrvo/kernel` and `@nrvo/host` in `workers/<name>/`
+(a Worker with SQLite Durable Objects and Workflows, deployed with `ocd cf deploy`), copying
+`workers/factory` and reading its `CLAUDE.md`, `packages/kernel/CLAUDE.md` and
+`packages/host/CLAUDE.md`. The rest of this guide describes the Postgres layout
+(`apps/<name>/server`, `kernel-pg`, `host-node`) that AutoLogger and Study still use until they
+move; nothing new imports `@nrvo/kernel-pg` or `@nrvo/host-node`.
 
 An **app** (a variant) is one product on the platform: its own domain words, database, users,
 web UI, MCP endpoint and Claude plugin, built from shared code it never forks. Everything one app

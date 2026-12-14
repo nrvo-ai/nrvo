@@ -2,7 +2,7 @@
 // matches best. Registered by importing `@nrvo/knowledge/ops/search` — Study does; AutoLogger
 // doesn't (its `search` op already covers wiki pages next to transcripts, topics and events).
 
-import { defineOp } from '@nrvo/kernel';
+import { defineOp } from '@nrvo/kernel-pg';
 import { and, desc, eq, gte, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
 import { knowledgeExtensions, variantDescribed } from '../config.ts';
 import { normTitle, plainText, themePageTargets, type WikiSearchHit } from '../contract/index.ts';

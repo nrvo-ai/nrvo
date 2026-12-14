@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { TranscriptRule } from '@autologger/contract';
-import { newId, PermanentError, setProgress } from '@nrvo/kernel';
+import { newId, PermanentError, setProgress } from '@nrvo/kernel-pg';
 import {
   deleteObject,
   getObjectStream,
@@ -14,7 +14,7 @@ import {
   putObjectBody,
   putObjectFromFile,
   requireStorage,
-} from '@nrvo/kernel/storage';
+} from '@nrvo/kernel-pg/storage';
 import {
   type ClipSource,
   commentsUnchanged,

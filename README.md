@@ -17,26 +17,28 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how the kernel, the modules and an ap
 
 ## Apps
 
-| App                            | What                                                                                                                                                                                                                                   |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [AutoLogger](apps/autologger/) | Session logging for live productions: operators log timecoded events, audio is transcribed, agents build topics, dashboards and a show wiki. Its docs are served by the app at `/docs`.                                                |
-| [Factory](apps/factory/)       | A board for an agent factory: GitHub issues and PRs become cards, comments reach the right agent, and agents act on GitHub as a bot. A web board, a hold queue for outsiders' comments and an MCP surface for orchestrators and leads. |
-| [Study](apps/study/)           | Research wikis from trusted documents and recordings; approved practices ship as Claude Code skills and agents.                                                                                                                        |
-| [stt](apps/stt/)               | Self-hosted speech-to-text service (Python, GPU) the apps' transcripts module can use instead of Deepgram.                                                                                                                             |
+| App                            | What                                                                                                                                                                                                                                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [AutoLogger](apps/autologger/) | Session logging for live productions: operators log timecoded events, audio is transcribed, agents build topics, dashboards and a show wiki. Its docs are served by the app at `/docs`.                                                                                                       |
+| [Factory](workers/factory/)    | A board for an agent factory, a Worker on open-compute (Durable Objects, Workflows): GitHub issues and PRs become cards, comments reach the right agent, and agents act on GitHub as a bot. A web board, a hold queue for outsiders' comments and an MCP surface for orchestrators and leads. |
+| [Study](apps/study/)           | Research wikis from trusted documents and recordings; approved practices ship as Claude Code skills and agents.                                                                                                                                                                               |
+| [stt](apps/stt/)               | Self-hosted speech-to-text service (Python, GPU) the apps' transcripts module can use instead of Deepgram.                                                                                                                                                                                    |
 
 ## Platform
 
-| Package                                      | What                                                                                                                                                    |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@nrvo/kernel`](packages/kernel/)           | The ops registry, actors, errors, ids, change log and undo, scopes and authorization hooks, the realtime bus, the job queue, migrations, object storage |
-| [`@nrvo/host`](packages/host/)               | The web host every app serves: sign-in, tokens, OAuth 2.1 for agents, the MCP endpoint and RPC route generated from the ops, WebSocket routing          |
-| [`@nrvo/ui`](packages/ui/)                   | Browser code the apps' web apps share: the design system and theme, dialogs and toasts, the feed table, wiki and transcript views                       |
-| [`@nrvo/knowledge`](packages/knowledge/)     | Module: wiki pages, revisions, links, citations, lint and the knowledge graph                                                                           |
-| [`@nrvo/transcripts`](packages/transcripts/) | Module: speech-to-text runs, time-anchored edits, speakers, the transcript read model                                                                   |
-| [`@nrvo/media`](packages/media/)             | Module: recordings, waveforms, YouTube import and comments, video compilations                                                                          |
-| [`@nrvo/documents`](packages/documents/)     | Module: allowlisted documents and feeds, snapshots, extraction and quote anchors (Study)                                                                |
+| Package                                      | What                                                                                                                                                                                                                       |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`@nrvo/kernel`](packages/kernel/)           | The ops registry for Workers and SQLite Durable Objects: ops homed in objects, scoped ids, change log and undo, scopes, the realtime bus                                                                                   |
+| [`@nrvo/host`](packages/host/)               | The web host for Workers: a thin router, account and scope objects, sign-in, tokens, OAuth 2.1 for agents, MCP and RPC generated from the ops                                                                              |
+| [`@nrvo/kernel-pg`](packages/kernel-pg/)     | The Postgres platform AutoLogger and Study run on until they move: the ops registry, actors, errors, ids, change log and undo, scopes and authorization hooks, the realtime bus, the job queue, migrations, object storage |
+| [`@nrvo/host-node`](packages/host-node/)     | The Postgres platform's web host (AutoLogger and Study, until they move): sign-in, tokens, OAuth 2.1 for agents, the MCP endpoint and RPC route generated from the ops, WebSocket routing                                  |
+| [`@nrvo/ui`](packages/ui/)                   | Browser code the apps' web apps share: the design system and theme, dialogs and toasts, the feed table, wiki and transcript views                                                                                          |
+| [`@nrvo/knowledge`](packages/knowledge/)     | Module: wiki pages, revisions, links, citations, lint and the knowledge graph                                                                                                                                              |
+| [`@nrvo/transcripts`](packages/transcripts/) | Module: speech-to-text runs, time-anchored edits, speakers, the transcript read model                                                                                                                                      |
+| [`@nrvo/media`](packages/media/)             | Module: recordings, waveforms, YouTube import and comments, video compilations                                                                                                                                             |
+| [`@nrvo/documents`](packages/documents/)     | Module: allowlisted documents and feeds, snapshots, extraction and quote anchors (Study)                                                                                                                                   |
 
-A module owns its tables (its own Postgres schema), its ops and its contract, imports only the
+A module (on the Postgres platform) owns its tables (its own Postgres schema), its ops and its contract, imports only the
 kernel, and reaches an app's data only through the host interface the app implements.
 
 ## Quick start (development)
@@ -53,8 +55,8 @@ npm run dev:web                            # AutoLogger's web app on :5173, prox
 
 Open http://localhost:5173 and sign in. More, including the worker:
 [AutoLogger's README](apps/autologger/README.md). Study runs beside it:
-[apps/study/docs/study.md](apps/study/docs/study.md). Factory too:
-[apps/factory/docs/factory.md](apps/factory/docs/factory.md).
+[apps/study/docs/study.md](apps/study/docs/study.md). Factory is a Worker on open-compute:
+[workers/factory/README.md](workers/factory/README.md).
 
 ## Tests
 
@@ -91,16 +93,15 @@ checks in CI.
 
 ## Repository
 
-| Path                   | What                                                                                    |
-| ---------------------- | --------------------------------------------------------------------------------------- |
-| `packages/`            | The kernel, host, shared UI and the modules (`@nrvo/*`)                                 |
-| `apps/autologger/`     | AutoLogger: server, web, contract, Companion module, import helper, its docs and deploy |
-| `apps/study/`          | Study: server, web and its docs                                                         |
-| `apps/factory/`        | Factory: server, web, its docs and deploy                                               |
-| `apps/stt/`            | The speech-to-text service (Python; not an npm workspace)                               |
-| `plugins/`             | Claude Code plugins; `.claude-plugin/marketplace.json` is the catalogue                 |
-| `docs/developers/`     | Repo-wide developer docs: contributing, plugins, the platform and transcripts designs   |
-| `deploy/postgres/`     | The Postgres 17 + pgvector image every app's compose uses                               |
-| `compose.dev.yaml`     | Local dev dependencies (Postgres, S3, optional worker and stt)                          |
-| `compose.study.yaml`   | Study's local dev dependencies                                                          |
-| `compose.factory.yaml` | Factory's local dev dependencies (Postgres)                                             |
+| Path                 | What                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `packages/`          | The kernel, host, shared UI and the modules (`@nrvo/*`)                                 |
+| `apps/autologger/`   | AutoLogger: server, web, contract, Companion module, import helper, its docs and deploy |
+| `apps/study/`        | Study: server, web and its docs                                                         |
+| `workers/factory/`   | Factory: the Worker, its web app, docs and open-compute deploy                          |
+| `apps/stt/`          | The speech-to-text service (Python; not an npm workspace)                               |
+| `plugins/`           | Claude Code plugins; `.claude-plugin/marketplace.json` is the catalogue                 |
+| `docs/developers/`   | Repo-wide developer docs: contributing, plugins, the platform and transcripts designs   |
+| `deploy/postgres/`   | The Postgres 17 + pgvector image every app's compose uses                               |
+| `compose.dev.yaml`   | Local dev dependencies (Postgres, S3, optional worker and stt)                          |
+| `compose.study.yaml` | Study's local dev dependencies                                                          |

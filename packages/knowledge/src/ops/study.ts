@@ -15,7 +15,7 @@ import {
   notFound,
   snapshot,
   unavailable,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, asc, count, eq, gt, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { detectCommunities } from '../communities.ts';
 import { knowledgeExtensions, knowledgeHost } from '../config.ts';

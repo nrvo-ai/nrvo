@@ -4,7 +4,7 @@
 
 import type { DocumentOpOutputs, documentOpInputs } from './contract/ops.ts';
 
-declare module '@nrvo/kernel' {
+declare module '@nrvo/kernel-pg' {
   interface Register {
     inputs: typeof documentOpInputs;
     outputs: DocumentOpOutputs;

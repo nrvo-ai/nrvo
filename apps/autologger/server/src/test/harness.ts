@@ -1,7 +1,7 @@
 // Test harness: real Postgres, real ops, actors constructed directly.
 
 import type { OpInput, OpName, OpResult } from '@autologger/contract';
-import { type Actor, executeOp, newId, type Surface } from '@nrvo/kernel';
+import { type Actor, executeOp, newId, type Surface } from '@nrvo/kernel-pg';
 import { activateRun, activeRun, appendRun, insertRun, linesToRun } from '@nrvo/transcripts';
 import { sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.ts';

@@ -11,8 +11,8 @@ import {
   mountRpc,
   oauthRoutes,
   resolveActor,
-} from '@nrvo/host';
-import { newId, teamMembers, teams } from '@nrvo/kernel';
+} from '@nrvo/host-node';
+import { newId, teamMembers, teams } from '@nrvo/kernel-pg';
 import { handleSttCallback, STT_CALLBACK_ROUTE } from '@nrvo/transcripts';
 import { Hono } from 'hono';
 import { db } from './db.ts';

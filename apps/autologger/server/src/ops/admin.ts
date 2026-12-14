@@ -1,5 +1,5 @@
 import type { AdminUser } from '@autologger/contract';
-import { badRequest, type Ctx, defineOp, notFound } from '@nrvo/kernel';
+import { badRequest, type Ctx, defineOp, notFound } from '@nrvo/kernel-pg';
 import { and, asc, eq, ne } from 'drizzle-orm';
 import { requireSuperadmin } from '../core/authz.ts';
 import { schema } from '../db/client.ts';

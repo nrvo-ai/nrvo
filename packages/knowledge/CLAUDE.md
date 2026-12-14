@@ -83,7 +83,7 @@ The package root (`@nrvo/knowledge`) registers nothing on import; tables are at
 
 ## Rules
 
-- **Import only `@nrvo/kernel`, your own files and libraries.** Never `apps/*`,
+- **Import only `@nrvo/kernel-pg`, your own files and libraries.** Never `apps/*`,
   `@autologger/contract` or another module (Biome `noRestrictedImports` enforces it).
 - **Anything outside the module's tables goes through `knowledgeHost()`**: spaces, sources, audio
   ends, transcript text, topics/events, object storage, the public URL. Host functions take

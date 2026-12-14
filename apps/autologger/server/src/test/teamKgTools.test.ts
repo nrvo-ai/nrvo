@@ -1,6 +1,6 @@
 // Tool fixes from the team knowledge-graph test (#407–#415).
 
-import { newId } from '@nrvo/kernel';
+import { newId } from '@nrvo/kernel-pg';
 import { inWebAddress } from '@nrvo/transcripts';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, schema } from '../db/client.ts';

@@ -15,8 +15,8 @@ import {
   type ScopeCtx,
   scopeTopic,
   unavailable,
-} from '@nrvo/kernel';
-import { requireStorage } from '@nrvo/kernel/storage';
+} from '@nrvo/kernel-pg';
+import { requireStorage } from '@nrvo/kernel-pg/storage';
 import {
   configureMedia,
   deleteRecordings,

@@ -18,8 +18,8 @@
 //   (rateLimit.ts).
 
 import { createHash } from 'node:crypto';
-import { db, newId, PermanentError } from '@nrvo/kernel';
-import { getObjectBytes, putObjectBody, storageAvailable } from '@nrvo/kernel/storage';
+import { db, newId, PermanentError } from '@nrvo/kernel-pg';
+import { getObjectBytes, putObjectBody, storageAvailable } from '@nrvo/kernel-pg/storage';
 import { and, desc, eq, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
 import { documentsHost, documentsSettings } from './config.ts';
 import {

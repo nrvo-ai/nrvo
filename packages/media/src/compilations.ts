@@ -8,7 +8,7 @@
 
 import { spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
-import { type DbOrTx, PermanentError } from '@nrvo/kernel';
+import { type DbOrTx, PermanentError } from '@nrvo/kernel-pg';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { mediaHost } from './config.ts';
 import type { CompilationStatus } from './contract/index.ts';

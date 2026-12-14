@@ -5,7 +5,7 @@ sign-in (personal access token or OAuth) misbehaves. Tools come from ops with `'
 `surfaces`: name `domain.verb` → tool `domain_verb`, description = the op description, input
 schema = the op's Zod input as JSON Schema, annotations: `read` ops get `readOnlyHint`, writes
 matching the `destructive` pattern in `apps/autologger/server/src/mcp/server.ts` get
-`destructiveHint`. The endpoint is `packages/host/src/mcp.ts`.
+`destructiveHint`. The endpoint is `packages/host-node/src/mcp.ts`.
 
 Needs a running stack with the dev login. Use your worktree's own stack (`nrvo-dev:stack`, `up`
 inside the worktree) and its API URL from the `--json` result (`urls.autologger.api`, a port in

@@ -2,7 +2,7 @@
 // the knowledge module's lint through the variant, media housekeeping). The variant calls these
 // instead of querying the module's tables; callers check access first.
 
-import type { DbOrTx } from '@nrvo/kernel';
+import type { DbOrTx } from '@nrvo/kernel-pg';
 import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { sttRuns, transcriptTurns as ts } from './schema.ts';
 
