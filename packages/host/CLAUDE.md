@@ -1,0 +1,54 @@
+# @nrvo/host — working notes for agents
+
+The web host for apps on open-compute Workers: a thin router Worker plus two Durable Object base
+classes. Sign-in, session cookies, agent tokens and the OAuth 2.1 server for MCP clients live in
+the app's account object; each scope's data (a team's, say) lives in its own object. The MCP
+endpoint and the RPC route are generated from the ops registry of `@nrvo/kernel`. The Postgres
+twin is `packages/host-node` (frozen; AutoLogger and Study run on it until they move). Factory
+(`workers/factory`) is the first app on this package.
+
+## Layout
+
+```
+src/worker.ts    createWorkerApp: the Worker's Hono app (auth, OAuth, MCP, RPC routes, health)
+src/router.ts    routeOp: run an op in its home object. Resolves the caller's role in the account
+                 object on every call (never cached in a scope object), then calls the home
+                 object over RPC; results cross RPC as envelopes ({ ok, data } | { ok: false,
+                 error }) because an error thrown across a Durable Object call loses its code
+src/account.ts   AccountObjectBase: identity, sessions, tokens, OAuth, teams and membership,
+                 the account-homed ops; abstract hostConfig() and migrate()
+src/scoped.ts    ScopedObjectBase: one object per scope, named `kind:id`; runOp (as a person, with
+                 the role the router read) and runSystemOp (internal ops, as systemActor)
+src/auth.ts, tokens.ts, oauth.ts, oauth-core.ts   sign-in, token hashing, OAuth endpoints, pure helpers
+src/mcp.ts, mcpConfig.ts, coerce.ts, rpc.ts       MCP tools per op, configureMcp, RPC route
+src/config.ts    HostConfig (public URL, sign-in options, naming); assertHostConfig
+src/github.ts    GitHub webhook signature verification helpers
+src/schema.ts    the host's identity tables and the change-log DDL every object gets
+test/            vitest in the Workers pool (@cloudflare/vitest-pool-workers), real objects
+```
+
+## Rules
+
+- **Imports:** only `@nrvo/kernel`, `hono`, `drizzle-orm`, `zod`, `arctic`, the MCP SDK and
+  `cloudflare:workers`. It never imports a module, an app or a Worker, and never `@nrvo/kernel-pg`
+  or `@nrvo/host-node` (lint enforces it). An app hands its config, ops and object classes in.
+- **No module-level database handle.** Several object instances can share an isolate: every query
+  goes through the `db` of the object or of the op context.
+- **An op runs in its home object** (`OpDef.home`; no home means the account object). One storage
+  transaction holds the writes and their change-log entries; a throw leaves nothing and sends
+  nothing. `run` may await only storage; external I/O belongs in `prepare` (before) or
+  `afterCommit` (after). Objects run one op transaction at a time (`createOpQueue`).
+- **Scoped ids** (`newScopedId`, `homeOfId`) name their home object, so the router needs no lookup;
+  a hand-edited id naming another scope fails the role check and answers `not_found`.
+- **One object never reads another's storage;** cross-object work is an RPC call to the owner.
+- **Surfaces:** the router takes the caller's surface from how they signed in, never from the
+  request. `'internal'` ops are server-only (Worker routes, Workflows) and answer `not_found` on
+  every public surface; they run via `runSystemOp`.
+- **Long-polls** cannot carry an `AbortSignal` across RPC: they end at their own deadline.
+- Erasable TypeScript only; relative imports end in `.ts`.
+
+## Testing
+
+`npm test -w @nrvo/host`: no Postgres needed. Tests use `test/worker.ts` and `test/ops.ts`
+(a tiny app) in the Workers test pool. Cover role checks, cross-scope ids and the failed-op
+rollback whenever you change the router or the object bases.

@@ -1,22 +1,29 @@
 # Nrvo — working notes for agents
 
 Nrvo is a kernel for building agent-native apps; this monorepo holds the platform and the apps
-built on it. Read ARCHITECTURE.md first. Shared code is in `packages/` (`@nrvo/*`: kernel, host,
+built on it. Read ARCHITECTURE.md first. Shared code is in `packages/` (`@nrvo/*`: `kernel` and `host` for Workers on open-compute,
+`kernel-pg` and `host-node` (the Postgres platform AutoLogger and Study run on until they move),
 ui and the knowledge, transcripts, media and documents modules). Each app lives in one folder
 with its own `CLAUDE.md`: AutoLogger in `apps/autologger/`, Study in `apps/study/`, Factory in
 `workers/factory/`, the stt service in `apps/stt/`. Read the `CLAUDE.md` of the app or package you change. The rules that keep
 this codebase clean:
 
-- **One op per capability.** New behaviour = a new op (`defineOp`) in the app's or module's ops
-  plus its input schema and output type in that app's or module's contract (AutoLogger:
-  `apps/autologger/server/src/ops/<domain>.ts` and `apps/autologger/contract/src/ops.ts`). Do not
-  add bespoke REST routes; HTTP RPC, MCP and sockets all dispatch through the registry. The only
-  non-op routes are auth, OAuth, MCP transport, file transfers (exports, wiki body uploads),
-  WebSockets, the stt service's signed job callbacks (`/hooks/stt/:jobId`, handled by the
-  transcripts module) and Factory's `POST /hooks/github` and `GET /github/setup`.
+- **New behaviour is an op in the registry.** Define it (`defineOp`) in the app's or module's ops
+  with its input schema and output type in that app's or module's contract (AutoLogger:
+  `apps/autologger/server/src/ops/<domain>.ts` and `apps/autologger/contract/src/ops.ts`;
+  Factory: `workers/factory/src/ops/` and `src/contract.ts`). Prefer a few well-designed ops an
+  agent can reason about over many narrow ones. Do not add bespoke REST routes; HTTP RPC, MCP and
+  sockets all dispatch through the registry. The only non-op routes are auth, OAuth, MCP
+  transport, file transfers (exports, wiki body uploads), WebSockets, the stt service's signed
+  job callbacks (`/hooks/stt/:jobId`, handled by the transcripts module) and Factory's
+  `POST /hooks/github` and `GET /github/setup`.
 - **Authorize inside the op** with the app's wrappers over the kernel's `requireScope`
   (AutoLogger: `requireShow` / `requireSession` / `requireTeamRole`; Study: `requireSpace`; Factory: `requireTeam`, `requireCard`).
   Missing access answers `not_found`.
+- **Workers platform:** `packages/kernel` and `packages/host` serve Factory (and the apps that
+  move next). Kernel imports no host, module or Worker; host imports only the kernel; Workers
+  never import each other; nothing new imports `kernel-pg` or `host-node` (lint enforces it). Read
+  `packages/kernel/CLAUDE.md` and `packages/host/CLAUDE.md` before changing them.
 - **`packages/kernel-pg` knows no app nouns** (no show, session, space, wiki) and imports nothing from
   `apps/*` (lint enforces it). Apps plug in through `apps/<app>/server/src/kernel.ts` and the
   kernel's `register*` / `use*` / `configure*` hooks. See `packages/kernel-pg/CLAUDE.md` before
@@ -51,7 +58,8 @@ this codebase clean:
   the app through `UiProvider`. A change there ships to every app, so keep each app's screens
   identical unless the change is meant for them.
 - Tests: ops-level tests against real Postgres, next to the code they test (AutoLogger's in
-  `apps/autologger/server/src/test`). Keep them lean.
+  `apps/autologger/server/src/test`). Workers code (`kernel`, `host`, `workers/factory`) is tested
+  in the Workers pool of vitest and needs no Postgres. Keep them lean.
 - `apps/stt` is the Python speech-to-text service (its own `CLAUDE.md`, pyproject and CI job;
   not an npm workspace). Apps talk to it only through the contract in
   `docs/developers/transcripts-v2.md`; a contract change updates both sides in one PR.

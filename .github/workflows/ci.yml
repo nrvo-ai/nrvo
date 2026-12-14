@@ -47,7 +47,7 @@ jobs:
         run: node plugins/nrvo-dev/scripts/check-refs.mjs
       - name: Typecheck
         run: npm run typecheck
-      - name: Tests (server against Postgres, companion, contract, importer)
+      - name: Tests (server against Postgres; Workers suites kernel, host and factory need none; companion, contract, importer)
         run: npm test
       - name: Build web
         run: npm run build -w @autologger/web

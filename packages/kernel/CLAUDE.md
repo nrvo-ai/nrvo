@@ -1,0 +1,19 @@
+# @nrvo/kernel — working notes for agents
+
+The base every app builds on for Workers and SQLite Durable Objects: the ops registry (`defineOp`,
+`executeOp`, `Ctx`, `Actor`), errors, ids, scoped ids, the change log with undo, scopes, the
+in-object realtime bus and the per-object op queue. The Postgres twin is `packages/kernel-pg`
+(frozen; AutoLogger and Study run on it until they move). Host: `packages/host`.
+
+- **Imports:** its own files, `zod`, `drizzle-orm` and `cloudflare:workers` only. Never the host, a
+  module, an app or a Worker, and never `@nrvo/kernel-pg` (lint enforces it).
+- **Knows no app nouns.** Apps plug in through `Register`/`Names` augmentation and the `register*`
+  hooks.
+- **Ops** declare `surfaces` (`'web'`, `'mcp'`, `'companion'`, or `'internal'` alone: server-only,
+  checked by `opServes`, run as `systemActor`) and optionally `home` (the object they run in).
+  `run` is one storage transaction: await only `ctx.db` there; external I/O goes in `prepare` or
+  `afterCommit`. `createOpQueue` serialises op transactions per object, so an op never calls
+  `executeOp` on its own object.
+- **Ids:** `newScopedId(prefix, home)` / `homeOfId(id)` make ids that name their home object.
+- A failed op leaves no rows, no change entries and sends no realtime message.
+- Tests: `npm test -w @nrvo/kernel` (Workers pool, no Postgres).
