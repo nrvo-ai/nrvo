@@ -33,6 +33,12 @@ export interface HostConfig {
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 
 /**
+ * This machine: localhost, 127.0.0.1, or a name under `.localhost`, which always resolves to the
+ * loopback address (RFC 6761). open-compute serves each Worker at `<name>.<account>.localhost`.
+ */
+const isLocalHost = (host: string) => LOCAL_HOSTS.has(host) || host.endsWith('.localhost');
+
+/**
  * Why `c` must not start, or null. DEV_LOGIN signs anyone in by email alone, so it is refused
  * unless the public URL is this machine (it is also never offered when isProd).
  */
@@ -42,9 +48,9 @@ export function hostConfigProblem(c: Pick<HostConfig, 'devLogin' | 'publicUrl'>)
   try {
     host = new URL(c.publicUrl).hostname;
   } catch {}
-  return LOCAL_HOSTS.has(host)
+  return isLocalHost(host)
     ? null
-    : `DEV_LOGIN=1 signs anyone in by email alone; it is allowed only when the public URL is localhost or 127.0.0.1 (it is ${c.publicUrl}). Unset DEV_LOGIN.`;
+    : `DEV_LOGIN=1 signs anyone in by email alone; it is allowed only when the public URL is localhost, a name under .localhost or 127.0.0.1 (it is ${c.publicUrl}). Unset DEV_LOGIN.`;
 }
 
 /** `c`, or a throw (refusing to serve) when it is unsafe. */

@@ -41,13 +41,20 @@ describe('cookie names', () => {
 });
 
 describe('DEV_LOGIN', () => {
-  it('refuses to start unless the public URL is localhost or 127.0.0.1', () => {
-    for (const publicUrl of ['http://localhost:5173', 'http://127.0.0.1:8080', 'http://localhost'])
+  it('refuses to start unless the public URL is this machine', () => {
+    for (const publicUrl of [
+      'http://localhost:5173',
+      'http://127.0.0.1:8080',
+      'http://localhost',
+      // open-compute's origin for a Worker: always loopback (RFC 6761).
+      'http://factory.acc123.localhost:8787',
+    ])
       expect(hostConfigProblem({ devLogin: true, publicUrl })).toBeNull();
     for (const publicUrl of [
       'https://autologger.example.com',
       'http://192.168.1.5:5173',
       'http://localhost.evil.test',
+      'http://evil-localhost',
       'not a url',
     ])
       expect(hostConfigProblem({ devLogin: true, publicUrl })).toMatch(/DEV_LOGIN/);
