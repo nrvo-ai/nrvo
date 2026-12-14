@@ -34,11 +34,15 @@ export const factoryOpInputs = {
       .array(
         z.object({
           userId: Id.optional().describe('A member (userId from teams_get).'),
-          email: Email.optional().describe('A person by email: a member, an account or an invite.'),
+          email: Email.optional().describe(
+            'A person who is not a member, by email: an account to add, an address to invite or a pending invite to cancel. A member’s email does nothing.',
+          ),
           role: z
             .enum(['admin', 'member'])
             .nullable()
-            .describe('The role they should have; null removes them (or cancels their invite).'),
+            .describe(
+              'The role they should have; null removes a member (by userId) or cancels an invite (by email).',
+            ),
         }),
       )
       .min(1)

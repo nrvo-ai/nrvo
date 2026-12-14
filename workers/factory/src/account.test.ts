@@ -170,7 +170,7 @@ describe('teams.members', () => {
       { email: c!.user.email, role: 'member' },
       { email: 'mix-new@example.com', role: 'admin' },
       { email: 'mix-gone@example.com', role: null },
-      // A member named by email is set like one named by id.
+      // A member's email never changes them: c stays a member.
       { email: c!.user.email, role: 'admin' },
     ]);
     expect(detail.members).toHaveLength(3);
@@ -178,7 +178,7 @@ describe('teams.members', () => {
       members: {
         'mix-owner@example.com': 'owner',
         [a!.user.email]: 'admin',
-        [c!.user.email]: 'admin',
+        [c!.user.email]: 'member',
       },
       invites: { 'mix-new@example.com': 'admin' },
     });
@@ -321,5 +321,97 @@ describe('teams.members', () => {
       await codeOf(t.members(t.owner, [{ email: 'revoke-none@example.com', role: null }])),
     ).toBe('ok');
     expect((await t.roles()).invites).toEqual({ 'revoke-b@example.com': 'admin' });
+  });
+
+  it('an email never changes a member: a stale cancel or an invite of an admin does nothing', async () => {
+    const t = await teamWith('stale');
+    const admin = await signUp('stale-admin@example.com');
+    await t.members(t.owner, [
+      { email: admin.user.email, role: 'admin' },
+      { email: 'stale-joiner@example.com', role: 'member' },
+    ]);
+    // The invitee signs up and is (or is then made) a member; the admin's page still shows the invite.
+    const joiner = await signUp('stale-joiner@example.com');
+    await t.members(t.owner, [{ email: joiner.user.email, role: 'member' }]);
+    expect((await t.roles()).members[joiner.user.email]).toBe('member');
+    // "Cancel invite" on the stale row: they stay a member.
+    await t.members(admin, [{ email: joiner.user.email, role: null }]);
+    // Inviting an existing admin as a member leaves their role.
+    await t.members(t.owner, [{ email: admin.user.email, role: 'member' }]);
+    // Your own email with null is not leaving.
+    await t.members(admin, [{ email: admin.user.email, role: null }]);
+    expect(await t.roles()).toEqual({
+      members: {
+        'stale-owner@example.com': 'owner',
+        [admin.user.email]: 'admin',
+        [joiner.user.email]: 'member',
+      },
+      invites: {},
+    });
+  });
+
+  it('applies duplicate entries for one person in order', async () => {
+    const t = await teamWith('dup');
+    const [a, k] = await Promise.all(['dup-a', 'dup-k'].map((n) => signUp(`${n}@example.com`)));
+    await t.members(t.owner, [{ email: a!.user.email, role: 'member' }]);
+    await t.members(t.owner, [
+      // By id, then by email: the email entry does nothing to a member, so a is admin.
+      { userId: a!.user.id, role: 'admin' },
+      { email: a!.user.email, role: 'member' },
+      // A known account added then "uninvited": the add made them a member, which null by email
+      // leaves alone.
+      { email: k!.user.email, role: 'member' },
+      { email: k!.user.email, role: null },
+      // An unknown address invited then uninvited: no invite is left.
+      { email: 'dup-new@example.com', role: 'admin' },
+      { email: 'dup-new@example.com', role: null },
+    ]);
+    expect(await t.roles()).toEqual({
+      members: {
+        'dup-owner@example.com': 'owner',
+        [a!.user.email]: 'admin',
+        [k!.user.email]: 'member',
+      },
+      invites: {},
+    });
+  });
+
+  it('an admin who demotes themselves cannot then change a member; nothing applies', async () => {
+    const t = await teamWith('demote');
+    const [admin, member] = await Promise.all(
+      ['demote-admin', 'demote-member'].map((n) => signUp(`${n}@example.com`)),
+    );
+    await t.members(t.owner, [
+      { email: admin!.user.email, role: 'admin' },
+      { email: member!.user.email, role: 'member' },
+    ]);
+    const before = await t.roles();
+    expect(
+      await failure(
+        t.members(admin!, [
+          { userId: admin!.user.id, role: 'member' },
+          { userId: member!.user.id, role: 'admin' },
+        ]),
+      ),
+    ).toEqual({ code: 'forbidden', message: 'set[1]: This needs the admin role.' });
+    expect(await t.roles()).toEqual(before);
+  });
+
+  it('a superadmin who is not a member manages the team and sees it as admin', async () => {
+    const t = await teamWith('su');
+    const root = await signUp('su-root@example.com');
+    await inAccount((db) =>
+      db.update(users).set({ isSuperadmin: true }).where(eq(users.id, root.user.id)),
+    );
+    const su = { ...root, user: { ...root.user, isSuperadmin: true } };
+    const detail = await call(su, 'teams.members', {
+      teamId: t.teamId,
+      set: [{ email: 'su-new@example.com', role: 'member' }],
+    });
+    expect(detail).toMatchObject({ id: t.teamId, role: 'admin' });
+    expect(detail.invites).toEqual([
+      { email: 'su-new@example.com', role: 'member', invitedAt: expect.any(String) },
+    ]);
+    expect(detail.members.map((m: { userId: string }) => m.userId)).not.toContain(root.user.id);
   });
 });

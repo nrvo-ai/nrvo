@@ -177,19 +177,13 @@ defineOp({
   },
 });
 
-/** A member's role, or null when `userId` is not a member of the team. */
-async function memberRoleOf(db: Db, teamId: string, userId: string): Promise<TeamRole | null> {
+async function memberRole(db: Db, teamId: string, userId: string): Promise<TeamRole> {
   const [m] = await db
     .select({ role: teamMembers.role })
     .from(teamMembers)
     .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
-  return m?.role ?? null;
-}
-
-async function memberRole(db: Db, teamId: string, userId: string): Promise<TeamRole> {
-  const role = await memberRoleOf(db, teamId, userId);
-  if (!role) throw notFound('Member');
-  return role;
+  if (!m) throw notFound('Member');
+  return m.role;
 }
 
 async function removeMembership(db: Db, teamId: string, userId: string) {
@@ -227,20 +221,22 @@ async function setMember(ctx: Ctx, teamId: string, userId: string, role: MemberR
     .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
 }
 
-/** A person named by email: a member is set as above; anyone else is added, invited or uninvited. */
+/**
+ * A person named by email is added (an account), invited (no account) or uninvited (null). It
+ * never changes a member: a stale invite row or a mistyped address must not remove or re-role
+ * someone, so a member's email is a no-op (their userId changes them).
+ */
 async function setByEmail(ctx: Ctx, teamId: string, email: string, role: MemberRole | null) {
+  await requireTeam(ctx, teamId, 'manage');
   const e = normEmail(email);
   const [existing] = await ctx.db.select().from(users).where(eq(users.email, e));
-  if (existing && (await memberRoleOf(ctx.db, teamId, existing.id)))
-    return setMember(ctx, teamId, existing.id, role);
-  await requireTeam(ctx, teamId, 'manage');
   if (role === null) {
-    // Cancel their pending invite, if any: either way they are not in the team.
+    // Cancel their pending invite, if any; a member stays a member.
     await ctx.db
       .delete(teamInvites)
       .where(and(eq(teamInvites.teamId, teamId), eq(teamInvites.email, e)));
   } else if (existing) {
-    // Someone with an account joins at once.
+    // Someone with an account joins at once; a member keeps their role.
     await ctx.db
       .insert(teamMembers)
       .values({ teamId, userId: existing.id, role })
@@ -261,7 +257,7 @@ defineOp({
   description:
     'Change who is in a team (teamId from teams_list) and their roles. `set` lists people by userId (a member, from teams_get) or by email, each with the role they should have (admin or member) or null to take them out; people not listed are left as they are. Entries apply in order, all or nothing: if one is refused, none is applied, and the error names the entry (set[i]). ' +
     'By userId: a member gets the role, or with null is removed; your own userId with null leaves the team (any member may; the owner cannot leave). ' +
-    'By email: a member is treated as by userId; a person with an account joins at once with the role; an unknown address is invited (they join when they sign up); null cancels a pending invite. ' +
+    'By email (never changes a member: use their userId): a person with an account who is not a member joins at once with the role; an unknown address is invited with the role (they join when they sign up; inviting again changes the invite’s role); null cancels a pending invite. An email that belongs to a member does nothing, with a role or with null. ' +
     'Except leaving, it needs the owner or admin role; nobody changes or removes the owner, and only the owner changes or removes another admin. Returns the team as teams_get shows it to you afterwards, or null if you left it.',
   kind: 'write',
   surfaces: ['web'],

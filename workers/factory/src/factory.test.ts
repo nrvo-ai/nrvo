@@ -7,6 +7,7 @@ import { type Env, githubConfigured, settings } from './env.ts';
 import { FACTORY_INSTRUCTIONS } from './mcp.ts';
 import './ops/index.ts';
 import { teamObject } from './test/helpers.ts';
+import catalog from './test/mcp-catalog.json' with { type: 'json' };
 
 describe('scaffold', () => {
   it('serves /healthz and applies its migrations', async () => {
@@ -68,6 +69,14 @@ describe('MCP', () => {
       'leads_deregister',
       'github_token',
     ]);
+  });
+
+  it('the MCP catalog (names, descriptions, input schemas) is byte-identical to its snapshot', () => {
+    // src/test/mcp-catalog.json is mcpTools().tools as of e9fc6fb: tool names and descriptions
+    // are a public API. Change the snapshot only with a deliberate change to an agent tool.
+    const tools = mcpTools().tools;
+    expect(tools).toEqual(catalog);
+    expect(JSON.stringify(tools)).toBe(JSON.stringify(catalog));
   });
 
   it('the instructions teach the loop and the limits', () => {

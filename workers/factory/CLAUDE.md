@@ -41,9 +41,10 @@ README.md lists them, with the open-compute deploy and its checks). Never import
   (complete the install claim). No business logic in either. Anything else is an op.
 - **Human-only ops** have `surfaces: ['web']`, never `'mcp'`: `messages.decide`, `cards.create`,
   `installations.*` (`installations.list` returns each installation with its repos), `leads.remove`
-  and the `teams.*` ops that change a team: `teams.save` (create or rename) and `teams.members` (add,
-  invite, set roles, remove, revoke invites and leave, all or nothing). Owners and admins (scope level `manage`) approve, dismiss, claim and retire; members
-  write.
+  and the `teams.*` ops that change a team: `teams.save` (create or rename) and `teams.members`
+  (add, invite, set roles, remove, revoke invites and leave, all or nothing; an email never changes
+  a member, only their userId does). Owners and admins (scope level `manage`) approve, dismiss,
+  claim and retire; members write.
 - **Internal ops** (only Factory's own routes run them) have `surfaces: ['internal']`: no client
   surface reaches them and they are in no catalog. `installations.importRepos` is the team half of
   the install claim that `GET /github/setup` runs with `routeOp(..., 'internal')`. `github.event` and
