@@ -211,6 +211,17 @@ kernel; `@nrvo/skills` builder → graph; `@nrvo/factory-runner → @nrvo/agents
 (Service Bindings). Kernel, ui and modules never import agents, skills, graph, the runner or a
 Worker.
 
+### Product analytics (PostHog)
+
+- PostHog Cloud; the project key is a Worker secret. Without a key nothing is sent (local dev and
+  tests stay offline). Self-hosting PostHog is out: it needs ClickHouse, Kafka and more.
+- The router sends one `op_ran` event per op: app, op, surface, via, agent client name, user id,
+  duration, success and error code. Op inputs and results are never sent.
+- Uncaught Worker errors are sent as PostHog exceptions with the op name.
+- Each web app loads `posthog-js` for page views, identified by user id. Session replay is off
+  (screens show transcripts and private notes). No feature flags yet.
+- Factory gets this in plan 1; Study and AutoLogger add the web part in their own plans.
+
 ### Developer workflow
 
 People working on Nrvo use their own Claude Code (their subscription). The repo's

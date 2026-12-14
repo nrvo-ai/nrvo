@@ -6,7 +6,7 @@
 
 **Architecture:** The Worker is a thin router. Identity, sign-in, OAuth, tokens and app-level ops live in one `AccountObject` Durable Object; each team's data, change log and inbox live in its own `TeamObject`. Ops declare their home; the router resolves the actor and their team role in `AccountObject`, then runs the op inside the home object, where one storage transaction holds the writes and their change-log entries. The Postgres platform is frozen as `@nrvo/kernel-pg` / `@nrvo/host-node` so Study and AutoLogger keep working until their own plans.
 
-**Tech Stack:** TypeScript, npm workspaces, Hono on Workers, `drizzle-orm/durable-sqlite` + drizzle-kit (`driver: 'durable-sqlite'`), Cloudflare Workflows (`WorkflowEntrypoint`, `step.do`, `step.sleep`, `step.waitForEvent`), `cf` + `@cloudflare/vite-plugin` v2, `ocd cf deploy`, `@cloudflare/vitest-pool-workers`, `@modelcontextprotocol/sdk` (web-standard transport), Biome.
+**Tech Stack:** TypeScript, npm workspaces, Hono on Workers, `drizzle-orm/durable-sqlite` + drizzle-kit (`driver: 'durable-sqlite'`), Cloudflare Workflows (`WorkflowEntrypoint`, `step.do`, `step.sleep`, `step.waitForEvent`), `cf` + `@cloudflare/vite-plugin` v2, `ocd cf deploy`, `@cloudflare/vitest-pool-workers`, `@modelcontextprotocol/sdk` (web-standard transport), PostHog (capture API over `fetch`; `posthog-js` in the web app), Biome.
 
 **Spec:** `docs/superpowers/specs/2026-12-14-nrvo-on-open-compute-design.md`
 
@@ -277,3 +277,33 @@ Expected: all pass, the same test count as before the move.
 - [ ] **Step 1: Add a deliberate violation** (`packages/kernel/src/op.ts` importing `@nrvo/host`) and run `npm run lint` — Expected: FAIL naming the rule. Remove it.
 - [ ] **Step 2: Run** `npm run lint && npm run typecheck && npm test` — Expected: PASS for all workspaces.
 - [ ] **Step 3: Commit** — `git commit -m "Boundaries, CI and docs for the Workers platform"`
+
+---
+
+### Task 12: PostHog: op events, Worker errors and web analytics
+
+**Files:**
+- Create: `packages/host/src/analytics.ts`
+- Modify: `packages/host/src/router.ts` (report each op), `packages/host/src/worker.ts` (report uncaught errors; expose the web config in `/api/capabilities`)
+- Modify: `workers/factory/cloudflare.config.ts` (secret `POSTHOG_KEY`, text `POSTHOG_HOST` default `https://us.i.posthog.com`), `workers/factory/web/src/` (init, identify, reset), `workers/factory/package.json` (`posthog-js`)
+- Test: `packages/host/test/analytics.test.ts`
+
+**Interfaces:**
+- Consumes: `routeOp`, `createWorkerApp` (Task 5); Factory web sign-in state (Task 10).
+- Produces:
+  - `interface OpEvent { app: string; op: string; surface: Surface; via: Via; clientName: string | null; userId: string; durationMs: number; ok: boolean; errorCode: string | null }`
+  - `createAnalytics(config: { key?: string; host: string; app: string }, waitUntil: (p: Promise<unknown>) => void): Analytics` with `opRan(e: OpEvent): void` and `exception(err: unknown, context: { op?: string; userId?: string }): void`.
+  - Events: `op_ran` (properties exactly the `OpEvent` fields; `distinct_id` = `userId`) and `$exception` (`$exception_message`, `$exception_type`, `op`). Sent with `fetch` to `${host}/batch/` inside `waitUntil` (no `posthog-node`: it batches for long-lived processes).
+  - `/api/capabilities` gains `posthog: { key: string; host: string } | null`.
+  - Web: `posthog.init(key, { api_host: host, person_profiles: 'identified_only', capture_pageview: 'history_change', disable_session_recording: true })`; `identify(user.id)` once signed in; `reset()` on sign-out; nothing loaded when `posthog` is null.
+
+- [ ] **Step 1: Write the failing tests** in `analytics.test.ts` (stub `fetch`):
+  - `no key sends nothing`: analytics built without `key`, an op runs → `fetch` never called.
+  - `op event carries only the allowed fields`: a successful op with a `cardId` input → one `op_ran` whose property keys equal exactly the `OpEvent` keys, and no input value appears anywhere in the request body.
+  - `failed op reports its code`: a non-member calls a team op → `ok: false`, `errorCode: 'not_found'`.
+  - `analytics failure never fails the op`: `fetch` rejects → the op still returns its result.
+  - `internal error becomes an exception event`: an op throwing a non-`AppError` → one `$exception` with `op` set.
+- [ ] **Step 2: Run** `npm test -w @nrvo/host -- analytics` — Expected: FAIL.
+- [ ] **Step 3: Implement**, then the Factory web init and the config.
+- [ ] **Step 4: Run** `npm test -w @nrvo/host && npm run build -w @nrvo/factory` — Expected: PASS; the built web bundle contains no PostHog key (it arrives from `/api/capabilities` at run time).
+- [ ] **Step 5: Commit** — `git commit -m "PostHog: op events, Worker errors and web analytics"`
