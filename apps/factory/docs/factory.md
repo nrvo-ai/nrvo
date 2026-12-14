@@ -132,10 +132,13 @@ claims it from Setup.
 - Owners and admins (kernel team roles) claim installations and
   retire leads. Members create cards and run an orchestrator, and see the board.
 - **The allowlists come first.** The webhook drops, before storing anything, a delivery from an
-  installation account not on `FACTORY_GITHUB_ACCOUNTS`, or sent by anyone not on
-  `FACTORY_GITHUB_USERS` other than Factory's own App (`<slug>[bot]`) or a CI result
-  (`check_suite`). Setup refuses to claim an installation on any other account. `*` lifts either
-  list; the checks below then decide.
+  installation account not on `FACTORY_GITHUB_ACCOUNTS` (the account comes from the installation
+  Factory recorded; an unknown installation is dropped), or sent by anyone not on
+  `FACTORY_GITHUB_USERS` other than Factory's own App (`<slug>[bot]`). Two kinds pass whoever sent
+  them: installation events (so a suspend or uninstall is never missed) and CI results
+  (`check_suite`), which are stored trimmed to what routing reads, without the commit message or
+  its author. Setup refuses to claim an installation on any other account. `*` lifts either list;
+  the checks below then decide.
 - A message from an `OWNER`, `MEMBER` or `COLLABORATOR` goes straight to its agent. So does one from
   a member of the organization the App is installed on whose membership is private: GitHub reports
   them as a contributor on a public repo, so Factory asks GitHub whether they are a member. Anyone

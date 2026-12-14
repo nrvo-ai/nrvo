@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { createApp } from '../app.ts';
 import { db, sqlClient } from '../db.ts';
 import { allowlist, env } from '../env.ts';
-import { webhookDeliveries } from '../schema.ts';
+import { installations, webhookDeliveries } from '../schema.ts';
 import { resetDb } from '../test/helpers.ts';
 import { GITHUB_WEBHOOK_ROUTE, verifySignature } from './webhook.ts';
 
@@ -116,6 +116,10 @@ describe('lockdown', () => {
     env.allow.accounts = ['nrvo-ai'];
     env.allow.users = ['kwcantrell'];
     env.github.appSlug = 'nrvo-factory';
+    await db.insert(installations).values([
+      { id: '1', teamId: null, accountLogin: 'NRVO-AI', accountType: 'Organization' },
+      { id: '2', teamId: null, accountLogin: 'other-org', accountType: 'Organization' },
+    ]);
   });
   afterEach(() => {
     Object.assign(env.github, saved.github);
@@ -132,9 +136,12 @@ describe('lockdown', () => {
     });
     return { status: res.status, json: await res.json(), id };
   };
+  // Real deliveries name only the installation id (GitHub's "simple installation"); its account
+  // comes from the row the installation event stored. 1 = nrvo-ai, 2 = other-org, 9 = unknown.
+  const ids: Record<string, number> = { 'nrvo-ai': 1, 'other-org': 2, unknown: 9 };
   const from = (sender: string | null, account: string | null = 'nrvo-ai') => ({
     action: 'created',
-    ...(account === null ? {} : { installation: { id: 1, account: { login: account } } }),
+    ...(account === null ? {} : { installation: { id: ids[account.toLowerCase()] } }),
     ...(sender === null ? {} : { sender: { login: sender } }),
   });
   const recorded = (id: string) =>
@@ -153,12 +160,23 @@ describe('lockdown', () => {
       ['issue_comment', from('KWCantrell')],
       ['pull_request', from('nrvo-factory[bot]')],
       ['check_suite', from('github-actions[bot]')],
-      ['installation', from('kwcantrell', 'NRVO-AI')],
+      [
+        'installation',
+        { ...from('kwcantrell'), installation: { id: 3, account: { login: 'nrvo-ai' } } },
+      ],
+      [
+        'installation',
+        { ...from('another-owner'), installation: { id: 1, account: { login: 'nrvo-ai' } } },
+      ],
+      [
+        'installation_repositories',
+        { ...from('another-owner'), installation: { id: 1, account: { login: 'nrvo-ai' } } },
+      ],
     ] as const) {
       const r = await deliver(event, body);
       expect([event, r.status, r.json]).toEqual([event, 202, { ok: true }]);
     }
-    expect(await queued()).toHaveLength(4);
+    expect(await queued()).toHaveLength(6);
   });
 
   it('drops everything else and records nothing', async () => {
@@ -167,6 +185,12 @@ describe('lockdown', () => {
       ['issue_comment', from('kwcantrell', 'other-org'), () => {}],
       ['issue_comment', from(null), () => {}],
       ['issue_comment', from('kwcantrell', null), () => {}],
+      ['issue_comment', from('kwcantrell', 'unknown'), () => {}],
+      [
+        'installation',
+        { ...from('kwcantrell'), installation: { id: 2, account: { login: 'other-org' } } },
+        () => {},
+      ],
       ['pull_request', from('[bot]'), () => (env.github.appSlug = null)],
     ];
     for (const [event, body, setup] of cases) {
@@ -189,5 +213,40 @@ describe('lockdown', () => {
     expect((await deliver('issue_comment', from('someone', null))).json).toEqual({ ok: true });
     expect((await deliver('issue_comment', from('someone'), 'again')).json).toEqual({ ok: true });
     expect(await queued()).toHaveLength(3);
+  });
+
+  it('stores only the fields Factory routes on for a CI result', async () => {
+    const body = {
+      ...from('outsider'),
+      action: 'completed',
+      repository: {
+        id: 7,
+        full_name: 'nrvo-ai/web',
+        html_url: 'https://github.com/nrvo-ai/web',
+        description: 'x',
+      },
+      check_suite: {
+        id: 5,
+        head_sha: 'abc',
+        conclusion: 'failure',
+        pull_requests: [{ number: 3, head: { ref: 'b' } }],
+        app: { slug: 'github-actions', name: 'GitHub Actions', description: 'x' },
+        head_commit: { message: 'secret text', author: { name: 'O', email: 'o@x.io' } },
+      },
+    };
+    expect((await deliver('check_suite', body)).json).toEqual({ ok: true });
+    const [row] = await queued();
+    expect((row!.payload as { body: unknown }).body).toEqual({
+      action: 'completed',
+      installation: { id: 1 },
+      repository: { id: 7, full_name: 'nrvo-ai/web', html_url: 'https://github.com/nrvo-ai/web' },
+      check_suite: {
+        id: 5,
+        head_sha: 'abc',
+        conclusion: 'failure',
+        pull_requests: [{ number: 3 }],
+        app: { slug: 'github-actions', name: 'GitHub Actions' },
+      },
+    });
   });
 });

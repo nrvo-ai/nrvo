@@ -4,9 +4,10 @@
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { jobs, newId } from '@nrvo/kernel';
+import { eq } from 'drizzle-orm';
 import { db } from '../db.ts';
 import { allows, env } from '../env.ts';
-import { webhookDeliveries } from '../schema.ts';
+import { installations, webhookDeliveries } from '../schema.ts';
 
 export const GITHUB_WEBHOOK_ROUTE = '/hooks/github';
 
@@ -22,24 +23,68 @@ export function verifySignature(
   return want.length === got.length && timingSafeEqual(want, got);
 }
 
+type Json = Record<string, unknown>;
+const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+const obj = (v: unknown): Json => (v && typeof v === 'object' ? (v as Json) : {});
+
 /**
- * Whether a delivery may be queued: its installation account is on FACTORY_GITHUB_ACCOUNTS, and its
- * sender is on FACTORY_GITHUB_USERS, is Factory's own App, or the event is a CI result
- * (`check_suite`, sent by CI apps, carrying no one's text). Anything else is dropped unstored.
+ * The installation's account login. Only installation events carry it; every other delivery names
+ * just the installation id, so it comes from the row the installation event stored.
  */
-export function acceptDelivery(event: string, body: unknown): boolean {
-  const b = (body ?? {}) as {
-    installation?: { account?: { login?: unknown } };
-    sender?: { login?: unknown };
+async function accountOf(event: string, installation: Json): Promise<string> {
+  const named = str(obj(installation.account).login);
+  if (event === 'installation' || event === 'installation_repositories') return named;
+  const id = str(installation.id);
+  if (!id) return '';
+  const [row] = await db
+    .select({ login: installations.accountLogin })
+    .from(installations)
+    .where(eq(installations.id, id));
+  return row?.login ?? '';
+}
+
+/** A CI result keeps only what routing reads: never a commit message or its author. */
+function trimCheckSuite(body: Json): Json {
+  const repo = obj(body.repository);
+  const suite = obj(body.check_suite);
+  const app = obj(suite.app);
+  return {
+    action: body.action,
+    installation: { id: obj(body.installation).id },
+    repository: { id: repo.id, full_name: repo.full_name, html_url: repo.html_url },
+    check_suite: {
+      id: suite.id,
+      head_sha: suite.head_sha,
+      conclusion: suite.conclusion,
+      pull_requests: (Array.isArray(suite.pull_requests) ? suite.pull_requests : []).map((r) => ({
+        number: obj(r).number,
+      })),
+      app: { slug: app.slug, name: app.name },
+    },
   };
-  const str = (v: unknown) => (typeof v === 'string' ? v : '');
-  if (!allows(env.allow.accounts, str(b.installation?.account?.login))) return false;
-  if (event === 'check_suite' || env.allow.users === '*') return true;
-  const sender = str(b.sender?.login);
-  if (!sender) return false;
+}
+
+/**
+ * What to queue for a delivery, or null to drop it unstored. Its installation account must be on
+ * FACTORY_GITHUB_ACCOUNTS. Installation events (no one's text) then pass whoever sent them, so a
+ * suspend or uninstall is never missed; a CI result (`check_suite`, sent by CI apps) passes trimmed
+ * to the fields routing reads; anything else needs a sender on FACTORY_GITHUB_USERS or Factory's
+ * own App.
+ */
+export async function acceptDelivery(event: string, raw: unknown): Promise<Json | null> {
+  const body = obj(raw);
+  if (env.allow.accounts !== '*') {
+    const account = await accountOf(event, obj(body.installation));
+    if (!allows(env.allow.accounts, account)) return null;
+  }
+  if (event === 'installation' || event === 'installation_repositories') return body;
+  if (event === 'check_suite') return trimCheckSuite(body);
+  if (env.allow.users === '*') return body;
+  const sender = str(obj(body.sender).login);
+  if (!sender) return null;
   if (env.github.appSlug && sender.toLowerCase() === `${env.github.appSlug}[bot]`.toLowerCase())
-    return true;
-  return allows(env.allow.users, sender);
+    return body;
+  return allows(env.allow.users, sender) ? body : null;
 }
 
 const reply = (status: number, body: Record<string, unknown>) => Response.json(body, { status });
@@ -61,7 +106,8 @@ export async function handleGitHubWebhook(req: Request): Promise<Response> {
     return fail(400, 'bad_request');
   }
   const event = req.headers.get('x-github-event') ?? '';
-  if (!acceptDelivery(event, body)) return reply(202, { ok: true, ignored: true });
+  const accepted = await acceptDelivery(event, body);
+  if (!accepted) return reply(202, { ok: true, ignored: true });
   const fresh = await db.transaction(async (tx) => {
     const inserted = await tx
       .insert(webhookDeliveries)
@@ -73,7 +119,7 @@ export async function handleGitHubWebhook(req: Request): Promise<Response> {
       id: newId('job'),
       kind: 'github_event',
       showId: null,
-      payload: { event, deliveryId, body },
+      payload: { event, deliveryId, body: accepted },
       actorId: null,
     });
     return true;
