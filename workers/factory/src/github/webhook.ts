@@ -74,7 +74,13 @@ export async function handleGitHubWebhook(req: Request, env: Env): Promise<Respo
     await env.GITHUB_EVENT_FLOW.create({ id: deliveryId, params: { deliveryId } });
   } catch (e) {
     if (alreadyExists(e)) return duplicate();
-    throw e;
+    // Started after all (the failure came after the create): keep the delivery for it.
+    if (await instanceExists(env.GITHUB_EVENT_FLOW, deliveryId).catch(() => false))
+      return reply(202, { ok: true });
+    // Not started: forget the delivery, so GitHub's (or a manual) redelivery starts clean.
+    console.error('github webhook: could not start the delivery', (e as Error)?.message);
+    await accountObject(env).dropDelivery(deliveryId);
+    return fail(500, 'internal');
   }
   return reply(202, { ok: true });
 }

@@ -1,6 +1,7 @@
 // One GitHub webhook delivery as a Workflow (instance id = the delivery id; the payload stays in
 // the account object). Steps: find the installation's team; if no team has claimed it yet, wait
-// up to 7 days for the claim (the claim wakes the instance); apply the delivery in the team object
+// up to 7 days from the delivery for the claim (the claim wakes the instance; the claim is also
+// looked up again every hour, in case the wake-up was lost); apply the delivery in the team object
 // (github.event, once per delivery, retried); start a PrCheckFlow for each pull it asks to
 // check; forget the stored payload. A step that finished is never run again when the instance
 // resumes after a failure.
@@ -24,8 +25,65 @@ export type GitHubEventParams = { deliveryId: string };
 export const CLAIMED_EVENT = 'installation-claimed';
 export type ClaimedPayload = { teamId: string };
 
-/** How long an event of an unclaimed installation waits for its claim before it is dropped. */
-export const CLAIM_TIMEOUT = '7 days';
+/** How long after its delivery an event of an unclaimed installation may wait for its claim. */
+export const CLAIM_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * The longest single wait for the claim's event: after each, the claim is looked up again, so a
+ * wake-up that never arrives (a failed sendEvent, a crash after the claim) costs at most this.
+ */
+export const CLAIM_POLL_MS = 60 * 60 * 1000;
+
+/** A `waitForEvent` that ran out of time (the runtime's WorkflowTimeoutError). */
+export const isWaitTimeout = (e: unknown) =>
+  (e as Error)?.name === 'WorkflowTimeoutError' || /timed out/i.test(String((e as Error)?.message));
+
+/**
+ * Wait for installation `installationId` to be claimed; its team, or null when the delivery
+ * (received at `receivedAt`, ms) waited CLAIM_TIMEOUT_MS in all. Waits at most CLAIM_POLL_MS for
+ * the claim's event at a time, then asks the account object again. The clock is read only inside
+ * steps, and step names number the rounds, so a replay takes the same path.
+ */
+async function awaitClaim(
+  account: ReturnType<typeof accountObject>,
+  step: Steps,
+  installationId: string,
+  instanceId: string,
+  receivedAt: number,
+  clock: () => number,
+): Promise<string | null> {
+  const deadline = receivedAt + CLAIM_TIMEOUT_MS;
+  let seen = await step.do(
+    'await claim',
+    async (): Promise<{ teamId: string | null; now: number }> => ({
+      teamId: await account.awaitClaim(installationId, instanceId),
+      now: clock(),
+    }),
+  );
+  for (let round = 1; !seen.teamId; round++) {
+    const left = deadline - seen.now;
+    if (left <= 0) {
+      await step.do('give up', () => account.dropClaimWaiter(installationId, instanceId));
+      return null;
+    }
+    try {
+      const claimed = await step.waitForEvent<ClaimedPayload>(`claimed ${round}`, {
+        type: CLAIMED_EVENT,
+        timeout: Math.min(CLAIM_POLL_MS, left),
+      });
+      return claimed.payload.teamId;
+    } catch (e) {
+      if (!isWaitTimeout(e)) throw e;
+    }
+    seen = await step.do(
+      `claim check ${round}`,
+      async (): Promise<{ teamId: string | null; now: number }> => ({
+        teamId: await account.teamOfInstallation(installationId),
+        now: clock(),
+      }),
+    );
+  }
+  return seen.teamId;
+}
 
 const APPLY = {
   retries: { limit: 3, delay: '10 seconds', backoff: 'exponential' },
@@ -56,6 +114,7 @@ export async function githubEventSteps(
   deliveryId: string,
   instanceId: string,
   step: Steps,
+  clock: () => number = Date.now,
 ): Promise<string> {
   const account = accountObject(env);
   const forget = () => step.do('forget', () => account.forgetDelivery(deliveryId));
@@ -63,9 +122,9 @@ export async function githubEventSteps(
   const found = await step.do('team', async () => {
     const info = await account.deliveryInfo(deliveryId);
     if (!info) throw new NonRetryableError(`Delivery ${deliveryId} is not stored.`);
-    const { event, installationId } = info;
+    const { event, installationId, receivedAt } = info;
     const teamId = installationId ? await account.teamOfInstallation(installationId) : null;
-    return { event, installationId, teamId };
+    return { event, installationId, receivedAt, teamId };
   });
   const { installationId } = found;
   if (!installationId) {
@@ -94,22 +153,11 @@ export async function githubEventSteps(
       return `${found.event}: installation ${installationId} recorded`;
     }
   } else if (!teamId) {
-    teamId = await step.do(
-      'await claim',
-      async (): Promise<string | null> => account.awaitClaim(installationId, instanceId),
-    );
+    teamId = await awaitClaim(account, step, installationId, instanceId, found.receivedAt, clock);
     if (!teamId) {
-      try {
-        const claimed = await step.waitForEvent<ClaimedPayload>('claimed', {
-          type: CLAIMED_EVENT,
-          timeout: CLAIM_TIMEOUT,
-        });
-        teamId = claimed.payload.teamId;
-      } catch {
-        // Never claimed: the event is dropped, as an unclaimed installation's events always were.
-        await forget();
-        return 'skipped: unclaimed installation';
-      }
+      // Never claimed: the event is dropped, as an unclaimed installation's events always were.
+      await forget();
+      return 'skipped: unclaimed installation';
     }
   }
 

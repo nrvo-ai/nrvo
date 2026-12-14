@@ -12,7 +12,7 @@ import {
   users,
 } from '@nrvo/host';
 import { type Actor, type Db, newId, type Surface } from '@nrvo/kernel';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/durable-sqlite/migrator';
 import migrations from '../../drizzle/account/migrations.js';
 import { type Env, hostConfig } from '../env.ts';
@@ -186,15 +186,47 @@ export class AccountObject extends AccountObjectBase<Env> {
     });
   }
 
-  /** A stored delivery's event and installation (null: unknown delivery). */
+  /** A stored delivery's event, installation and arrival (ms; null: unknown delivery). */
   async deliveryInfo(
     deliveryId: string,
-  ): Promise<{ event: string; installationId: string | null } | null> {
+  ): Promise<{ event: string; installationId: string | null; receivedAt: number } | null> {
     const [row] = await this.db
-      .select({ event: webhookDeliveries.event, installationId: webhookDeliveries.installationId })
+      .select({
+        event: webhookDeliveries.event,
+        installationId: webhookDeliveries.installationId,
+        receivedAt: webhookDeliveries.receivedAt,
+      })
       .from(webhookDeliveries)
       .where(eq(webhookDeliveries.id, deliveryId));
-    return row ?? null;
+    return row ? { ...row, receivedAt: row.receivedAt.getTime() } : null;
+  }
+
+  /**
+   * Forget delivery `deliveryId` entirely (its row, body and any claim waiter of its instance):
+   * its Workflow could not be started, so GitHub's next delivery of it starts clean.
+   */
+  async dropDelivery(deliveryId: string): Promise<void> {
+    await this.host.transaction(async () => {
+      await this.db
+        .delete(webhookPayloadChunks)
+        .where(eq(webhookPayloadChunks.deliveryId, deliveryId));
+      await this.db.delete(claimWaiters).where(eq(claimWaiters.instanceId, deliveryId));
+      await this.db.delete(webhookDeliveries).where(eq(webhookDeliveries.id, deliveryId));
+    });
+  }
+
+  /** Workflow instance `instanceId` stopped waiting for installation `installationId`'s claim. */
+  async dropClaimWaiter(installationId: string, instanceId: string): Promise<void> {
+    await this.host.transaction(() =>
+      this.db
+        .delete(claimWaiters)
+        .where(
+          and(
+            eq(claimWaiters.installationId, installationId),
+            eq(claimWaiters.instanceId, instanceId),
+          ),
+        ),
+    );
   }
 
   /** A stored delivery with its raw body (null: unknown, or its body was forgotten). */

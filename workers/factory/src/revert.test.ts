@@ -17,6 +17,7 @@ import {
   codeOf,
   idIn,
   inAccount,
+  inlineClock,
   inlineStep,
   inTeam,
   signUp,
@@ -31,7 +32,7 @@ let deliveries = 0;
 async function deliver(event: string, body: Record<string, unknown>) {
   const id = `rev-${++deliveries}`;
   await account().recordDelivery(id, event, JSON.stringify(body), '77');
-  await githubEventSteps(env, id, id, inlineStep);
+  await githubEventSteps(env, id, id, inlineStep, inlineClock);
 }
 
 let teamOfTest = '';

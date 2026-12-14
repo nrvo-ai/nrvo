@@ -92,12 +92,19 @@ export const setAccountSetting = (name: 'GITHUB_APP_SLUG', value: string | null)
 export const cookieOf = async (actor: Actor) =>
   `factory_session=${await runInDurableObject(account(), (obj) => createAuthSession(obj.db, actor.user.id))}`;
 
-/** A Workflow step that runs each step once, at once; no claim ever arrives. */
+/** A virtual clock for inlineStep: each wait for an event moves it on by the wait's timeout. */
+let skewMs = 0;
+export const inlineClock = () => Date.now() + skewMs;
+
+/** A Workflow step that runs each step once, at once; no event ever arrives (each wait times out). */
 export const inlineStep: Steps = {
   do: (async (_name: string, a: unknown, b: unknown) =>
     (typeof a === 'function' ? a : (b as () => unknown))()) as Steps['do'],
-  waitForEvent: (async () => {
-    throw new Error('waitForEvent timed out (inline step)');
+  waitForEvent: (async (_name: string, options: { timeout?: unknown }) => {
+    skewMs += Number(options.timeout ?? 0);
+    const e = new Error('Execution timed out (inline step)');
+    e.name = 'WorkflowTimeoutError';
+    throw e;
   }) as Steps['waitForEvent'],
   sleep: async () => {},
 };

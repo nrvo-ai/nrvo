@@ -16,6 +16,7 @@ import {
   codeOf,
   idIn,
   inAccount,
+  inlineClock,
   inlineStep,
   signUp,
   teamObject,
@@ -79,7 +80,7 @@ async function event(name: string, body: Payload, deliveryId = `d${++seq}`): Pro
     JSON.stringify(body),
     inst == null ? null : String(inst),
   );
-  return githubEventSteps(flowEnv(), deliveryId, deliveryId, inlineStep);
+  return githubEventSteps(flowEnv(), deliveryId, deliveryId, inlineStep, inlineClock);
 }
 
 /** Collect what the team object publishes on `topic` until the returned stop is called. */

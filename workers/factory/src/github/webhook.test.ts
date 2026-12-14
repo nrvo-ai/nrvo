@@ -4,7 +4,7 @@
 import { env, introspectWorkflowInstance, SELF } from 'cloudflare:test';
 import { createHmac } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { webhookDeliveries } from '../schema.ts';
 import { account, inAccount } from '../test/helpers.ts';
 import { GITHUB_WEBHOOK_ROUTE, handleGitHubWebhook, verifySignature } from './webhook.ts';
@@ -136,6 +136,38 @@ describe('github webhook', () => {
       db.select().from(webhookDeliveries).where(eq(webhookDeliveries.id, 'd-4')),
     );
     expect(row).toMatchObject({ event: 'issues', installationId: '42' });
+  });
+
+  it('a Workflow that cannot be started leaves no delivery behind, so a redelivery starts clean', async () => {
+    const failing = {
+      get: async () => {
+        throw new Error('instance.not_found');
+      },
+      create: async () => {
+        throw new Error('workflows unavailable');
+      },
+    } as unknown as Workflow;
+    const body = JSON.stringify({ action: 'created' });
+    const headers = {
+      'X-GitHub-Event': 'issue_comment',
+      'X-GitHub-Delivery': 'd-5',
+      'X-Hub-Signature-256': sign(body),
+    };
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await handleGitHubWebhook(
+      new Request('http://x/hooks/github', { method: 'POST', body, headers }),
+      { ...env, GITHUB_WEBHOOK_SECRET: SECRET, GITHUB_EVENT_FLOW: failing },
+    );
+    log.mockRestore();
+    expect(res.status).toBe(500);
+    await res.text();
+    expect(await stored()).toEqual([]);
+    expect(await account().delivery('d-5')).toBeNull();
+    // GitHub (or a person) delivers it again: stored afresh and started.
+    await using flow = await introspectWorkflowInstance(env.GITHUB_EVENT_FLOW, 'd-5');
+    expect((await post(body, headers)).status).toBe(202);
+    await flow.waitForStatus('complete');
+    expect(await stored()).toMatchObject([{ id: 'd-5' }]);
   });
 
   it('verifySignature rejects missing and malformed headers', () => {

@@ -39,7 +39,8 @@ GitHub ── POST /hooks/github ──► verify, store in the account object, 
   `/hooks/stt/:jobId`, and both are listed in the root `ARCHITECTURE.md` and `CLAUDE.md`.
 - **The claim is bound to a person.** Starting an install stores a single-use state naming the
   person and team; the setup route needs that person's session, and GitHub's OAuth code proves they
-  can administer the installation. A webhook for an unclaimed installation waits (its Workflow, up to 7 days) and is applied
+  can administer the installation. A webhook for an unclaimed installation waits (its Workflow, up to 7 days from the delivery,
+  looking the claim up again every hour in case its wake-up was lost) and is applied
   once the claim wakes it.
 - **Who is listened to.** `author_association` OWNER, MEMBER or COLLABORATOR is delivered. GitHub
   reports a private member of an organization as CONTRIBUTOR or NONE on a public repo, so for an

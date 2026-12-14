@@ -13,17 +13,27 @@ import { fx, type Payload } from '../github/fixtures/index.ts';
 import { handleGitHubSetup } from '../github/setup.ts';
 import { AccountObject } from '../objects/account.ts';
 import { TeamObject } from '../objects/team.ts';
-import { cards, claimWaiters, installations, leads, messages, repos } from '../schema.ts';
+import {
+  cards,
+  claimWaiters,
+  installations,
+  leads,
+  messages,
+  repos,
+  webhookDeliveries,
+} from '../schema.ts';
 import {
   account,
   call,
   cookieOf,
   idIn,
   inAccount,
+  inlineStep,
   inTeam,
   setAccountSetting,
   signUp,
 } from '../test/helpers.ts';
+import { CLAIM_TIMEOUT_MS, githubEventSteps, type Steps } from './github-event.ts';
 
 const SECRET = 'whsec_test';
 let gh: FakeGitHub;
@@ -96,6 +106,7 @@ describe('GitHub Workflows', () => {
     expect(await account().deliveryInfo('dup-1')).toEqual({
       event: 'issues',
       installationId: '42',
+      receivedAt: expect.any(Number),
     });
   });
 
@@ -104,7 +115,7 @@ describe('GitHub Workflows', () => {
     await setAccountSetting('GITHUB_APP_SLUG', 'factory-test');
     await using flow = await introspectWorkflowInstance(env.GITHUB_EVENT_FLOW, 'early-1');
     expect(await deliver('issues', fx('issues'), 'early-1')).toBe(202);
-    expect(await flow.waitForStepResult({ name: 'await claim' })).toBeNull();
+    expect(await flow.waitForStepResult({ name: 'await claim' })).toMatchObject({ teamId: null });
     // Waiting: listed among the installation's claim waiters, nothing applied.
     expect(await inAccount((db) => db.select().from(claimWaiters))).toMatchObject([
       { installationId: '42', instanceId: 'early-1' },
@@ -228,5 +239,86 @@ describe('GitHub Workflows', () => {
     expect(
       await inTeam(teamId, (db) => db.select().from(messages).where(eq(messages.kind, 'conflict'))),
     ).toMatchObject([{ leadId, state: 'pending' }]);
+  });
+
+  it('a claim whose wake-up never arrives is applied after the next bounded wait', async () => {
+    const { teamId } = await claimedTeam('lost-wake@x.io');
+    await using flow = await introspectWorkflowInstance(env.GITHUB_EVENT_FLOW, 'lost-1');
+    await flow.modify(async (m) => {
+      // Unclaimed when the event came; claimed meanwhile, but its installation-claimed event is
+      // lost (a failed sendEvent, a crash after the claim): the first wait runs out.
+      const now = Date.now();
+      await m.mockStepResult(
+        { name: 'team' },
+        { event: 'issues', installationId: '42', receivedAt: now, teamId: null },
+      );
+      await m.mockStepResult({ name: 'await claim' }, { teamId: null, now });
+      await m.forceEventTimeout({ name: 'claimed 1' });
+    });
+    expect(await deliver('issues', fx('issues'), 'lost-1')).toBe(202);
+    await flow.waitForStatus('complete');
+    // Looked up again after the wait: the claim is found and the event applied.
+    expect(await flow.waitForStepResult({ name: 'claim check 1' })).toMatchObject({ teamId });
+    expect(await flow.getOutput()).toBe('issues.opened: card');
+    expect(await cardChanges(teamId)).toHaveLength(1);
+  });
+
+  it('a claim after the 7-day cap finds the event forgotten', async () => {
+    const { actor, teamId } = await teamOf('too-late@x.io');
+    // Delivered almost 7 days ago and never claimed: the waits run out at the cap.
+    const body = JSON.stringify(fx('issues'));
+    expect(await account().recordDelivery('late-1', 'issues', body, '42')).toBe(true);
+    await inAccount((db) =>
+      db
+        .update(webhookDeliveries)
+        .set({ receivedAt: new Date(Date.now() - CLAIM_TIMEOUT_MS + 2000) })
+        .where(eq(webhookDeliveries.id, 'late-1')),
+    );
+    await using flow = await introspectWorkflowInstance(env.GITHUB_EVENT_FLOW, 'late-1');
+    await flow.modify(async (m) => {
+      await m.forceEventTimeout({ name: 'claimed 1' });
+    });
+    await env.GITHUB_EVENT_FLOW.create({ id: 'late-1', params: { deliveryId: 'late-1' } });
+    await flow.waitForStatus('complete');
+    expect(await flow.getOutput()).toBe('skipped: unclaimed installation');
+    // Its waiter row and payload are gone.
+    expect(await inAccount((db) => db.select().from(claimWaiters))).toEqual([]);
+    expect(await account().delivery('late-1')).toBeNull();
+
+    // The claim comes now: nothing waits for it, nothing is applied.
+    gh.userToken = 'tok';
+    gh.admins.add('tok:42');
+    await setAccountSetting('GITHUB_APP_SLUG', 'factory-test');
+    const { installUrl } = await call(actor, 'installations.start', { teamId });
+    const state = new URL(installUrl).searchParams.get('state');
+    const res = await handleGitHubSetup(
+      new Request(`http://x/github/setup?installation_id=42&code=c&state=${state}`, {
+        headers: { cookie: await cookieOf(actor) },
+      }),
+      env,
+    );
+    expect(res.headers.get('location')).toBe('/setup?installed=42');
+    expect(await cardChanges(teamId)).toHaveLength(0);
+  });
+
+  it('a failure while waiting that is not a timeout fails the step, not the event', async () => {
+    await teamOf('wait-error@x.io');
+    expect(
+      await account().recordDelivery('werr-1', 'issues', JSON.stringify(fx('issues')), '42'),
+    ).toBe(true);
+    const step: Steps = {
+      ...inlineStep,
+      waitForEvent: (async () => {
+        throw new Error('engine unavailable');
+      }) as Steps['waitForEvent'],
+    };
+    await expect(githubEventSteps(env, 'werr-1', 'werr-1', step)).rejects.toThrow(
+      /engine unavailable/,
+    );
+    // Not taken for a timeout: the payload is kept and the instance still waits for the claim.
+    expect(await account().delivery('werr-1')).not.toBeNull();
+    expect(await inAccount((db) => db.select().from(claimWaiters))).toMatchObject([
+      { instanceId: 'werr-1' },
+    ]);
   });
 });
