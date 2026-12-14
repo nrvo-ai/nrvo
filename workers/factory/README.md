@@ -170,6 +170,19 @@ After a deploy, check each of these (`$URL` as above, `$J` a cookie jar):
 
 ## Register a GitHub App
 
+The quick way is the script, which uses GitHub's manifest flow with the settings below and saves
+the credentials for you: the private key, client secret and webhook secret merged into the secrets
+file (mode 600), the App id, slug and client id in `app.env` beside it.
+
+```bash
+npx smee-client --url https://smee.io/<channel> --target $URL/hooks/github   # in its own terminal
+npm run register-app -w @nrvo/factory -- --url $URL --webhook https://smee.io/<channel>
+# options: --org <login>, --name <app name>, --secrets <path> (default ~/.config/nrvo-factory/secrets.json)
+```
+
+It opens a local page that sends you to GitHub to confirm; then rebuild with `app.env` loaded and
+redeploy, as it prints. By hand instead:
+
 Register a separate App per deployment (a private one, under your user or an organization you
 own): Settings, Developer settings, GitHub Apps, New GitHub App.
 
