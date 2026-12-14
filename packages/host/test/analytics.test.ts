@@ -1,10 +1,12 @@
 // Product analytics: one op_ran event per op with only the allowed fields, errors as exceptions,
 // nothing without a key, and a failing PostHog never fails the op.
 
-import { runInDurableObject, SELF } from 'cloudflare:test';
+import { env, runInDurableObject, SELF } from 'cloudflare:test';
+import { HTTPException } from 'hono/http-exception';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { teamMembers, teams } from '../src/index.ts';
+import { createWorkerApp, teamMembers, teams } from '../src/index.ts';
 import { account, devLogin } from './helpers.ts';
+import { routerEnv, TEST_CONFIG } from './worker.ts';
 
 type Sent = { url: string; body: string };
 let sent: Sent[];
@@ -127,5 +129,51 @@ describe('analytics', () => {
     expect(ex?.properties.op).toBe('notes.boom');
     expect(ex?.properties).toHaveProperty('$exception_message');
     expect(ex?.properties).toHaveProperty('$exception_type');
+  });
+
+  it('exceptions never carry raw error text', async () => {
+    const { cookie } = await signedInMember('team_a');
+    await rpc(cookie, 'notes.boom', { team: 'team_a' });
+    expect(sent.map((x) => x.body).join()).not.toContain('secret detail');
+  });
+
+  it('a bad request is not an exception', async () => {
+    const { cookie } = await signedInMember('team_a');
+    const out = await rpc(cookie, 'notes.add', { team: 'team_a', id: 5 });
+    expect(out.error?.code).toBe('bad_request');
+    expect(events().map((e) => e.event)).toEqual(['op_ran']);
+    expect(events()[0]!.properties).toMatchObject({ ok: false, errorCode: 'bad_request' });
+  });
+
+  it('onError answers an HTTPException as it is and sends no exception; other errors send name only', async () => {
+    const mk = (err: Error) =>
+      createWorkerApp({
+        ...TEST_CONFIG,
+        env: routerEnv(env),
+        posthog: { key: 'phc_test', host: 'https://ph.test' },
+        assets: {
+          fetch: async () => {
+            throw err;
+          },
+        } as unknown as Fetcher,
+      });
+    const ctx = { waitUntil: (p: Promise<unknown>) => void p, passThroughOnException() {} };
+    const teapot = await mk(new HTTPException(418, { message: 'teapot' })).fetch(
+      new Request('http://localhost/page'),
+      env,
+      ctx as unknown as ExecutionContext,
+    );
+    expect(teapot.status).toBe(418);
+    expect(sent).toEqual([]);
+    const res = await mk(new Error('user-supplied-key')).fetch(
+      new Request('http://localhost/page'),
+      env,
+      ctx as unknown as ExecutionContext,
+    );
+    expect(res.status).toBe(500);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).not.toContain('user-supplied-key');
+    expect(events()[0]!.event).toBe('$exception');
   });
 });

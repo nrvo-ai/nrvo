@@ -2,6 +2,7 @@
 // MCP and RPC through the router, /healthz, then the built web app from Workers assets.
 
 import { Hono, type MiddlewareHandler } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import { type Analytics, type AnalyticsConfig, createAnalytics } from './analytics.ts';
 import { assertHostConfig, type HostConfig } from './config.ts';
 import { mcpRoutes } from './mcp.ts';
@@ -52,6 +53,7 @@ export function createWorkerApp(
     await next();
   });
   app.onError((err, c) => {
+    if (err instanceof HTTPException) return err.getResponse();
     c.get('analytics')?.exception(err, {});
     console.error(err);
     return c.json(

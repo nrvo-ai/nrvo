@@ -2,29 +2,30 @@
 // the browser at run time, never in the bundle). Session replay is off: screens show transcripts
 // and private notes.
 
+import { posthogOptions } from './posthogOptions.ts';
+
 type PostHog = typeof import('posthog-js').default;
 
-let ph: Promise<PostHog> | null = null;
+let ph: Promise<PostHog | null> | null = null;
 
-/** Start PostHog once; a no-op when `config` is null. */
+/** Start PostHog once; a no-op when `config` is null. A failed load leaves analytics off. */
 export function initAnalytics(config: { key: string; host: string } | null): void {
   if (!config || ph) return;
-  ph = import('posthog-js').then(({ default: posthog }) => {
-    posthog.init(config.key, {
-      api_host: config.host,
-      person_profiles: 'identified_only',
-      capture_pageview: 'history_change',
-      disable_session_recording: true,
-    });
-    return posthog;
-  });
+  ph = import('posthog-js')
+    .then(({ default: posthog }) => {
+      posthog.init(config.key, posthogOptions(config.host));
+      return posthog;
+    })
+    .catch(() => null);
 }
 
 export function identifyUser(id: string): void {
-  void ph?.then((p) => p.identify(id));
+  void ph?.then((p) => p?.identify(id)).catch(() => {});
 }
 
-/** Forget the user (sign-out); resolves once done so a reload right after loses nothing. */
+/** Forget the user (sign-out); never rejects, so navigation is never blocked. */
 export async function resetAnalytics(): Promise<void> {
-  await ph?.then((p) => p.reset());
+  try {
+    await ph?.then((p) => p?.reset());
+  } catch {}
 }

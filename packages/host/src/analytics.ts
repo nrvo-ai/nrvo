@@ -4,7 +4,7 @@
 // or fails a request. Without a key nothing is sent. (No posthog-node: it batches for long-lived
 // processes, which a Worker is not.)
 
-import type { Actor, Surface } from '@nrvo/kernel';
+import { type Actor, AppError, type Surface } from '@nrvo/kernel';
 
 /** The only properties an `op_ran` event carries. */
 export interface OpEvent {
@@ -42,20 +42,21 @@ export function createAnalytics(
   const key = config.key?.trim();
   const send = (event: string, distinctId: string, properties: Record<string, unknown>) => {
     if (!key) return;
-    const url = `${config.host.replace(/\/$/, '')}/batch/`;
-    const body = JSON.stringify({
-      api_key: key,
-      batch: [{ event, distinct_id: distinctId, properties, timestamp: new Date().toISOString() }],
-    });
+    // Everything inside the try: analytics must never replace the op's own result or error.
     try {
+      const url = `${config.host.replace(/\/$/, '')}/batch/`;
+      const body = JSON.stringify({
+        api_key: key,
+        batch: [
+          { event, distinct_id: distinctId, properties, timestamp: new Date().toISOString() },
+        ],
+      });
       waitUntil(
         fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body })
           .then((r) => r.body?.cancel())
           .catch(() => {}),
       );
-    } catch {
-      // Analytics must never fail a request.
-    }
+    } catch {}
   };
   return {
     app: config.app,
@@ -63,10 +64,12 @@ export function createAnalytics(
       send('op_ran', e.userId, { ...e });
     },
     exception(err, context) {
-      const error = err instanceof Error ? err : new Error(String(err));
+      // Raw error text can hold user input (zod messages name input keys): only an AppError's
+      // own message (already safe for clients) is sent, any other error as its name alone.
+      const safe = err instanceof AppError;
       send('$exception', context.userId || `${config.app}-server`, {
-        $exception_message: error.message,
-        $exception_type: error.name,
+        $exception_message: safe ? err.message : 'Unexpected error',
+        $exception_type: err instanceof Error ? err.name : 'Error',
         op: context.op ?? null,
         ...(context.userId ? {} : { $process_person_profile: false }),
       });

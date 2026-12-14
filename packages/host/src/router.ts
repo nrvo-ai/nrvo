@@ -128,10 +128,14 @@ export async function routeOp(
     report(true, null);
     return data;
   } catch (e) {
-    const code = e instanceof AppError ? e.code : toRpcError(e).code;
-    report(false, code);
-    if (!(e instanceof AppError) || code === 'internal')
-      analytics.exception(e, { op: name, userId: actor.user.id });
+    const rpc = toRpcError(e);
+    report(false, rpc.code);
+    // Only unexpected failures; the message is the sanitized one (generic for internal).
+    if (rpc.code === 'internal')
+      analytics.exception(new AppError('internal', rpc.message), {
+        op: name,
+        userId: actor.user.id,
+      });
     throw e;
   }
 }
