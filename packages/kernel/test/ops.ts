@@ -43,6 +43,7 @@ export const inputs = {
   'items.wait': z.object({ space, after: z.number().int() }),
   'me.get': z.object({}),
   'me.note': z.object({ text: z.string() }),
+  'items.internal': z.object({ space }),
   'bad.home': z.object({ space }),
   'items.edit': z.object({ space, id: z.string(), name: z.string() }),
   'items.remove': z.object({ space, id: z.string() }),
@@ -216,6 +217,18 @@ defineOp({
       teamId: 'acct',
     });
     return null;
+  },
+});
+
+// Run only by server-side code (surface 'internal'), never by a client.
+defineOp({
+  name: 'items.internal',
+  description: 'An internal op.',
+  kind: 'read',
+  surfaces: ['internal'],
+  home,
+  async run() {
+    return { internal: true };
   },
 });
 

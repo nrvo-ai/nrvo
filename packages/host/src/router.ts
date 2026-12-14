@@ -16,6 +16,7 @@ import {
   type ObjectRef,
   type OpName,
   opHome,
+  opServes,
   type RpcError,
   type Surface,
   type TeamRole,
@@ -94,7 +95,9 @@ function unwrap(o: OpOutcome): unknown {
 
 /**
  * Run op `name` as `actor` in its home object. No abort signal: it cannot cross a Durable Object
- * call, so long-polls end at their own deadline.
+ * call, so long-polls end at their own deadline. `surface` is the caller's: the RPC and MCP routes
+ * pass 'web' or 'mcp' from how the caller signed in, never from the request; only server-side
+ * code (a Worker route) passes 'internal'.
  */
 export async function routeOp(
   env: RouterEnv,
@@ -103,6 +106,9 @@ export async function routeOp(
   actor: Actor,
   surface: Surface,
 ): Promise<unknown> {
+  // Before anything reads the input: an op the caller's surface cannot call (an internal op from
+  // a client, a web-only op from an agent) is not found, whatever the input says.
+  if (!opServes(name, surface)) throw new AppError('not_found', `Unknown op ${name}.`);
   const account = accountStub(env.ACCOUNT);
   const home = opHome(name as OpName, input);
   if (!home) return unwrap(await account.runOp(name, input, actor, surface));

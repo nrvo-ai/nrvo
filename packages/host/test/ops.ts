@@ -20,6 +20,7 @@ export const inputs = {
   'account.userCount': z.object({}),
   'notes.add': z.object({ team, id: z.string(), body: z.string() }),
   'notes.boom': z.object({ team }),
+  'notes.internal': z.object({ team, id: z.string() }),
 };
 useOpInputs(inputs);
 
@@ -65,5 +66,17 @@ defineOp({
   home,
   async run() {
     throw new Error('secret detail');
+  },
+});
+
+// Server-side only: no client surface reaches it.
+defineOp({
+  name: 'notes.internal',
+  description: 'An internal op.',
+  kind: 'read',
+  surfaces: ['internal'],
+  home,
+  async run(ctx, input) {
+    return { id: (input as { id: string }).id, role: ctx.role };
   },
 });

@@ -8,8 +8,12 @@ import { homeOfId } from '../src/home.ts';
 import {
   type Actor,
   createOpQueue,
+  defineOp,
+  getOp,
+  listOps,
   type ObjectRef,
   type OpQueue,
+  opServes,
   type Surface,
   type TeamRole,
 } from '../src/op.ts';
@@ -220,6 +224,38 @@ describe('executeOp', () => {
       role: null,
     });
     expect(await a.rows()).toEqual([]);
+  });
+
+  it('an internal op runs only on the internal surface and is in no public listing', async () => {
+    const s = space();
+    for (const surface of ['web', 'mcp', 'companion'] as const) {
+      expect(await err(s.run('items.internal', { space: s.id }, { surface }))).toBe(
+        'not_found: Unknown op items.internal.',
+      );
+      expect(listOps(surface).map((o) => o.name)).not.toContain('items.internal');
+      expect(opServes('items.internal', surface)).toBe(false);
+    }
+    expect(opServes('items.internal', 'internal')).toBe(true);
+    expect(opServes('items.add', 'internal')).toBe(false);
+    expect(opServes('nope', 'web')).toBe(false);
+    expect(await s.run('items.internal', { space: s.id }, { surface: 'internal' })).toEqual({
+      internal: true,
+    });
+  });
+
+  it('defineOp refuses an op that mixes internal with other surfaces', () => {
+    expect(() =>
+      defineOp({
+        name: 'items.mixed' as never,
+        description: 'x',
+        kind: 'read',
+        surfaces: ['internal', 'web'],
+        async run() {
+          return null as never;
+        },
+      }),
+    ).toThrow(/internal/);
+    expect(getOp('items.mixed')).toBeUndefined();
   });
 
   it('unknown op and wrong surface are not_found', async () => {

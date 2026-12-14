@@ -41,7 +41,15 @@ const inputSchema = (name: OpName): z.ZodType => {
   return schema;
 };
 
-export type Surface = 'web' | 'mcp' | 'companion';
+/**
+ * Where an op may be called from. 'web' (browser RPC), 'mcp' (MCP tools and bearer RPC) and
+ * 'companion' are client-facing: the host picks one from how the caller arrived, never from the
+ * request. 'internal' is for server-side code only (a Worker route, an object): an op whose
+ * surfaces are `['internal']` runs only when executeOp is called with 'internal', is in no
+ * listing of a public surface and answers not_found, like an unknown op, everywhere else.
+ * 'internal' is never combined with another surface (defineOp throws).
+ */
+export type Surface = 'web' | 'mcp' | 'companion' | 'internal';
 
 /** A member's role in a team. */
 export type TeamRole = 'owner' | 'admin' | 'member';
@@ -191,12 +199,19 @@ const registry = new Map<OpName, OpDef<any, any>>();
 
 export function defineOp<N extends OpName, P = undefined>(def: OpDef<N, P>): OpDef<N, P> {
   if (registry.has(def.name)) throw new Error(`duplicate op ${def.name}`);
+  if (def.surfaces.includes('internal') && def.surfaces.length > 1)
+    throw new Error(`op ${def.name}: the internal surface cannot be combined with another`);
   registry.set(def.name, def);
   return def;
 }
 
 export function getOp(name: string): OpDef<OpName> | undefined {
   return registry.get(name as OpName);
+}
+
+/** Whether op `name` exists and may be called on `surface` (what executeOp checks first). */
+export function opServes(name: string, surface: Surface): boolean {
+  return registry.get(name as OpName)?.surfaces.includes(surface) ?? false;
 }
 
 export function listOps(surface?: Surface): OpDef<OpName>[] {
@@ -253,7 +268,7 @@ export async function executeOp<N extends OpName, I = unknown>(
   signal?: AbortSignal,
 ): Promise<OpResult<N, I>> {
   const op = registry.get(name) as OpDef<N, unknown> | undefined;
-  if (!op?.surfaces.includes(surface)) throw new AppError('not_found', `Unknown op ${name}.`);
+  if (!op || !opServes(name, surface)) throw new AppError('not_found', `Unknown op ${name}.`);
   if (actor.user.status === 'disabled') throw forbidden('This account is disabled.');
   if (actor.user.status === 'pending' && !op.allowPending) {
     throw forbidden('This account is waiting for approval by an administrator.');

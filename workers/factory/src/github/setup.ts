@@ -11,7 +11,6 @@
 import { routeOp } from '@nrvo/host';
 import type { Env } from '../env.ts';
 import { accountObject } from '../objects/stubs.ts';
-import { INTERNAL_SURFACE } from '../ops/installations.ts';
 import { routerEnv } from '../router.ts';
 import { github } from './api.ts';
 
@@ -78,7 +77,7 @@ export async function handleGitHubSetup(req: Request, env: Env): Promise<Respons
         after: claimed.after,
       },
       actor,
-      INTERNAL_SURFACE,
+      'internal',
     );
   } catch (e) {
     console.error('github setup: the team could not take the installation', (e as Error).message);

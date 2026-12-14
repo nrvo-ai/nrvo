@@ -224,3 +224,64 @@ describe('HTTP', () => {
     await anon.text();
   });
 });
+
+describe('internal ops', () => {
+  it('server code runs them with routeOp; RPC and MCP cannot reach them', async () => {
+    const ann = await member();
+    await addTeam('team_a', ann.user.id, 'owner');
+    const input = { team: 'team_a', id: 'n1' };
+    expect(await routeOp(routerEnv(env), 'notes.internal', input, ann, 'internal')).toEqual({
+      id: 'n1',
+      role: 'owner',
+    });
+    for (const surface of ['web', 'mcp', 'companion'] as const) {
+      const e = await rejects(routeOp(routerEnv(env), 'notes.internal', input, ann, surface));
+      expect([e.code, e.message]).toEqual(['not_found', 'Unknown op notes.internal.']);
+      // Invalid input does not tell a client the op exists either.
+      const bad = await rejects(routeOp(routerEnv(env), 'notes.internal', {}, ann, surface));
+      expect(bad.code).toBe('not_found');
+    }
+
+    const cookie = await devLogin('ann@x.test');
+    for (const body of [input, {}]) {
+      const res = await SELF.fetch('http://localhost/api/rpc/notes.internal', {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    }
+
+    const { token } = await runInDurableObject(account(), (obj) =>
+      mintPat(obj.db, { userId: ann.user.id, name: 'agent' }),
+    );
+    const mcp = async (method: string, params: unknown) =>
+      (await (
+        await SELF.fetch('http://localhost/mcp', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        })
+      ).json()) as {
+        result: { tools?: { name: string }[]; content?: { text: string }[]; isError?: boolean };
+      };
+    const listed = await mcp('tools/list', {});
+    expect(listed.result.tools!.map((t) => t.name)).not.toContain('notes_internal');
+    const called = await mcp('tools/call', { name: 'notes_internal', arguments: input });
+    expect(called.result.isError).toBe(true);
+    expect(called.result.content![0]!.text).toBe('Unknown tool notes_internal.');
+    // A bearer caller on /api/rpc gets the MCP surface: still not found.
+    const rpc = await SELF.fetch('http://localhost/api/rpc/notes.internal', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    expect(rpc.status).toBe(404);
+    await rpc.text();
+  });
+});

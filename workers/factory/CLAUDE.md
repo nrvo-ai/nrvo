@@ -39,9 +39,9 @@ another app.
   `cards.create`, `installations.*`, `repos.list`, `leads.remove` and every `teams.*` op that changes
   membership. Owners and admins (scope level `manage`) approve, dismiss, claim and retire; members
   write.
-- **Internal ops** (only Factory's own routes run them) have `surfaces: [INTERNAL_SURFACE]`
-  (`ops/installations.ts`), a surface the host serves nowhere: `installations.importRepos`, the
-  team half of the install claim that `GET /github/setup` runs through `routeOp`.
+- **Internal ops** (only Factory's own routes run them) have `surfaces: ['internal']`: no client
+  surface reaches them and they are in no catalog. `installations.importRepos` is the team half of
+  the install claim that `GET /github/setup` runs with `routeOp(..., 'internal')`.
 - **Agents may never** approve or dismiss held messages, create or close cards, retire leads,
   merge a PR or mark one ready. The service never runs an agent or calls an LLM.
 - **Held cards:** a request from an outsider is a card with `held = true` plus a `held` message.

@@ -3,7 +3,7 @@
 // Installations and install round trips live in the account object, so installations.start and
 // installations.list are account ops (no home); repos live in the team object.
 
-import { defineOp, newSecret, type Surface, scopeTopic, snapshot, unavailable } from '@nrvo/kernel';
+import { defineOp, newSecret, scopeTopic, snapshot, unavailable } from '@nrvo/kernel';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { preparing, teamInstallations } from '../agents.ts';
 import { settings } from '../env.ts';
@@ -14,13 +14,6 @@ import { requireTeam as requireTeamHere, teamRef } from '../scopes.ts';
 import { requireTeam } from './account.ts';
 
 const STATE_TTL_MS = 15 * 60 * 1000;
-
-/**
- * The surface of ops only Factory's own routes run. The host serves ops on 'web' (RPC from a
- * browser) and 'mcp' (MCP and bearer RPC) only; nothing serves 'companion' in Factory, so an op
- * whose only surface is this one is in no catalog and no caller can reach it.
- */
-export const INTERNAL_SURFACE: Surface = 'companion';
 
 defineOp({
   name: 'installations.start',
@@ -90,7 +83,8 @@ defineOp({
   description:
     'Internal (GET /github/setup only): the team half of claiming a GitHub App installation, after the account object gave it to this team. Brings in its repositories and records the claim.',
   kind: 'write',
-  surfaces: [INTERNAL_SURFACE],
+  // Server-side only: no client surface (web, MCP) can call it.
+  surfaces: ['internal'],
   home: ({ teamId }) => teamRef(teamId),
   async run(ctx, { teamId, installationId, accountLogin, repos: list, before, after }) {
     // The installer must still manage the team (the router read their role for this call).
