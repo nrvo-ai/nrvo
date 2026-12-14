@@ -3,8 +3,8 @@
 // that started the install. This is the tenancy boundary for webhooks, so every refusal leaves
 // nothing behind. A non-op route: it only completes the claim.
 
-import { actorFromSessionToken, sessionTokenFromCookieHeader } from '@nrvo/host';
-import { changes, newId, publish, scopeTopic, snapshot } from '@nrvo/kernel';
+import { actorFromSessionToken, sessionTokenFromCookieHeader } from '@nrvo/host-node';
+import { changes, newId, publish, scopeTopic, snapshot } from '@nrvo/kernel-pg';
 import { eq, sql } from 'drizzle-orm';
 import { db } from '../db.ts';
 import { installations, installStates } from '../schema.ts';

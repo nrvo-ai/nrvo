@@ -37,6 +37,6 @@ export function configureMcp(c: McpConfig): void {
 }
 
 export function mcpConfig(): McpConfig {
-  if (!config) throw new Error('@nrvo/host: configureMcp() was not called.');
+  if (!config) throw new Error('@nrvo/host-node: configureMcp() was not called.');
   return config;
 }

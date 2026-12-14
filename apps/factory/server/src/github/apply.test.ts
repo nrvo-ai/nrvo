@@ -1,7 +1,15 @@
 // Routing applied to the database: cards, messages, lanes, the PR mirror and pr_check.
 
 import { readFileSync } from 'node:fs';
-import { type Actor, changes, type JobRow, jobs, newId, scopeTopic, subscribe } from '@nrvo/kernel';
+import {
+  type Actor,
+  changes,
+  type JobRow,
+  jobs,
+  newId,
+  scopeTopic,
+  subscribe,
+} from '@nrvo/kernel-pg';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import '../app.ts'; // configures the host (sign-up hooks)

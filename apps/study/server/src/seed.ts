@@ -5,8 +5,8 @@
 // Idempotent: a second run finds the space by its code and only fills what is missing.
 
 import { parseArgs } from 'node:util';
-import { upsertUser } from '@nrvo/host';
-import { type Actor, executeOp } from '@nrvo/kernel';
+import { upsertUser } from '@nrvo/host-node';
+import { type Actor, executeOp } from '@nrvo/kernel-pg';
 import { createApp } from './app.ts';
 import type { ProposedSource } from './contract.ts';
 import { sqlClient } from './db.ts';

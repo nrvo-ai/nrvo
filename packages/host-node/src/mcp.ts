@@ -19,7 +19,7 @@ import {
   type OpName,
   opInputAliases,
   toRpcError,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';

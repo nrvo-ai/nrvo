@@ -1,7 +1,7 @@
 // What a variant app tells the web host: its public URL, sign-in options and naming. Set once at
 // startup with configureHost, before the first request; read lazily by every route.
 
-import type { Tx } from '@nrvo/kernel';
+import type { Tx } from '@nrvo/kernel-pg';
 
 export interface HostConfig {
   /** The app's name as people see it in OAuth metadata and sign-in errors ("AutoLogger", "Study"). */
@@ -60,6 +60,6 @@ export function configureHost(c: HostConfig): void {
 }
 
 export function hostConfig(): HostConfig {
-  if (!config) throw new Error('@nrvo/host: configureHost() was not called.');
+  if (!config) throw new Error('@nrvo/host-node: configureHost() was not called.');
   return config;
 }

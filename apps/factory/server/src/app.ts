@@ -11,8 +11,8 @@ import {
   mountRpc,
   oauthRoutes,
   resolveActor,
-} from '@nrvo/host';
-import { newId, teamMembers, teams } from '@nrvo/kernel';
+} from '@nrvo/host-node';
+import { newId, teamMembers, teams } from '@nrvo/kernel-pg';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { env, githubConfigured, isProd } from './env.ts';

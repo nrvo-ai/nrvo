@@ -11,7 +11,7 @@ import {
   notFound,
   scopeTopic,
   snapshot,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import {
   type LeadRow,

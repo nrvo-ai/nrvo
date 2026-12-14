@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize } from 'node:path';
 import { promisify } from 'node:util';
-import { badRequest, conflict } from '@nrvo/kernel';
+import { badRequest, conflict } from '@nrvo/kernel-pg';
 import type { ExportPushResult, ExportRelease } from './host.ts';
 
 const run = promisify(execFile);

@@ -1,4 +1,4 @@
-import { KERNEL_SCHEMA } from '@nrvo/kernel';
+import { KERNEL_SCHEMA } from '@nrvo/kernel-pg';
 import { KNOWLEDGE_SCHEMA } from '@nrvo/knowledge/schema';
 import { MEDIA_SCHEMA } from '@nrvo/media/schema';
 import { TRANSCRIPTS_SCHEMA } from '@nrvo/transcripts/schema';

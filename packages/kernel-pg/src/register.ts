@@ -1,7 +1,7 @@
 // What a variant tells the kernel about itself, at the type level. A variant augments
 // `Register` once (see apps/autologger/server/src/kernel.ts):
 //
-//   declare module '@nrvo/kernel' {
+//   declare module '@nrvo/kernel-pg' {
 //     interface Register {
 //       inputs: typeof opInputs;          // op name → Zod input schema (composed from modules)
 //       outputs: OpOutputs;               // op name → result
@@ -59,7 +59,7 @@ export type DbOrTx = Db | Tx;
  * Names the variant's modules use in kernel tables, augmented separately from Register because
  * the tables' types depend on them (and Register's `db` depends on the tables):
  *
- *   declare module '@nrvo/kernel' {
+ *   declare module '@nrvo/kernel-pg' {
  *     interface Names { changeEntity: ChangeEntity; jobKind: JobKind }
  *   }
  */

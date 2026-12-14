@@ -1,7 +1,7 @@
 # Change the schema
 
 For any new table, column, index, constraint or backfill in AutoLogger, Study or a module. Registering
-undo or scopes for a new table: `packages/kernel/CLAUDE.md`; the op that uses it:
+undo or scopes for a new table: `packages/kernel-pg/CLAUDE.md`; the op that uses it:
 [add-op.md](add-op.md). Read the owning package's `CLAUDE.md` before changing a module's tables.
 
 Migrations are **generated**; never hand-edit them (this plugin's guard hook blocks it). The one
@@ -12,7 +12,7 @@ exception is a custom data migration (below).
 | Tables in                                              | Generate (`npx drizzle-kit generate --name <short_name>`) in                |
 | ------------------------------------------------------ | --------------------------------------------------------------------------- |
 | `apps/autologger/server/src/db/schema.ts` (AutoLogger) | `apps/autologger/server`                                                    |
-| `packages/kernel/src/schema.ts`                        | `apps/autologger/server`, `apps/study/server` **and** `apps/factory/server` |
+| `packages/kernel-pg/src/schema.ts`                     | `apps/autologger/server`, `apps/study/server` **and** `apps/factory/server` |
 | `packages/knowledge/src/schema.ts`                     | `apps/autologger/server` **and** `apps/study/server`                        |
 | `packages/transcripts/src/schema.ts`                   | `apps/autologger/server` **and** `apps/study/server`                        |
 | `packages/media/src/schema.ts`                         | `apps/autologger/server` **and** `apps/study/server`                        |
@@ -37,10 +37,10 @@ A kernel or module change missed in one of them leaves that app's database behin
    - full-text search: a generated `tsvector` column plus a GIN index (see the `search` column of `sessions` in `apps/autologger/server/src/db/schema.ts`).
    - every content table agents can write needs undo: a `TABLES` entry in
      `apps/autologger/server/src/ops/changes.ts`, or a module's exported change entity
-     (`packages/kernel/recipes/change-entity.md`). Generated columns are skipped automatically.
+     (`packages/kernel-pg/recipes/change-entity.md`). Generated columns are skipped automatically.
 2. A **new table** in the kernel or a module (not a column): add it to the re-export list in
    `apps/autologger/server/src/db/schema.ts` (the `export { … } from '@nrvo/<package>/schema'`
-   block of that package). The kernel's block is `from '@nrvo/kernel'`, with no `/schema`.
+   block of that package). The kernel's block is `from '@nrvo/kernel-pg'`, with no `/schema`.
    Without the re-export AutoLogger's drizzle-kit never sees the table. Study's
    config reads the package files directly, so it needs nothing.
 3. Generate in every folder the table above names. Read the SQL it produced. A column that must
@@ -77,7 +77,7 @@ Your own `TEST_DATABASE_URL` (a feature lead's stack provides `test_database_url
 2. The tests of every app and package that owns or includes the table: AutoLogger's own table:
    `npm test -w @autologger/server`. A kernel or module table (both apps include it):
    `npm test -w @autologger/server` **and** `npm test -w @nrvo/study-server`, plus the package's
-   own suite (`@nrvo/kernel`, `@nrvo/knowledge`, `@nrvo/transcripts`, `@nrvo/media`). A Study
+   own suite (`@nrvo/kernel-pg`, `@nrvo/knowledge`, `@nrvo/transcripts`, `@nrvo/media`). A Study
    table: `npm test -w @nrvo/study-server`. Documents (Study only): `npm test -w @nrvo/documents` and
    `npm test -w @nrvo/study-server`.
 3. Report: tables and columns changed, migration files generated (one per app), rows a backfill

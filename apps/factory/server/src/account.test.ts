@@ -1,6 +1,6 @@
 // Factory's account ops against real Postgres: personal teams, tenancy and web-only membership.
 
-import { users } from '@nrvo/kernel';
+import { users } from '@nrvo/kernel-pg';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';

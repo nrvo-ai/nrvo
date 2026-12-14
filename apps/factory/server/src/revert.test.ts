@@ -1,7 +1,7 @@
 // Undo (changes.revert) of every Factory change entity: what comes back, what refuses, and that
 // nothing else is deleted along the way.
 
-import { changes, newId, snapshot } from '@nrvo/kernel';
+import { changes, newId, snapshot } from '@nrvo/kernel-pg';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';

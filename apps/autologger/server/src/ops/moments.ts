@@ -14,7 +14,7 @@ import {
   shortCapsName,
   taggableName,
 } from '@autologger/contract';
-import { type Ctx, defineOp, fitCompact, notFound } from '@nrvo/kernel';
+import { type Ctx, defineOp, fitCompact, notFound } from '@nrvo/kernel-pg';
 import {
   type Knowledge,
   loadKnowledge,

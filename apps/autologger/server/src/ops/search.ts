@@ -1,5 +1,5 @@
 import type { CompactSearch, CompactSearchHit, SearchHit } from '@autologger/contract';
-import { badRequest, COMPACT_MAX_CHARS, defineOp } from '@nrvo/kernel';
+import { badRequest, COMPACT_MAX_CHARS, defineOp } from '@nrvo/kernel-pg';
 import { sql } from 'drizzle-orm';
 import {
   memberTeamCondition,

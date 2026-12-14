@@ -1,6 +1,6 @@
 // Factory's server against real Postgres (its own migration set, never AutoLogger's database).
 
-import { mcpTools } from '@nrvo/host';
+import { mcpTools } from '@nrvo/host-node';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';

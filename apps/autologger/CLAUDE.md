@@ -2,7 +2,7 @@
 
 AutoLogger is the main app on Nrvo: live productions log timecoded events against a running
 clock, audio is transcribed, and agents build topics, dashboards and a show wiki over MCP.
-Everything AutoLogger owns lives in this folder; shared code is in `packages/` (`@nrvo/kernel`,
+Everything AutoLogger owns lives in this folder; shared code is in `packages/` (`@nrvo/kernel-pg`,
 host, ui and the knowledge, transcripts and media modules). Design: this folder's
 `ARCHITECTURE.md` (the product) and the root `ARCHITECTURE.md` (the platform); the repo-wide rules
 are in the root `CLAUDE.md`.
@@ -36,7 +36,7 @@ compose.yaml, Dockerfile, deploy/Caddyfile   production deploy on one host (READ
 
 - **Never import `apps/study` or Study's packages** (`@nrvo/study-server`,
   `@nrvo/study-web`). Biome enforces it. Code both variants need moves into a package (the
-  kernel, `@nrvo/host`, `@nrvo/ui` or a module) in its own commit, with every app's op
+  kernel, `@nrvo/host-node`, `@nrvo/ui` or a module) in its own commit, with every app's op
   catalog unchanged (diff `listOps`) and every app's suite passing.
 - **Ops:** one file per domain in `server/src/ops/<domain>.ts`, input schema and output type in
   `contract/src/ops.ts`, registered in `server/src/ops/index.ts` (whose order is the MCP tool

@@ -1,7 +1,7 @@
 // File exports of a session. Authorization goes through the same ops as everything else.
 
 import { formatFrames, type GraphExportJsonLd, type GraphExportRows } from '@autologger/contract';
-import { type Actor, executeOp, HTTP_STATUS, toRpcError } from '@nrvo/kernel';
+import { type Actor, executeOp, HTTP_STATUS, toRpcError } from '@nrvo/kernel-pg';
 import { Hono } from 'hono';
 
 type Env = { Variables: { actor: Actor | null } };

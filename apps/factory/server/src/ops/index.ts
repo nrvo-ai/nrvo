@@ -6,7 +6,7 @@ import './cards.ts';
 import './inbox.ts';
 import './installations.ts';
 import './leads.ts';
-import { type ChangeRow, type Ctx, conflict, registerChangeEntity } from '@nrvo/kernel';
+import { type ChangeRow, type Ctx, conflict, registerChangeEntity } from '@nrvo/kernel-pg';
 import { eq } from 'drizzle-orm';
 import { cards, installations, leads, messages } from '../schema.ts';
 

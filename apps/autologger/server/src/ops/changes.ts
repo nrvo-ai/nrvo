@@ -21,7 +21,7 @@ import {
   registerChangeEntity,
   revertChange,
   snapshot,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { wikiPageChangeEntity } from '@nrvo/knowledge';
 import { rebuildTranscripts, transcriptChangeEntities, undoRunSwitch } from '@nrvo/transcripts';
 import {

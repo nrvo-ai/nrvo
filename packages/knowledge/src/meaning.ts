@@ -11,7 +11,7 @@ import {
   embeddingModel,
   ensureTextVectors,
   textScores,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { desc, isNull } from 'drizzle-orm';
 import { plainText } from './contract/index.ts';
 import { wikiPages } from './schema.ts';

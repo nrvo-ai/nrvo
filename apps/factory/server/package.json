@@ -18,8 +18,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@nrvo/host": "*",
-    "@nrvo/kernel": "*",
+    "@nrvo/host-node": "*",
+    "@nrvo/kernel-pg": "*",
     "@hono/node-server": "^1.19.0",
     "drizzle-orm": "^0.45.0",
     "hono": "^4.10.0",

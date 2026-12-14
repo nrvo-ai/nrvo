@@ -2,8 +2,8 @@
 // registration (public clients only), authorization code + PKCE (S256), refresh-token rotation
 // and revocation. Consent happens in the SPA (/oauth/consent) through the /api/oauth/* JSON API.
 
-import * as schema from '@nrvo/kernel';
-import { db, newId, newSecret, sha256 } from '@nrvo/kernel';
+import * as schema from '@nrvo/kernel-pg';
+import { db, newId, newSecret, sha256 } from '@nrvo/kernel-pg';
 import { and, eq, gt, isNull, lt } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';

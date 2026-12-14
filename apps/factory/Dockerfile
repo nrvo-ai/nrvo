@@ -6,16 +6,16 @@
 FROM node:24-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
-COPY packages/kernel/package.json packages/kernel/
+COPY packages/kernel-pg/package.json packages/kernel-pg/
 COPY packages/ui/package.json packages/ui/
-COPY packages/host/package.json packages/host/
+COPY packages/host-node/package.json packages/host-node/
 COPY apps/factory/server/package.json apps/factory/server/
 COPY apps/factory/web/package.json apps/factory/web/
 RUN npm ci --no-audit --no-fund
 
 FROM deps AS web
-COPY packages/kernel packages/kernel
-COPY packages/host packages/host
+COPY packages/kernel-pg packages/kernel-pg
+COPY packages/host-node packages/host-node
 COPY packages/ui packages/ui
 COPY apps/factory/server apps/factory/server
 COPY apps/factory/web apps/factory/web
@@ -26,8 +26,8 @@ WORKDIR /app
 ENV NODE_ENV=production FACTORY_WEB_DIST=/app/apps/factory/web/dist FACTORY_PORT=8791
 COPY --from=deps /app/node_modules node_modules
 COPY package.json tsconfig.base.json ./
-COPY packages/kernel packages/kernel
-COPY packages/host packages/host
+COPY packages/kernel-pg packages/kernel-pg
+COPY packages/host-node packages/host-node
 COPY apps/factory/server apps/factory/server
 COPY --from=web /app/apps/factory/web/dist apps/factory/web/dist
 USER node

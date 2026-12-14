@@ -3,7 +3,7 @@
 // service matched to them when a run becomes active. Thresholds: auto-apply from `auto`, suggest
 // from `suggest` (the service reports a match from its own suggest threshold up).
 
-import { type DbOrTx, newId } from '@nrvo/kernel';
+import { type DbOrTx, newId } from '@nrvo/kernel-pg';
 import { and, asc, desc, eq, inArray, notInArray } from 'drizzle-orm';
 import { transcriptsHost } from './config.ts';
 import type { SttProfile } from './contract/sttApi.ts';

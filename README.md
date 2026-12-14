@@ -28,8 +28,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how the kernel, the modules and an ap
 
 | Package                                      | What                                                                                                                                                    |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@nrvo/kernel`](packages/kernel/)           | The ops registry, actors, errors, ids, change log and undo, scopes and authorization hooks, the realtime bus, the job queue, migrations, object storage |
-| [`@nrvo/host`](packages/host/)               | The web host every app serves: sign-in, tokens, OAuth 2.1 for agents, the MCP endpoint and RPC route generated from the ops, WebSocket routing          |
+| [`@nrvo/kernel-pg`](packages/kernel-pg/)     | The ops registry, actors, errors, ids, change log and undo, scopes and authorization hooks, the realtime bus, the job queue, migrations, object storage |
+| [`@nrvo/host-node`](packages/host-node/)     | The web host every app serves: sign-in, tokens, OAuth 2.1 for agents, the MCP endpoint and RPC route generated from the ops, WebSocket routing          |
 | [`@nrvo/ui`](packages/ui/)                   | Browser code the apps' web apps share: the design system and theme, dialogs and toasts, the feed table, wiki and transcript views                       |
 | [`@nrvo/knowledge`](packages/knowledge/)     | Module: wiki pages, revisions, links, citations, lint and the knowledge graph                                                                           |
 | [`@nrvo/transcripts`](packages/transcripts/) | Module: speech-to-text runs, time-anchored edits, speakers, the transcript read model                                                                   |

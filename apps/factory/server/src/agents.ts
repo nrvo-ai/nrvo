@@ -3,7 +3,7 @@
 // key's SHA-256 is stored. Every failure answers not_found, so a wrong id, key or team looks alike.
 
 import { timingSafeEqual } from 'node:crypto';
-import { type Actor, type Ctx, newSecret, notFound, sha256 } from '@nrvo/kernel';
+import { type Actor, type Ctx, newSecret, notFound, sha256 } from '@nrvo/kernel-pg';
 import { and, eq, isNull } from 'drizzle-orm';
 import { db } from './db.ts';
 import { cards, leads, orchestrators, repos } from './schema.ts';

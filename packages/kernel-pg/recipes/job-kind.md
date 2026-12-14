@@ -22,7 +22,7 @@
 
 Your own `TEST_DATABASE_URL` (a feature lead's stack provides `test_database_url`):
 
-- `npm test -w @nrvo/kernel`
+- `npm test -w @nrvo/kernel-pg`
 - `npm test -w @autologger/server` and/or `npm test -w @nrvo/study-server` (Study's worker tests
   are in `apps/study/server/src/study.test.ts` and `recordings.test.ts`), for each app whose
   `JOB_KINDS` changed

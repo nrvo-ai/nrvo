@@ -2,7 +2,7 @@
 // regexp_count) under a statement timeout, never in Node: a user's regular expression cannot
 // stall the API or the worker. Word timings are then realigned in JS.
 
-import { badRequest, type DbOrTx, db } from '@nrvo/kernel';
+import { badRequest, type DbOrTx, db } from '@nrvo/kernel-pg';
 import { sql } from 'drizzle-orm';
 import type { TranscriptRule, TranscriptRuleCount } from './contract/transcriptRules.ts';
 import type { TranscriptWord } from './contract/types.ts';

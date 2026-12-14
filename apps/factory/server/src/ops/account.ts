@@ -1,7 +1,7 @@
 // Factory's account ops: who you are, teams and their members, agent tokens and the change log.
 // Membership changes are web-only; agents see only me.get, teams.list and teams.get.
 
-import { mintPat } from '@nrvo/host';
+import { mintPat } from '@nrvo/host-node';
 import {
   apiTokens,
   badRequest,
@@ -17,7 +17,7 @@ import {
   teamMembers,
   teams,
   users,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, asc, desc, eq, isNull, not, sql } from 'drizzle-orm';
 import type { TeamDetail, TeamSummary } from '../contract.ts';
 import { personalTeams } from '../schema.ts';

@@ -2,7 +2,7 @@
 // rule, creating a document, and the fetch policy (which hosts a document's fetch may reach).
 // No import side effects (the ops register in ops/documents.ts).
 
-import { type DbOrTx, newId } from '@nrvo/kernel';
+import { type DbOrTx, newId } from '@nrvo/kernel-pg';
 import { and, eq, inArray } from 'drizzle-orm';
 import type {
   DocSourceInfo,

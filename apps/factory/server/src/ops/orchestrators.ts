@@ -8,7 +8,7 @@ import {
   registerChangeEntity,
   scopeTopic,
   snapshot,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { desc } from 'drizzle-orm';
 import { activeOrchestrators, newAgentKey, requireOrchestrator } from '../agents.ts';
 import { orchestrators } from '../schema.ts';

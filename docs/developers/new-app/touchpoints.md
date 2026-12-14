@@ -27,7 +27,7 @@ whatever the sweep finds to this file.
 - `Dockerfile`: `COPY <app>/package.json` lines in the deps stage (every workspace!), the web build
   stage, `WEB_DIST`, `WORKDIR`, files the server reads at runtime (e.g. the import helper). Also
   check every **package** the server imports is copied (an image once lacked
-  `packages/host` until the move); build the `runtime` target and start it (`/healthz`).
+  `packages/host-node` until the move); build the `runtime` target and start it (`/healthz`).
 - `.github/workflows/*.yml`: build/test steps (by workspace name), path filters, and the
   `plugins.yml` hook tests that create fake `apps/…/drizzle` trees. A new web app gets a build
   step in `ci.yml` (Study's and Factory's share `packages/ui`); `npm test` already covers every

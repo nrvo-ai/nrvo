@@ -1,4 +1,4 @@
-import * as kernelSchema from '@nrvo/kernel';
+import * as kernelSchema from '@nrvo/kernel-pg';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { env } from './env.ts';

@@ -2,7 +2,7 @@
 // cascades the module's tables no longer get from foreign keys (they point down only, or within
 // the module).
 
-import type { DbOrTx } from '@nrvo/kernel';
+import type { DbOrTx } from '@nrvo/kernel-pg';
 import { inArray } from 'drizzle-orm';
 import { lockTranscript } from './lock.ts';
 import {

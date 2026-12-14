@@ -1,7 +1,7 @@
 // Factory's API server: migrate, register the ops, serve HTTP.
 
 import { serve } from '@hono/node-server';
-import { listenForRemote } from '@nrvo/kernel';
+import { listenForRemote } from '@nrvo/kernel-pg';
 import { createApp } from './app.ts';
 import { env } from './env.ts';
 import { runMigrations } from './migrate.ts';

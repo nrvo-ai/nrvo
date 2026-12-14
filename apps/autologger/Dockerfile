@@ -4,13 +4,13 @@
 FROM node:24-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
-COPY packages/kernel/package.json packages/kernel/
+COPY packages/kernel-pg/package.json packages/kernel-pg/
 COPY packages/knowledge/package.json packages/knowledge/
 COPY packages/transcripts/package.json packages/transcripts/
 COPY packages/media/package.json packages/media/
 COPY packages/documents/package.json packages/documents/
 COPY packages/ui/package.json packages/ui/
-COPY packages/host/package.json packages/host/
+COPY packages/host-node/package.json packages/host-node/
 COPY apps/autologger/server/package.json apps/autologger/server/
 COPY apps/autologger/web/package.json apps/autologger/web/
 COPY apps/autologger/contract/package.json apps/autologger/contract/
@@ -19,7 +19,7 @@ COPY apps/autologger/importer/package.json apps/autologger/importer/
 RUN npm ci --no-audit --no-fund
 
 FROM deps AS web
-COPY packages/kernel packages/kernel
+COPY packages/kernel-pg packages/kernel-pg
 COPY packages/knowledge packages/knowledge
 COPY packages/transcripts packages/transcripts
 COPY packages/media packages/media
@@ -46,12 +46,12 @@ WORKDIR /app
 ENV NODE_ENV=production WEB_DIST=/app/apps/autologger/web/dist PORT=8080
 COPY --from=deps /app/node_modules node_modules
 COPY package.json tsconfig.base.json ./
-COPY packages/kernel packages/kernel
+COPY packages/kernel-pg packages/kernel-pg
 COPY packages/knowledge packages/knowledge
 COPY packages/transcripts packages/transcripts
 COPY packages/media packages/media
 COPY packages/documents packages/documents
-COPY packages/host packages/host
+COPY packages/host-node packages/host-node
 COPY apps/autologger/contract apps/autologger/contract
 COPY apps/autologger/server apps/autologger/server
 # The local import helper, served at /api/importer/autologger-import.mjs (apps/autologger/docs/developers/import-helper.md).

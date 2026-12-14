@@ -9,7 +9,7 @@ import {
   PermanentError,
   recoverStuckJobs,
   releaseJob,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, eq } from 'drizzle-orm';
 import { db, sqlClient } from './db.ts';
 import { runGitHubEvent, runPrCheck } from './github/apply.ts';

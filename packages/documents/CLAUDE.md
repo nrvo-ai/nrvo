@@ -68,7 +68,7 @@ The package root registers nothing; ops register when the variant imports
 
 ## Rules
 
-- **Import only `@nrvo/kernel`, your own files and libraries** (Biome enforces it). Never
+- **Import only `@nrvo/kernel-pg`, your own files and libraries** (Biome enforces it). Never
   `apps/*`, `@autologger/contract` or another module.
 - **Every outbound request goes through `guardedFetch`** with the space's allowlist as
   `allowHost` and robots.txt checked in `onHop` (every hop, redirects included; jobs.ts

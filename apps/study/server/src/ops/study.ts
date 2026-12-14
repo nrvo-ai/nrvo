@@ -3,7 +3,7 @@
 
 import { normalizeSourceValue } from '@nrvo/documents';
 import { docSources } from '@nrvo/documents/schema';
-import { mintPat } from '@nrvo/host';
+import { mintPat } from '@nrvo/host-node';
 import {
   apiTokens,
   badRequest,
@@ -25,7 +25,7 @@ import {
   teamMembers,
   teams,
   users,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, desc, eq, inArray, isNull, not, sql } from 'drizzle-orm';
 import type { JobSummary, Space, TeamSummary } from '../contract.ts';
 import { checkExportTarget } from '../github.ts';

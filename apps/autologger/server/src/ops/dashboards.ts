@@ -4,7 +4,15 @@ import {
   type DashboardSpec,
   Widget,
 } from '@autologger/contract';
-import { AppError, badRequest, type Ctx, defineOp, newId, notFound, snapshot } from '@nrvo/kernel';
+import {
+  AppError,
+  badRequest,
+  type Ctx,
+  defineOp,
+  newId,
+  notFound,
+  snapshot,
+} from '@nrvo/kernel-pg';
 import { talkTime, transcriptStats } from '@nrvo/transcripts';
 import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { requireSession } from '../core/authz.ts';

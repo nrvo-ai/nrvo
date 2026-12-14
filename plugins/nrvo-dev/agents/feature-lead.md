@@ -235,8 +235,8 @@ Run the tests of every workspace whose files changed plus their dependants, from
 
 | Changed                                        | Test these workspaces                                                                                                             |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/kernel`                              | every workspace: `npm run typecheck` and `npm test` at the root                                                                   |
-| `packages/host`                                | `@nrvo/host`, `@autologger/server`, `@nrvo/study-server`, `@nrvo/study-web`                                                       |
+| `packages/kernel-pg`                           | every workspace: `npm run typecheck` and `npm test` at the root                                                                   |
+| `packages/host-node`                           | `@nrvo/host-node`, `@autologger/server`, `@nrvo/study-server`, `@nrvo/study-web`                                                  |
 | `packages/knowledge` or `packages/transcripts` | the package, `@nrvo/ui`, `@autologger/contract`, `@autologger/server`, `@autologger/web`, `@nrvo/study-server`, `@nrvo/study-web` |
 | `packages/media`                               | `@nrvo/media`, `@autologger/contract`, `@autologger/server`, `@autologger/web`, `@nrvo/study-server`, `@nrvo/study-web`           |
 | `packages/documents`                           | `@nrvo/documents`, `@nrvo/study-server`, `@nrvo/study-web`                                                                        |

@@ -17,9 +17,9 @@ this codebase clean:
 - **Authorize inside the op** with the app's wrappers over the kernel's `requireScope`
   (AutoLogger: `requireShow` / `requireSession` / `requireTeamRole`; Study: `requireSpace`; Factory: `requireTeam`, `requireCard`).
   Missing access answers `not_found`.
-- **`packages/kernel` knows no app nouns** (no show, session, space, wiki) and imports nothing from
+- **`packages/kernel-pg` knows no app nouns** (no show, session, space, wiki) and imports nothing from
   `apps/*` (lint enforces it). Apps plug in through `apps/<app>/server/src/kernel.ts` and the
-  kernel's `register*` / `use*` / `configure*` hooks. See `packages/kernel/CLAUDE.md` before
+  kernel's `register*` / `use*` / `configure*` hooks. See `packages/kernel-pg/CLAUDE.md` before
   changing it.
 - **Record content writes** (`ctx.record`) with before/after snapshots so the change can be
   undone, and **publish** realtime messages with `ctx.publish` (delivered after commit).
@@ -30,7 +30,7 @@ this codebase clean:
 - Server code runs on Node type stripping: erasable TypeScript only (no enums, namespaces or
   parameter properties) and relative imports end in `.ts`.
 - **Schema changes:** edit the schema file of whoever owns the table (kernel:
-  `packages/kernel/src/schema.ts`; wiki: `packages/knowledge/src/schema.ts`; transcripts:
+  `packages/kernel-pg/src/schema.ts`; wiki: `packages/knowledge/src/schema.ts`; transcripts:
   `packages/transcripts/src/schema.ts`; recordings, comments, compilations:
   `packages/media/src/schema.ts`; an app's own: its `server/src/db/schema.ts` or
   `server/src/schema.ts`), then regenerate the migrations of every app that includes it
@@ -39,12 +39,12 @@ this codebase clean:
   migrations.
 - **Modules** (`packages/knowledge`, `packages/transcripts`, `packages/media`,
   `packages/documents`) have their own `CLAUDE.md`: read it before changing one. A module imports
-  only `@nrvo/kernel` and reaches an app's data through the host the app implements (AutoLogger:
+  only `@nrvo/kernel-pg` and reaches an app's data through the host the app implements (AutoLogger:
   `apps/autologger/server/src/knowledge.ts`, `transcripts.ts`, `media.ts`; Study:
   `apps/study/server/src/hosts.ts`, `recordings.ts`), never its tables. Object storage is
-  `@nrvo/kernel/storage`.
+  `@nrvo/kernel-pg/storage`.
 - **Apps never import each other.** Code two apps need moves into a package (the kernel,
-  `@nrvo/host`, `@nrvo/ui` or a module) in its own commit, with every app's op catalog unchanged
+  `@nrvo/host-node`, `@nrvo/ui` or a module) in its own commit, with every app's op catalog unchanged
   and every app's suite passing.
 - **Web UI** shared by the apps lives in `packages/ui` (design system, theme, feed, wiki and
   transcript views; read its `CLAUDE.md`). It never imports `apps/*`: links and URLs come from

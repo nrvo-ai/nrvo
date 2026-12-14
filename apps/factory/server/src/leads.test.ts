@@ -1,6 +1,6 @@
 // Web cards, lead registration and repo-scoped tokens against real Postgres and a fake GitHub.
 
-import { newId } from '@nrvo/kernel';
+import { newId } from '@nrvo/kernel-pg';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';

@@ -10,8 +10,8 @@ const stored = vi.hoisted(() => {
   process.env.S3_ENDPOINT = 'http://127.0.0.1:9';
   return new Map<string, Uint8Array>();
 });
-vi.mock('@nrvo/kernel/storage', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nrvo/kernel/storage')>()),
+vi.mock('@nrvo/kernel-pg/storage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nrvo/kernel-pg/storage')>()),
   putObjectBody: async (key: string, body: Uint8Array | string) =>
     void stored.set(key, typeof body === 'string' ? new TextEncoder().encode(body) : body),
   headObject: async (key: string) => {

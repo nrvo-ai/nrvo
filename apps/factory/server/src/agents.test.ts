@@ -1,6 +1,6 @@
 // Agent keys, orchestrators and the card claim against real Postgres.
 
-import { newId, sha256, teamMembers } from '@nrvo/kernel';
+import { newId, sha256, teamMembers } from '@nrvo/kernel-pg';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';

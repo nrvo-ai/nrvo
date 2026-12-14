@@ -1,4 +1,4 @@
-# @nrvo/host — working notes for agents
+# @nrvo/host-node — working notes for agents
 
 The web host every app serves (AutoLogger, Study): human sign-in, session cookies, agent tokens,
 the OAuth 2.1 authorization server for MCP clients, the MCP endpoint generated from the ops
@@ -27,12 +27,12 @@ src/coerce.ts      coerce string values by a tool's schema for clients with a st
                    plus the "reconnect to refresh tools" hint (MCP only; RPC stays strict)
 src/rpc.ts         mountRpc: POST /api/rpc/:op; resolveActor from the cookie or a bearer token
 src/web.ts         securityHeaders, serveWebApp (assets, static files, index.html fallback)
-src/ws.ts          @nrvo/host/ws: registerWs by path prefix, an upgrade guard, heartbeat
+src/ws.ts          @nrvo/host-node/ws: registerWs by path prefix, an upgrade guard, heartbeat
 ```
 
 ## Rules
 
-- **Knows no app and no module.** It imports only `@nrvo/kernel` and libraries; Biome
+- **Knows no app and no module.** It imports only `@nrvo/kernel-pg` and libraries; Biome
   forbids `@autologger/contract`, `@autologger/server`, `@autologger/web`, Study's packages and
   every module. Anything app-specific comes in through `configureHost` / `configureMcp` or a
   callback (`onUserCreated`), never an import. A name users see (OAuth metadata, sign-in errors,
@@ -53,7 +53,7 @@ src/ws.ts          @nrvo/host/ws: registerWs by path prefix, an upgrade guard, h
 
 ## Testing
 
-- `npm test -w @nrvo/host`: the pure parts — OAuth helpers, cookie names and the DEV_LOGIN
+- `npm test -w @nrvo/host-node`: the pure parts — OAuth helpers, cookie names and the DEV_LOGIN
   guard, stale-tool coercion, web serving against a temporary dist folder, WebSocket routing on a
   real socket. No database.
 - The database-backed flows run in the apps' suites: Study's OAuth connector test (consent,

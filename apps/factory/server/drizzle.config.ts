@@ -3,7 +3,7 @@ import { defineConfig } from 'drizzle-kit';
 
 export default defineConfig({
   dialect: 'postgresql',
-  schema: ['../../../packages/kernel/src/schema.ts', './src/schema.ts'],
+  schema: ['../../../packages/kernel-pg/src/schema.ts', './src/schema.ts'],
   out: './drizzle',
   dbCredentials: {
     url:

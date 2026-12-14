@@ -1,7 +1,7 @@
 // Factory's own tables, in the `factory` Postgres schema. Kernel tables live in the `kernel`
 // schema; db.ts hands one drizzle client both.
 
-import { teams, users } from '@nrvo/kernel';
+import { teams, users } from '@nrvo/kernel-pg';
 import { sql } from 'drizzle-orm';
 import {
   boolean,

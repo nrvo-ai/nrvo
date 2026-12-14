@@ -11,7 +11,7 @@ skill's folder and follow it instead of the tour.
 
 Otherwise walk them through the tour one step at a time: show real code, and check they are with
 you before moving on. Work in their Nrvo checkout (the root has `ARCHITECTURE.md`,
-`packages/kernel` and `apps/autologger`). If they have none, ask where it is or clone it:
+`packages/kernel-pg` and `apps/autologger`). If they have none, ask where it is or clone it:
 `git clone https://github.com/nrvo-ai/nrvo.git`.
 
 ## 1. The platform
@@ -26,8 +26,8 @@ undoable.
 
 | Path                                                      | Role                                                                                                                                                         |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `packages/kernel`                                         | Ops registry, Ctx, errors, change log + undo, scopes, realtime bus, jobs. Knows no app nouns                                                                 |
-| `packages/host`                                           | The web host every app serves: sign-in, tokens, OAuth, MCP, `POST /api/rpc/:op`                                                                              |
+| `packages/kernel-pg`                                      | Ops registry, Ctx, errors, change log + undo, scopes, realtime bus, jobs. Knows no app nouns                                                                 |
+| `packages/host-node`                                      | The web host every app serves: sign-in, tokens, OAuth, MCP, `POST /api/rpc/:op`                                                                              |
 | `packages/knowledge`, `transcripts`, `media`, `documents` | Modules: own tables and ops; reach an app's data only through that app's host file                                                                           |
 | `packages/ui`                                             | Design system and views shared by the apps' web front ends                                                                                                   |
 | `apps/autologger`                                         | AutoLogger, the main app: `contract` (Zod schemas, the API definition), `server`, `web`, `companion`, `importer`, its own docs, `compose.yaml`, `Dockerfile` |
@@ -54,8 +54,8 @@ Trace AutoLogger's `events.create`:
 1. `apps/autologger/contract/src/ops.ts` — its input schema in `opInputs`.
 2. `apps/autologger/server/src/ops/events.ts` — `defineOp`: `requireSession` first, `insertEvent` (records
    the change with `ctx.record`), `publishEvents` (`ctx.publish`, delivered after commit).
-3. `packages/host/src/rpc.ts` — `POST /api/rpc/:op`, mounted in `apps/autologger/server/src/http/app.ts`.
-4. `packages/host/src/mcp.ts` + `apps/autologger/server/src/mcp/server.ts` — the same op as the
+3. `packages/host-node/src/rpc.ts` — `POST /api/rpc/:op`, mounted in `apps/autologger/server/src/http/app.ts`.
+4. `packages/host-node/src/mcp.ts` + `apps/autologger/server/src/mcp/server.ts` — the same op as the
    `events_create` MCP tool; description and JSON Schema come from the op.
 5. `apps/autologger/web/src/api/rpc.ts` (typed `rpc()`) and `apps/autologger/web/src/api/live.ts` (session socket).
 

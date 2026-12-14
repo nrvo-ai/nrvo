@@ -14,7 +14,7 @@ import {
   notFound,
   type OpWatch,
   unavailable,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import {
   deleteObject,
   finishUpload,
@@ -22,7 +22,7 @@ import {
   presignPlayback,
   presignUploadTarget,
   requireStorage,
-} from '@nrvo/kernel/storage';
+} from '@nrvo/kernel-pg/storage';
 import {
   type ClipSource,
   compilationKeyFor,

@@ -3,8 +3,8 @@
 // logged, and never part of an error message (errors carry status codes, not response bodies).
 
 import { readFileSync } from 'node:fs';
-import { appJwt } from '@nrvo/host';
-import { badRequest, unavailable } from '@nrvo/kernel';
+import { appJwt } from '@nrvo/host-node';
+import { badRequest, unavailable } from '@nrvo/kernel-pg';
 import { env, githubConfigured } from '../env.ts';
 
 export interface PullSnapshot {

@@ -1,6 +1,6 @@
 // Recording (audio segment) helpers for the variant's ops and jobs.
 
-import { type DbOrTx, jobs } from '@nrvo/kernel';
+import { type DbOrTx, jobs } from '@nrvo/kernel-pg';
 import { and, eq, sql } from 'drizzle-orm';
 import { audioSegments } from './schema.ts';
 

@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { jobs } from '@nrvo/kernel';
+import { jobs } from '@nrvo/kernel-pg';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../app.ts';

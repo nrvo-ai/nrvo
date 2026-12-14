@@ -1,7 +1,7 @@
 // Show- and team-wide transcript.find: which sources' turns are searched, and the per-source
 // groups of the result with the titles the host gives them.
 
-import type { ScopeCtx } from '@nrvo/kernel';
+import type { ScopeCtx } from '@nrvo/kernel-pg';
 import { inArray, type SQL, sql } from 'drizzle-orm';
 import { transcriptsHost as host } from './config.ts';
 import { transcriptTurns as ts } from './schema.ts';

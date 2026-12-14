@@ -1,4 +1,4 @@
-// @nrvo/kernel: what every module and variant builds on — identity and teams, the ops
+// @nrvo/kernel-pg: what every module and variant builds on — identity and teams, the ops
 // registry, scopes and authorization hooks, the change log, realtime, jobs and embeddings.
 // It knows no product nouns (shows, sessions, courses): variants register those.
 

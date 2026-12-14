@@ -1,7 +1,7 @@
 // What the web board reads: each card's lead, pull request and waiting messages, and the team's
 // orchestrator status, against real Postgres.
 
-import { changes, newId, sha256 } from '@nrvo/kernel';
+import { changes, newId, sha256 } from '@nrvo/kernel-pg';
 import { and, desc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';

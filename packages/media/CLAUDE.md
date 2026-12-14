@@ -39,7 +39,7 @@ src/waveform.ts    ffmpeg peaks;  src/comments.ts  comment parsing and hotspots
 src/compilations.ts  clip resolution (via host.sourceVideos) and the ffmpeg builder
 ```
 
-Storage itself is kernel infrastructure (`@nrvo/kernel/storage`, configured by the
+Storage itself is kernel infrastructure (`@nrvo/kernel-pg/storage`, configured by the
 variant): media decides only where its objects go (`keys.ts`). The package registers no ops: the
 media, comments and compilations ops and the worker jobs live in AutoLogger
 (`apps/autologger/server/src/ops/{media,comments,compilations}.ts`, `worker/handlers.ts`) because each one
@@ -47,7 +47,7 @@ also creates sessions, events or jobs, or ranks across sessions and shows. See "
 
 ## Rules
 
-- **Import only `@nrvo/kernel` (and `/storage`), your own files and libraries.** Never
+- **Import only `@nrvo/kernel-pg` (and `/storage`), your own files and libraries.** Never
   `apps/*`, `@autologger/contract`, `@nrvo/transcripts` or `@nrvo/knowledge` (Biome
   enforces it). Other modules hear about media through the variant (`recordingsDeleted`).
 - **Delete recordings with `deleteRecordings`** so the variant can clean up what other modules
@@ -71,7 +71,7 @@ also creates sessions, events or jobs, or ranks across sessions and shows. See "
   `TEST_DATABASE_URL` (a feature lead's stack provides `test_database_url`):
   `npm test -w @autologger/server`. Study mounts the module too (`recordings.test.ts`):
   `npm test -w @nrvo/study-server`; both web apps import its contract types
-  (`npm test -w @autologger/web`, `npm test -w @nrvo/study-web`). Tests mock storage with `vi.mock('@nrvo/kernel/storage')` and yt-dlp
+  (`npm test -w @autologger/web`, `npm test -w @nrvo/study-web`). Tests mock storage with `vi.mock('@nrvo/kernel-pg/storage')` and yt-dlp
   with `vi.mock('../../../../../packages/media/src/youtube.ts')` (from
   `apps/autologger/server/src/test`). Never download from YouTube in
   tests.

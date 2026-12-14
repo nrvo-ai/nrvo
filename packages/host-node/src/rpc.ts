@@ -1,7 +1,7 @@
 // The RPC endpoint every variant serves: POST /api/rpc/:op, plus resolving the caller from the
 // session cookie (browsers) or a bearer token (agents).
 
-import { type Actor, executeOp, HTTP_STATUS, type OpName, toRpcError } from '@nrvo/kernel';
+import { type Actor, executeOp, HTTP_STATUS, type OpName, toRpcError } from '@nrvo/kernel-pg';
 import type { Context, Hono, Next } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { actorFromSessionToken, sessionCookie } from './auth.ts';

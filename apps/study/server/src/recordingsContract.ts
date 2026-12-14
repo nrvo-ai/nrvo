@@ -2,7 +2,7 @@
 // transcripts module's definitions, so their inputs are the module's with `recordingId` (and, for
 // find, `spaceId`) in place of AutoLogger's `sessionId` / `showId`.
 
-import type { UploadTarget } from '@nrvo/kernel/contract';
+import type { UploadTarget } from '@nrvo/kernel-pg/contract';
 import {
   KeyTermList,
   type TranscriptCompactOpOutputs,

@@ -1,7 +1,7 @@
 // Installations and repos, the web half: an admin starts the GitHub App install for a team (the
 // claim itself completes in github/setup.ts) and the team's members see what is connected.
 
-import { defineOp, newSecret, unavailable } from '@nrvo/kernel';
+import { defineOp, newSecret, unavailable } from '@nrvo/kernel-pg';
 import { eq } from 'drizzle-orm';
 import { env } from '../env.ts';
 import { installations, installStates, repos } from '../schema.ts';

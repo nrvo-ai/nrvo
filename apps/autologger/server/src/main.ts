@@ -1,6 +1,6 @@
 import type { Server } from 'node:http';
 import { serve } from '@hono/node-server';
-import { attachWebSockets } from '@nrvo/host/ws';
+import { attachWebSockets } from '@nrvo/host-node/ws';
 import { backfillWikiLinks } from '@nrvo/knowledge';
 import { listenForRemote } from './core/bus.ts';
 import { db } from './db/client.ts';

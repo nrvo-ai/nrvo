@@ -6,7 +6,7 @@ import type {
   SessionServerMessage,
   ShowAccess,
 } from '@autologger/contract';
-import { heartbeat, registerWs } from '@nrvo/host/ws';
+import { heartbeat, registerWs } from '@nrvo/host-node/ws';
 import { canReadSession, sessionAccess } from '../core/authz.ts';
 import { subscribe } from '../core/bus.ts';
 import { actorFromSessionToken, sessionTokenFromCookieHeader } from '../http/auth.ts';

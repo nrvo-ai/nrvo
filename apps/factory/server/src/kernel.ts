@@ -1,7 +1,7 @@
 // Factory as a kernel variant: its types (op inputs and outputs, database, change entities, job
 // kinds) and the hooks it gives the kernel at startup. Mirrors apps/study/server/src/kernel.ts.
 
-import { configureKernel } from '@nrvo/kernel';
+import { configureKernel } from '@nrvo/kernel-pg';
 import type { Sql } from 'postgres';
 import {
   type FactoryCompactOpOutputs,
@@ -19,7 +19,7 @@ export type ChangeEntity = 'card' | 'orchestrator' | 'lead' | 'message' | 'insta
 /** Realtime messages: the web app refetches on these. */
 export type FactoryBusMessage = { type: 'invalidate'; entity: string; id?: string };
 
-declare module '@nrvo/kernel' {
+declare module '@nrvo/kernel-pg' {
   interface Names {
     changeEntity: ChangeEntity;
     jobKind: JobKind;

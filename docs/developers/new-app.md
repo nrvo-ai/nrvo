@@ -2,7 +2,7 @@
 
 For a new product on the platform (a variant like Study). A feature inside an existing app: the
 app's `CLAUDE.md`, [recipes/add-op.md](recipes/add-op.md) and
-[recipes/web-feature.md](recipes/web-feature.md). A new shared module: `packages/kernel/CLAUDE.md`
+[recipes/web-feature.md](recipes/web-feature.md). A new shared module: `packages/kernel-pg/CLAUDE.md`
 and the module `CLAUDE.md` files. Running an app locally: the `nrvo-dev:stack` skill.
 
 An **app** (a variant) is one product on the platform: its own domain words, database, users,

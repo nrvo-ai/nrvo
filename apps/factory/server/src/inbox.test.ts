@@ -1,6 +1,6 @@
 // The long-poll inbox and the hold queue against real Postgres.
 
-import { changes, newId, sha256, teamMembers } from '@nrvo/kernel';
+import { changes, newId, sha256, teamMembers } from '@nrvo/kernel-pg';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, sqlClient } from './db.ts';

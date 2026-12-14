@@ -158,15 +158,15 @@ docs/  biome.json  package.json
 
 ### Data and storage mapping
 
-| Today | On open-compute |
-| --- | --- |
-| Postgres schemas per module | Tables in the owning Durable Object's SQLite |
-| Kernel identity (users, teams, sign-in, OAuth tokens) | One `AccountObject` Durable Object (SQLite) per app Worker, plus an index of sessions/spaces/shows and who may see them. *(Changed while planning: D1 has no interactive transactions, so sign-up, invites and token writes could not commit atomically there.)* |
-| `kernel.changes` | In each Durable Object, same storage transaction as the change |
-| `kernel.jobs` | Workflows for multi-step jobs (Factory GitHub events and PR checks, AutoLogger import → transcribe); Queues only for simple fan-out (graph sync) |
-| `LISTEN/NOTIFY` + `ws`; long-poll `watch` | WebSockets (hibernation) on the owning object; long-polls wait there |
-| S3 / presigned URLs | R2 through Worker routes issuing short-lived signed URLs |
-| pgvector + `EMBED_URL` (Qwen3-Embedding-4B, 2560 dims) | Vectorize, 1024 dims; the embedding endpoint serves **Qwen3-Embedding-0.6B** (user's choice: fits the 1536 limit; no re-indexing, data starts empty). The skill catalog uses the same model |
+| Today                                                  | On open-compute                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Postgres schemas per module                            | Tables in the owning Durable Object's SQLite                                                                                                                                                                                                                     |
+| Kernel identity (users, teams, sign-in, OAuth tokens)  | One `AccountObject` Durable Object (SQLite) per app Worker, plus an index of sessions/spaces/shows and who may see them. _(Changed while planning: D1 has no interactive transactions, so sign-up, invites and token writes could not commit atomically there.)_ |
+| `kernel.changes`                                       | In each Durable Object, same storage transaction as the change                                                                                                                                                                                                   |
+| `kernel.jobs`                                          | Workflows for multi-step jobs (Factory GitHub events and PR checks, AutoLogger import → transcribe); Queues only for simple fan-out (graph sync)                                                                                                                 |
+| `LISTEN/NOTIFY` + `ws`; long-poll `watch`              | WebSockets (hibernation) on the owning object; long-polls wait there                                                                                                                                                                                             |
+| S3 / presigned URLs                                    | R2 through Worker routes issuing short-lived signed URLs                                                                                                                                                                                                         |
+| pgvector + `EMBED_URL` (Qwen3-Embedding-4B, 2560 dims) | Vectorize, 1024 dims; the embedding endpoint serves **Qwen3-Embedding-0.6B** (user's choice: fits the 1536 limit; no re-indexing, data starts empty). The skill catalog uses the same model                                                                      |
 
 Cross-object writes (account index, show summaries) use an outbox retried until applied: every change
 is recorded; cross-object state is eventually consistent.

@@ -1,7 +1,7 @@
 // Shared test helpers: sign-up, op calls, error codes and a clean database.
 
-import { upsertUser } from '@nrvo/host';
-import { type Actor, executeOp, type Surface } from '@nrvo/kernel';
+import { upsertUser } from '@nrvo/host-node';
+import { type Actor, executeOp, type Surface } from '@nrvo/kernel-pg';
 import { sql } from 'drizzle-orm';
 import postgres from 'postgres';
 import { db } from '../db.ts';

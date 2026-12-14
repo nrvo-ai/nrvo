@@ -14,7 +14,7 @@ import {
   scopeTopic,
   snapshot,
   type Topic,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, eq, inArray, ne, notExists, notInArray, or, sql } from 'drizzle-orm';
 import { type Db, db, type Tx } from '../db.ts';
 import { env } from '../env.ts';

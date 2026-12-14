@@ -17,7 +17,7 @@ Every content write agents can make is recorded with `ctx.record` and undone thr
      transcripts module's (`transcript_edit`, `session_speaker`, `transcript_segment`,
      `speaker_voiceprint`, `stt_run`), with an `afterRevert` that rebuilds the transcript.
 
-   Options (`ChangeEntityDef` in `packages/kernel/src/changes.ts`):
+   Options (`ChangeEntityDef` in `packages/kernel-pg/src/changes.ts`):
    - `softDelete`, `reindex` (rebuild derived rows after restore);
    - `fields` (+ `fieldsMovedMessage`): an update snapshots only these columns, or some of them
      (shows.update snapshots just the settings it changed); undo writes back the ones in the
@@ -33,7 +33,7 @@ Every content write agents can make is recorded with `ctx.record` and undone thr
 
 Your own `TEST_DATABASE_URL` (a feature lead's stack provides `test_database_url`):
 
-- `npm test -w @nrvo/kernel`
+- `npm test -w @nrvo/kernel-pg`
 - `npm test -w @autologger/server` and/or `npm test -w @nrvo/study-server`, for every app that
   registers the entity (a module's entity is registered by both apps that mount it)
 - `npm run typecheck` and `npm run lint`

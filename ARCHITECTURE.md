@@ -26,7 +26,7 @@ split into kernel, modules and apps is [docs/developers/platform-modules.md](doc
 | DB                 | Plain Postgres 17+ with pgvector, Drizzle ORM + drizzle-kit migrations. Authorization lives in the ops layer (no RLS)              |
 | Auth (humans)      | Google OAuth, DB-backed session cookie; an instance superadmin approves new sign-ups. `DEV_LOGIN=1` enables a dev-only email login |
 | Auth (agents)      | OAuth 2.1 authorization server (DCR + PKCE + refresh) **and** personal access tokens. Both act as the user                         |
-| Storage            | S3-compatible object storage via presigned URLs (`@nrvo/kernel/storage`)                                                           |
+| Storage            | S3-compatible object storage via presigned URLs (`@nrvo/kernel-pg/storage`)                                                        |
 | Jobs               | Postgres `kernel.jobs` table, `FOR UPDATE SKIP LOCKED`; each app runs its own worker process                                       |
 | Realtime           | In-process bus + Postgres `LISTEN/NOTIFY`, so worker writes reach WebSocket clients                                                |
 | Search by meaning  | Optional: an OpenAI-compatible embeddings endpoint (`EMBED_URL`); vectors in pgvector (`kernel.text_vectors`)                      |
@@ -35,16 +35,16 @@ split into kernel, modules and apps is [docs/developers/platform-modules.md](doc
 ## Layout
 
 ```
-packages/kernel       what every module and app builds on: the ops registry (defineOp, executeOp,
+packages/kernel-pg       what every module and app builds on: the ops registry (defineOp, executeOp,
                       Ctx, Actor), errors, ids, the change-log writer and undo registry, scope
                       kinds and requireScope, the realtime bus, the job queue, the embedding
                       client, the migration runner, object storage, and the kernel tables (users,
                       teams and membership, sign-in and OAuth tokens, changes, jobs, workers, text_vectors) in
                       the `kernel` schema.
                       Knows no app nouns; imports nothing from apps/*
-packages/host         the web host every app serves: sign-in, session cookies, personal access
+packages/host-node         the web host every app serves: sign-in, session cookies, personal access
                       tokens, the OAuth 2.1 server, POST /mcp (one tool per op), POST /api/rpc/:op,
-                      WebSocket routing (@nrvo/host/ws), security headers, serving the built web app
+                      WebSocket routing (@nrvo/host-node/ws), security headers, serving the built web app
 packages/ui           browser code every app's web app shares: primitives, the theme
                       (@nrvo/ui/styles.css), patterns, the feed table, wiki and transcript views.
                       Apps plug in links and URLs through UiProvider; imports no app
@@ -69,7 +69,7 @@ apps/stt/             speech-to-text service (Python, GPU; own image and CI job)
 plugins/              Claude Code plugins: autologger, study, nrvo-dev (docs/developers/plugins.md)
 ```
 
-Dependencies point one way: apps → modules → kernel. `packages/host` and `packages/ui` depend on
+Dependencies point one way: apps → modules → kernel. `packages/host-node` and `packages/ui` depend on
 the kernel and module contracts only. Biome's `noRestrictedImports` rules in `biome.json` enforce
 it: the kernel, host, ui and modules never import an app (its paths or its packages), apps never
 import each other, and a module never imports another module (the app links them through their
@@ -160,7 +160,7 @@ migrations. Generated migrations are never edited.
 ## Modules and hosts
 
 A module is a package with its schema, ops (or builders the app turns into ops), contract and
-`CLAUDE.md`. It imports only `@nrvo/kernel` and asks its **host** for everything else: which
+`CLAUDE.md`. It imports only `@nrvo/kernel-pg` and asks its **host** for everything else: which
 sessions or recordings exist, who may read them, where files go, what to tell the realtime bus.
 The app implements the host (AutoLogger: `apps/autologger/server/src/knowledge.ts`,
 `transcripts.ts`, `media.ts`; Study: `apps/study/server/src/hosts.ts`, `recordings.ts`). Modules are
@@ -170,7 +170,7 @@ its own service later without a redesign.
 ## How an app plugs in
 
 1. **Types:** augment the kernel's `Register` (op inputs and outputs, db, bus messages) and
-   `Names` (change entities, job kinds) with `declare module '@nrvo/kernel'`
+   `Names` (change entities, job kinds) with `declare module '@nrvo/kernel-pg'`
    (`apps/<app>/server/src/kernel.ts`).
 2. **Runtime:** `configureKernel({ db, sqlClient, opInputs, … })` once the db client exists
    (`inputAliases` lets callers use the app's own name for a module's input field: Study's

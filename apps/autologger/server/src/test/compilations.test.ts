@@ -13,8 +13,8 @@ vi.hoisted(() => {
   process.env.S3_ENDPOINT = 'http://127.0.0.1:9';
 });
 const stored = vi.hoisted(() => ({ puts: [] as string[], deletes: [] as string[] }));
-vi.mock('@nrvo/kernel/storage', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nrvo/kernel/storage')>()),
+vi.mock('@nrvo/kernel-pg/storage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nrvo/kernel-pg/storage')>()),
   putObjectFromFile: async (key: string) => {
     stored.puts.push(key);
     return 4321;
@@ -26,10 +26,10 @@ vi.mock('@nrvo/kernel/storage', async (importOriginal) => ({
 
 const { db, schema } = await import('../db/client.ts');
 const { env } = await import('../env.ts');
-const { newId } = await import('@nrvo/kernel');
+const { newId } = await import('@nrvo/kernel-pg');
 const { publish } = await import('../core/bus.ts');
 const { compilationMessage } = await import('@nrvo/media');
-const { claimJob, failJob } = await import('@nrvo/kernel');
+const { claimJob, failJob } = await import('@nrvo/kernel-pg');
 const { handlers } = await import('../worker/handlers.ts');
 const { asAgent, call, failsWith, makeUser, resetDb, setupDb, studio } = await import(
   './harness.ts'

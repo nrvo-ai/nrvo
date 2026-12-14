@@ -18,8 +18,8 @@ const stored = vi.hoisted(() => ({
   heads: new Map<string, number>(),
   deletes: [] as string[],
 }));
-vi.mock('@nrvo/kernel/storage', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nrvo/kernel/storage')>()),
+vi.mock('@nrvo/kernel-pg/storage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nrvo/kernel-pg/storage')>()),
   presignUploadTarget: async (key: string, contentType: string) => ({
     uploadUrl: `http://upload.invalid/${key}`,
     headers: { 'Content-Type': contentType },

@@ -1,7 +1,7 @@
-# @nrvo/kernel — working notes for agents
+# @nrvo/kernel-pg — working notes for agents
 
 What every module (media, transcripts, knowledge, documents), the shared web host
-(`packages/host`) and every app (AutoLogger, Study) builds on. Design: `docs/developers/platform-modules.md`.
+(`packages/host-node`) and every app (AutoLogger, Study) builds on. Design: `docs/developers/platform-modules.md`.
 
 ## Recipes
 
@@ -29,7 +29,7 @@ itself, it exports its definitions (`transcriptChangeEntities`, `documentChangeE
   writer and undo registry (`registerChangeEntity`, `revertChange`), scopes and authorization
   hooks (`registerScopeKind`, `requireScope`), the realtime bus (`publish`, `subscribe`,
   `scopeTopic`), the job queue (`claimJob` and friends, `useClaimPolicy`), the embedding client
-  (`embed`), the migration runner (`@nrvo/kernel/migrate`: `runMigrationsLocked`,
+  (`embed`), the migration runner (`@nrvo/kernel-pg/migrate`: `runMigrationsLocked`,
   `pendingMigrations`, `waitForMigrations`; the variant passes its folder and lock key), and the kernel tables in the `kernel` Postgres schema (`src/schema.ts`).
 - **Isn't:** anything that names a product noun (show, session, course, wiki). Those live in
   modules and variants and reach the kernel through hooks. If you need one here, add a hook.
@@ -39,7 +39,7 @@ itself, it exports its definitions (`transcriptChangeEntities`, `documentChangeE
 ## How a variant plugs in
 
 - **Types:** augment `Register` (op inputs/outputs, db, bus messages, device) and `Names`
-  (change entities, job kinds) with `declare module '@nrvo/kernel'`. Example:
+  (change entities, job kinds) with `declare module '@nrvo/kernel-pg'`. Example:
   `apps/autologger/server/src/kernel.ts`. `Names` is separate because the kernel tables' types use it and
   `Register.db` uses the tables; folding it into Register makes the types circular.
 - **Runtime:** `configureKernel({ db, sqlClient, opInputs, inputAliases, changeHint,
@@ -50,7 +50,7 @@ itself, it exports its definitions (`transcriptChangeEntities`, `documentChangeE
 ## Rules
 
 - **Import nothing from `apps/*`, `@autologger/contract` or other variants.** Biome
-  `noRestrictedImports` enforces it for `packages/kernel/**`.
+  `noRestrictedImports` enforces it for `packages/kernel-pg/**`.
 - **Process-ready:** everything a variant gives the kernel is a plain function or value; ops are
   JSON in and out. Don't let kernel code depend on a module's tables.
 - **Foreign keys point down only:** module tables may reference kernel tables; kernel tables
@@ -64,6 +64,6 @@ itself, it exports its definitions (`transcriptChangeEntities`, `documentChangeE
 
 ## Testing
 
-- `npm test -w @nrvo/kernel`: kernel hooks against a fake host (no database). Add a test
+- `npm test -w @nrvo/kernel-pg`: kernel hooks against a fake host (no database). Add a test
   here when you add a hook.
 - The variant's ops tests (`apps/autologger/server/src/test`) exercise the kernel against real Postgres.

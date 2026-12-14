@@ -1,7 +1,7 @@
 // Claiming a GitHub App installation: the start op, the setup redirect and the checks between.
 
-import { createAuthSession } from '@nrvo/host';
-import { badRequest, changes, teamMembers, unavailable } from '@nrvo/kernel';
+import { createAuthSession } from '@nrvo/host-node';
+import { badRequest, changes, teamMembers, unavailable } from '@nrvo/kernel-pg';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, sqlClient } from './db.ts';

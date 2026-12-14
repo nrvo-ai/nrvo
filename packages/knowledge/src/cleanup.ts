@@ -1,7 +1,7 @@
 // What the variant calls when it deletes spaces or sources, in the same transaction: the
 // cascades the module's tables no longer get from foreign keys (they point down only).
 
-import type { DbOrTx } from '@nrvo/kernel';
+import type { DbOrTx } from '@nrvo/kernel-pg';
 import { inArray } from 'drizzle-orm';
 import { wikiPages } from './schema.ts';
 

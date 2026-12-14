@@ -33,7 +33,7 @@ not any one module.
 ## Module map
 
 ```
-packages/kernel        identity, tenancy (teams), generic scopes + authz hooks, ops registry,
+packages/kernel-pg        identity, tenancy (teams), generic scopes + authz hooks, ops registry,
                        change log + undo, realtime bus, jobs queue, ids, errors, MCP/RPC surfaces
 packages/media         recordings (sources): upload, YouTube/playlists, S3, waveform,
                        comments, compilations; talks to nothing but kernel
@@ -54,7 +54,7 @@ apps/autologger        the AutoLogger variant (server, web, contract, companion,
                        shows, sessions, events, categories/hotkeys, transport, topics,
                        dashboards, Companion; wires modules together; owns cross-module
                        features (search, moments)
-packages/host          the shell every app shares: sign-in, OAuth, tokens, MCP, RPC and
+packages/host-node          the shell every app shares: sign-in, OAuth, tokens, MCP, RPC and
                        WebSocket transport, web serving; knows no module
 apps/study             the Study variant (server, web, scripts): research wikis from trusted
                        documents and recordings, exported as Claude Code skills (study-variant.md)
@@ -212,7 +212,7 @@ the same providers into its own "find in lectures" without AutoLogger's events.
 
 ## Migration plan
 
-1. **Kernel** (`packages/kernel`): move `core/*`, ids, errors, jobs runner, change log, bus,
+1. **Kernel** (`packages/kernel-pg`): move `core/*`, ids, errors, jobs runner, change log, bus,
    MCP/RPC dispatch. Generalize authz to scopes with AutoLogger's show/session resolver
    registered by `apps/autologger/server`; `changes.entity` becomes text with module-registered revert
    handlers; bus topics become scope topics (the WebSocket wire format stays). Wide but
@@ -244,7 +244,7 @@ Each step is its own PR; tests pass at every step; MCP tool names unchanged thro
 
 ## Step 1 as built (kernel)
 
-`packages/kernel` exists; `apps/autologger/server` is the AutoLogger variant on top of it. What differs
+`packages/kernel-pg` exists; `apps/autologger/server` is the AutoLogger variant on top of it. What differs
 from the plan above, and why:
 
 - **Types come through declaration merging.** A variant augments `Register` (op inputs and
@@ -443,11 +443,11 @@ its host. What differs from the plan above, and why:
 `packages/media` holds recordings, YouTube download and sign-in, comments and compilations;
 `apps/autologger/server/src/media.ts` is AutoLogger as its host. What differs from the plan above, and why:
 
-- **Object storage moved to the kernel** (`@nrvo/kernel/storage`: the S3 client, presign,
+- **Object storage moved to the kernel** (`@nrvo/kernel-pg/storage`: the S3 client, presign,
   multipart, get/put/delete/list, `configureStorage`). Every module stores objects (media
   recordings, transcript run blobs, wiki body uploads), so storage is infrastructure like jobs
   and embeddings, not media's. A separate entry point keeps it out of the kernel root and gives
-  tests one specifier to mock (`vi.mock('@nrvo/kernel/storage')`). **Key layout** stays with
+  tests one specifier to mock (`vi.mock('@nrvo/kernel-pg/storage')`). **Key layout** stays with
   its owners: media's `keys.ts` (`recordingKeyFor`, `peaksKeyFor`, `compilationKeyFor`) and
   AutoLogger's `storageKeys.ts` (the `sessions/<id>/` and `shows/<id>/` prefixes its deletes and
   the sweep remove, wiki upload keys). Stored keys did not change. `UploadPart`/`UploadTarget`
@@ -520,7 +520,7 @@ A research or Student variant wants papers and posts beside recordings. As a sib
 
 - **Its own tables and key layout**: documents (URL, title, authors, published date, license,
   fetched content hash), their text in sections with character offsets, and the stored original
-  (PDF/HTML) under the variant's source prefix through `@nrvo/kernel/storage`.
+  (PDF/HTML) under the variant's source prefix through `@nrvo/kernel-pg/storage`.
 - **From the host**: the same three shapes as media — which space and team a source belongs to,
   access via kernel scopes, and a "documents deleted" hook the variant forwards.
 - **Knowledge citations** need a second citation kind: today a citation is a time range of a

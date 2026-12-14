@@ -19,14 +19,14 @@ config (`scopes` in `configureKnowledge`), never from the module registering the
 2. Ops authorize with `requireScope(ctx, { kind: 'course', id }, 'write')`, or the app's wrapper
    (AutoLogger `requireShow` / `requireSession` / `requireTeamRole`; Study `requireSpace`).
 3. Test the kind through the app's ops tests. Touch the fake host in
-   `packages/kernel/src/kernel.test.ts` only if the kernel's own behaviour changed.
+   `packages/kernel-pg/src/kernel.test.ts` only if the kernel's own behaviour changed.
 
 ## Verify
 
 Your own `TEST_DATABASE_URL` (a feature lead's stack provides `test_database_url`) for the app
 suites:
 
-- `npm test -w @nrvo/kernel`
+- `npm test -w @nrvo/kernel-pg`
 - `npm test -w @autologger/server` when AutoLogger registers the kind
 - `npm test -w @nrvo/study-server` when Study registers it
 - `npm run typecheck` and `npm run lint` (Biome enforces the kernel's import rules)

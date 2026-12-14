@@ -3,7 +3,7 @@
 // entities, relations and citation "moments" (clip-ready source ranges tagged with the entities
 // they are about). Nothing here is stored. The variant's moment search builds on loadKnowledge.
 
-import { type Ctx, notFound, teams } from '@nrvo/kernel';
+import { type Ctx, notFound, teams } from '@nrvo/kernel-pg';
 import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { knowledgeHost } from './config.ts';
 import {

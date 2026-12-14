@@ -5,8 +5,8 @@
 // them. Idempotent: every row has a fixed id and is inserted only when missing.
 
 import { parseArgs } from 'node:util';
-import { upsertUser } from '@nrvo/host';
-import { newId, sha256, teamMembers, teams } from '@nrvo/kernel';
+import { upsertUser } from '@nrvo/host-node';
+import { newId, sha256, teamMembers, teams } from '@nrvo/kernel-pg';
 import { and, eq } from 'drizzle-orm';
 import { createApp } from './app.ts';
 import { db, sqlClient } from './db.ts';

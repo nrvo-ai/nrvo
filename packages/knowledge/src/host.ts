@@ -7,7 +7,7 @@
 // too), a *source* is a recording pages cite by time range (AutoLogger: a session). Field names
 // keep AutoLogger's (`showId`, `sessionId`) where they mirror stored columns.
 
-import type { DbOrTx, ScopeCtx } from '@nrvo/kernel';
+import type { DbOrTx, ScopeCtx } from '@nrvo/kernel-pg';
 import type { Moment } from './contract/types.ts';
 
 /** A source pages can cite (AutoLogger: a session). */

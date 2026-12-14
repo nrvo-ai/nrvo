@@ -37,10 +37,12 @@
 ### Task 1: Freeze the Postgres platform as `kernel-pg` and `host-node`
 
 **Files:**
+
 - Move: `packages/kernel/` → `packages/kernel-pg/` (package `@nrvo/kernel-pg`), `packages/host/` → `packages/host-node/` (package `@nrvo/host-node`)
 - Modify: every import of `@nrvo/kernel` / `@nrvo/host` and every `declare module '@nrvo/kernel'` in `apps/autologger`, `apps/study`, `apps/factory`, `packages/{knowledge,transcripts,media,documents,ui}`; their `package.json` dependencies; `biome.json` restricted-import names; `package-lock.json` (via `npm install`)
 
 **Interfaces:**
+
 - Produces: `@nrvo/kernel-pg`, `@nrvo/host-node`: the current platform, unchanged in behaviour. The names `@nrvo/kernel` and `@nrvo/host` are free for Tasks 2–5.
 
 - [ ] **Step 1: Move the packages and rewrite the names** (`git mv`, then replace `@nrvo/kernel` → `@nrvo/kernel-pg` and `@nrvo/host` → `@nrvo/host-node` including subpath imports such as `@nrvo/kernel/contract` and `@nrvo/host/ws`).
@@ -56,12 +58,14 @@ Expected: all pass, the same test count as before the move.
 ### Task 2: Workers toolchain and the new kernel's base
 
 **Files:**
+
 - Create: `packages/kernel/package.json` (`@nrvo/kernel`, exports `.` and `./contract`), `packages/kernel/tsconfig.json`, `packages/kernel/vitest.config.ts`
 - Create: `packages/kernel/src/{ids,errors,contract,register,index}.ts` — `ids`, `errors`, `contract` copied from `kernel-pg`; `register.ts` with SQLite types
 - Create: `packages/kernel/test/env.d.ts`, `packages/kernel/test/worker.ts` (test-only Worker exporting a `TestObject` Durable Object)
 - Test: `packages/kernel/test/base.test.ts`
 
 **Interfaces:**
+
 - Produces: `newId(prefix, length?)`, `newSecret(prefix)`, `sha256(value)`, `AppError`, `badRequest/notFound/forbidden/conflict/unavailable`, `Via`, `issuePath` (same signatures as `kernel-pg`); `type Db = DrizzleSqliteDODatabase<Record<string, unknown>>` (overridable through `Register['db']`), `Tx`, `OpInputs`, `OpName`, `OpParsed`, `OpResult`, `Names`, `ChangeEntity`, `BusMessage` (as in `kernel-pg/src/register.ts`, Db/Tx swapped).
 - Test setup every later package copies: `vitest.config.ts` uses `defineWorkersConfig` with `poolOptions.workers.miniflare` (`compatibilityDate`, `compatibilityFlags: ['nodejs_compat']`, `durableObjects`, `workflows` as needed) and `main` pointing at the package's test Worker; no wrangler file.
 
@@ -76,11 +80,13 @@ Expected: all pass, the same test count as before the move.
 ### Task 3: Ops registry, change log and scopes on Durable Object SQLite
 
 **Files:**
+
 - Create: `packages/kernel/src/op.ts` (port of `kernel-pg/src/op.ts`), `packages/kernel/src/schema.ts` (`changes` table only, `sqliteTable`), `packages/kernel/src/scopes.ts`, `packages/kernel/src/bus.ts`
 - Modify: `packages/kernel/test/worker.ts` (TestObject registers two test ops and a scope kind)
 - Test: `packages/kernel/test/op.test.ts` (port of `kernel-pg/src/kernel.test.ts` plus the cases below)
 
 **Interfaces:**
+
 - Consumes: Task 2 exports.
 - Produces:
   - `interface OpEnv { db: Db; storage: DurableObjectStorage; bus: Bus; role?: TeamRole | null }` — what the hosting object passes in.
@@ -106,10 +112,12 @@ Expected: all pass, the same test count as before the move.
 ### Task 4: Revert and scoped ids
 
 **Files:**
+
 - Create: `packages/kernel/src/changes.ts` (port of `kernel-pg/src/changes.ts` to `SQLiteTable`), `packages/kernel/src/home.ts`
 - Test: `packages/kernel/test/changes.test.ts`, `packages/kernel/test/home.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `registerChangeEntity`, `changeEntity`, `revive`, `pickFields`, `revertChange`, `recordRevert`, `ChangeRow` — `kernel-pg` signatures with `SQLiteTable` in place of `PgTable`.
   - `newScopedId(prefix: string, home: ObjectRef): string` → `${prefix}_${home.kind}.${home.id}.${random14}`; `homeOfId(id: string): ObjectRef | null` (null for unscoped ids).
@@ -124,6 +132,7 @@ Expected: all pass, the same test count as before the move.
 ### Task 5: Host on Workers: account object, auth, router, MCP and RPC
 
 **Files:**
+
 - Create: `packages/host/package.json` (`@nrvo/host`), `packages/host/vitest.config.ts`
 - Create: `packages/host/src/schema.ts` — identity tables as `sqliteTable` (users, auth_sessions, teams, team_members, team_invites, oauth_clients, oauth_requests, oauth_codes, api_tokens), columns as in `kernel-pg/src/schema.ts`
 - Create (ported from `host-node`, global `db` replaced by the object's): `src/{auth,cookies,tokens,oauth,oauth-core,coerce,config,mcpConfig,github}.ts`
@@ -132,6 +141,7 @@ Expected: all pass, the same test count as before the move.
 - Test: ported `coerce`, `cookies`, `oauth-core`, `github` tests; new `test/router.test.ts`, `test/auth.test.ts`
 
 **Interfaces:**
+
 - Consumes: Tasks 3–4.
 - Produces:
   - `abstract class AccountObjectBase<E> extends DurableObject<E>`: `fetch(req)` serves `/auth/*`, `/oauth/*` and token routes (the `host-node` Hono routes, running against this object's db); RPC methods `resolveActor(headers: [string,string][]): Promise<Actor | null>`, `roleIn(userId: string, teamId: string): Promise<TeamRole | null>` (superadmin → `'admin'`, as Factory's `teamRole` does today), `runOp(name, input, actor, surface): Promise<unknown>`; abstract `migrate(): void` called in the constructor under `blockConcurrencyWhile`; hook `onUserCreated(db, user)`.
@@ -151,6 +161,7 @@ Expected: all pass, the same test count as before the move.
 ### Task 6: Factory Worker scaffold, schema and account ops
 
 **Files:**
+
 - Move: `apps/factory/` → `workers/factory/`; package `@nrvo/factory` (server and web in one package: `src/` Worker, `web/` SPA, export `./contract`); add `workers/*` to root `workspaces`
 - Create: `workers/factory/cloudflare.config.ts` — Worker `factory`; exports `default`, `AccountObject`, `TeamObject` (sqlite); exports `GitHubEventFlow`, `PrCheckFlow` (`exports.workflow`); env `ACCOUNT`, `TEAM`, `GITHUB_EVENT_FLOW` (workflow `factory-github-event`), `PR_CHECK_FLOW` (workflow `factory-pr-check`), secrets as in today's `env.ts`
 - Create: `workers/factory/vite.config.ts` (`cloudflare()` plugin, SPA root `web/`), `drizzle.config.ts` (`dialect: 'sqlite'`, `driver: 'durable-sqlite'`, two outputs: `drizzle/account`, `drizzle/team`)
@@ -161,6 +172,7 @@ Expected: all pass, the same test count as before the move.
 - Test: `src/account.test.ts` (ported)
 
 **Interfaces:**
+
 - Consumes: Task 5.
 - Produces: `call(actor, op, input, surface?)` goes through `routeOp`; `TeamObject` keyed by `idFromName(teamId)`; `teamOf({kind:'team', id}) = id`; Factory entity ids for cards, leads, messages, orchestrators, repos are `newScopedId(prefix, {kind:'team', id: teamId})`.
 
@@ -175,10 +187,12 @@ Expected: all pass, the same test count as before the move.
 ### Task 7: Factory team ops
 
 **Files:**
+
 - Modify: `workers/factory/src/ops/{cards,installations,leads,orchestrators}.ts`, `src/scopes.ts` (team role from `ctx.role`, no `team_members` query), `src/agents.ts`; Postgres-only SQL (`for update`, `now()`, jsonb operators, arrays) rewritten for SQLite
 - Test: ported `board.test.ts`, `installations.test.ts`, `leads.test.ts`, `agents.test.ts`, `revert.test.ts`, `factory.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 6.
 - Produces: every op in these files has `home`: from `teamId` input → `{kind:'team', id: teamId}`; from a scoped entity id → `homeOfId(id)`. `installations.start` / `installations.list` read the account-side `installations` through `env.ACCOUNT` RPC `installationsOf(teamId)` and write `install_states` through `ACCOUNT.startInstall(teamId, userId)`.
 
@@ -193,10 +207,12 @@ Expected: all pass, the same test count as before the move.
 ### Task 8: Inbox long-poll inside the team object
 
 **Files:**
+
 - Modify: `workers/factory/src/ops/inbox.ts` (`watchInbox` subscribes to the object's `Bus`)
 - Test: ported `src/inbox.test.ts`
 
 **Interfaces:**
+
 - Consumes: `Bus` (Task 3). No `AbortSignal` reaches the object (Task 5): each wait ends at `waitSec` (today's maximum stays).
 
 - [ ] **Step 1: Port `inbox.test.ts`** plus `waiter released at deadline` (`inbox.wait` with `waitSec: 1` and no message → resolves empty after ~1 s, the object's `Bus` listener count is back to 0) and `lost answer is redelivered` (a message is returned by `inbox.wait`, not acked; the next `inbox.wait` returns it again at once).
@@ -208,11 +224,13 @@ Expected: all pass, the same test count as before the move.
 ### Task 9: GitHub webhooks, setup and PR checks as Workflows
 
 **Files:**
+
 - Create: `workers/factory/src/flows/github-event.ts` (`GitHubEventFlow`), `workers/factory/src/flows/pr-check.ts` (`PrCheckFlow`)
 - Modify: `workers/factory/src/github/{webhook,setup,route,apply,api,repos,fake}.ts`; `src/objects/account.ts` (delivery store, claim waiters); `src/objects/team.ts` (`applyGitHubEvent`, `runPrCheck`)
 - Test: ported `github/webhook.test.ts`, `github/route.test.ts`, `github/apply.test.ts`, `github/api.test.ts`; new `flows/flows.test.ts`
 
 **Interfaces:**
+
 - Consumes: Tasks 6–7.
 - Produces:
   - `POST /hooks/github`: verify `X-Hub-Signature-256`; `ACCOUNT.recordDelivery(deliveryId, event, payload)` stores the payload in `webhook_deliveries` and returns false when the id was seen (answer 202, nothing started); else `GITHUB_EVENT_FLOW.create({ id: deliveryId, params: { deliveryId } })` (the payload stays in the account object: GitHub sends up to 25 MB, too large for Workflow params); answer 202.
@@ -236,6 +254,7 @@ Expected: all pass, the same test count as before the move.
 ### Task 10: Web app, build and deploy to the local open-compute instance
 
 **Files:**
+
 - Modify: `workers/factory/web/` (API base unchanged: `/api/rpc`), `workers/factory/package.json` scripts: `dev` (`cf dev`), `build` (`cf build --mode production`), `deploy` (`ocd cf deploy --prebuilt --mode production`), `typecheck` (`cf workers types --mode production && tsc --noEmit`)
 - Modify: `src/seed.ts` → an admin-only RPC `dev.seed` available when `DEV_LOGIN=1`
 - Create: `workers/factory/README.md` (secrets to set, deploy and seed commands)
@@ -250,6 +269,7 @@ Expected: all pass, the same test count as before the move.
 ### Task 11: Boundaries, CI and docs
 
 **Files:**
+
 - Modify: `biome.json` — rules for `packages/kernel/**` (imports only its own files, `zod`, `drizzle-orm`, `cloudflare:workers`), `packages/host/**` (kernel only, no module, no Worker), `workers/**` (no other Worker); `kernel-pg`/`host-node` rules kept
 - Modify: `.github/workflows/ci.yml` — Workers tests need no Postgres; build `@nrvo/factory` instead of `@nrvo/factory-web`
 - Modify: `ARCHITECTURE.md` (Layout: `packages/kernel`, `packages/host`, `packages/kernel-pg`, `packages/host-node`, `workers/factory`; Decisions table rows for Factory), `CLAUDE.md`, `workers/factory/ARCHITECTURE.md`, `workers/factory/CLAUDE.md`, `docs/developers/new-app.md` (new apps start on Workers)

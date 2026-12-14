@@ -1,4 +1,4 @@
-import { newId } from '@nrvo/kernel';
+import { newId } from '@nrvo/kernel-pg';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, schema } from '../db/client.ts';
 import { call, failsWith, makeUser, resetDb, seedSegments, setupDb, studio } from './harness.ts';

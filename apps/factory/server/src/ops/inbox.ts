@@ -11,7 +11,7 @@ import {
   scopeTopic,
   snapshot,
   subscribeAll,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { requireLead, requireOrchestrator } from '../agents.ts';
 import type { InboxMessage, MessageSummary } from '../contract.ts';

@@ -78,7 +78,7 @@ order).
 
 ## Rules
 
-- **Import only `@nrvo/kernel`, your own files and libraries.** Never `apps/*`,
+- **Import only `@nrvo/kernel-pg`, your own files and libraries.** Never `apps/*`,
   `@autologger/contract`, `@nrvo/knowledge` or another module (Biome enforces it). The
   variant links modules (e.g. a speaker's wiki page) through its hosts.
 - **Anything outside the nine tables goes through `transcriptsHost()`**: source/space access,

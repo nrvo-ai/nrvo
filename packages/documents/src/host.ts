@@ -6,7 +6,7 @@
 // Vocabulary: a *space* is where documents are collected (a Study course or research topic); it
 // belongs to a team. Documents, sources (the allowlist), snapshots and sections are the module's.
 
-import type { Ctx, DbOrTx, ScopeCtx } from '@nrvo/kernel';
+import type { Ctx, DbOrTx, ScopeCtx } from '@nrvo/kernel-pg';
 import type { TrustTier } from './contract/types.ts';
 
 export type DocumentJobKind = 'doc_fetch' | 'doc_extract' | 'feed_poll';

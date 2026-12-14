@@ -1,7 +1,7 @@
 // Cards, the agent-facing half: listing, reading, the orchestrator's claim and the lane moves
 // agents may make. People create and decide cards in the web app (later tasks).
 
-import type { Ctx } from '@nrvo/kernel';
+import type { Ctx } from '@nrvo/kernel-pg';
 import {
   badRequest,
   conflict,
@@ -10,7 +10,7 @@ import {
   notFound,
   scopeTopic,
   snapshot,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { preparing, requireLead, requireOrchestrator } from '../agents.ts';
 import type { BoardCard, CardDetail, CardLane, CardSummary } from '../contract.ts';

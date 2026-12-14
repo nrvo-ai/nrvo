@@ -11,8 +11,8 @@ import {
   publish,
   scopeTopic,
   setProgress,
-} from '@nrvo/kernel';
-import { deleteObject, putObjectFromFile, requireStorage } from '@nrvo/kernel/storage';
+} from '@nrvo/kernel-pg';
+import { deleteObject, putObjectFromFile, requireStorage } from '@nrvo/kernel-pg/storage';
 import { downloadAudio, nextSegmentSlot, youtubeCookiesForShow } from '@nrvo/media';
 import { audioSegments } from '@nrvo/media/schema';
 import {

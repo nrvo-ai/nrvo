@@ -5,7 +5,7 @@
 // transcripts module's rows of those sessions (deleteSourceTranscripts) and the media module's
 // (deleteSourceMedia, deleteSpaceMedia).
 
-import { changes, jobs } from '@nrvo/kernel';
+import { changes, jobs } from '@nrvo/kernel-pg';
 import { onSourcesDeleted, onSpacesDeleted } from '@nrvo/knowledge';
 import { deleteSourceMedia, deleteSpaceMedia } from '@nrvo/media';
 import { deleteSourceTranscripts } from '@nrvo/transcripts';

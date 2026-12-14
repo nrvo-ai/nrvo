@@ -254,7 +254,7 @@ meaning keeps working meanwhile, with the old vectors until each session is redo
   presigned PUT plus the headers to send. A file over 32 MiB (`sizeBytes`) gets an S3 multipart
   upload instead: one presigned PUT per 32 MiB part, valid 12 hours, so no request comes near the
   100 MB body limit of a proxy such as Cloudflare in front of storage
-  (`packages/kernel/src/storage.ts`). Wiki
+  (`packages/kernel-pg/src/storage.ts`). Wiki
   body uploads (`wiki.createUpload`) are not presigned: agents PUT the file to a short AutoLogger
   URL, `<PUBLIC_URL>/api/wiki-uploads/<uploadId>` (valid 2 hours, at most 400 KB; the random
   upload id is the credential), and the API stores it — so `PUBLIC_URL` must reach the API. A presigned URL never outlives the key that
@@ -267,7 +267,7 @@ meaning keeps working meanwhile, with the old vectors until each session is redo
   one new session each. The media sweep aborts multipart uploads left unfinished for longer than
   `MEDIA_SWEEP_UPLOAD_AGE_HOURS`.
 - **Jobs** live in the `kernel.jobs` table; the queue mechanics (claim, retry, recover) are the
-  kernel's (`packages/kernel/src/jobs.ts`), with AutoLogger's claim order and per-team limits
+  kernel's (`packages/kernel-pg/src/jobs.ts`), with AutoLogger's claim order and per-team limits
   set in `apps/autologger/server/src/kernel.ts`. Ops enqueue with `enqueueJob(tx, …)` (`src/media/jobs.ts`)
   inside their transaction, which also sends `NOTIFY autologger_jobs` to wake workers. Workers claim
   with `FOR UPDATE SKIP LOCKED` (skipping kinds whose `WORKER_CONCURRENCY_<KIND>` slots are full in

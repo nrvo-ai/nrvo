@@ -4,7 +4,7 @@
 // the citation indexes and the host, never stored, so it is right whatever happened in between;
 // the page drops out once it is saved again after the change (a later save means someone looked).
 
-import type { Ctx } from '@nrvo/kernel';
+import type { Ctx } from '@nrvo/kernel-pg';
 import { inArray } from 'drizzle-orm';
 import { knowledgeExtensions, knowledgeHost } from './config.ts';
 import type { WikiSourceChange } from './contract/index.ts';

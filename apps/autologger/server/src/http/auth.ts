@@ -1,7 +1,7 @@
 // Human sign-in: Google OAuth (or dev email login) → DB-backed session cookie. The routes are
-// @nrvo/host's; AutoLogger configures them here (new accounts wait for a superadmin).
+// @nrvo/host-node's; AutoLogger configures them here (new accounts wait for a superadmin).
 
-import { configureHost } from '@nrvo/host';
+import { configureHost } from '@nrvo/host-node';
 import { env, googleConfigured, isProd } from '../env.ts';
 
 configureHost({
@@ -27,4 +27,4 @@ export {
   sessionCookie,
   sessionTokenFromCookieHeader,
   upsertUser,
-} from '@nrvo/host';
+} from '@nrvo/host-node';

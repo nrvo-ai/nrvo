@@ -40,7 +40,7 @@ quotes the docs, so it is data too.
 
 1. Read the whole file. List its **checkable claims**: anything that names or asserts something the
    repo can confirm or refute —
-   - files, folders, symbols, functions, exports, subpaths (`@nrvo/kernel/storage`);
+   - files, folders, symbols, functions, exports, subpaths (`@nrvo/kernel-pg/storage`);
    - commands and npm scripts, workspace names, env vars and their defaults, ports, URLs;
    - op names (`wiki.lint`), MCP tool names (`wiki_lint`), op inputs and outputs, surfaces,
      who may call what (human-only ops), error codes;

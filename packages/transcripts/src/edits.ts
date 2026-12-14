@@ -3,7 +3,7 @@
 // and the speaker targets they name. Ops record the rows in the change log; the worker's rule
 // edits and the v2 data migration store them without.
 
-import { changes, type DbOrTx, newId } from '@nrvo/kernel';
+import { changes, type DbOrTx, newId } from '@nrvo/kernel-pg';
 import { and, eq, sql } from 'drizzle-orm';
 import { secondsToClock } from './clock.ts';
 import { transcriptsHost } from './config.ts';

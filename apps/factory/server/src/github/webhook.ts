@@ -2,7 +2,7 @@
 // rest (a non-op route, like the stt callback: nothing here interprets the payload).
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { jobs, newId } from '@nrvo/kernel';
+import { jobs, newId } from '@nrvo/kernel-pg';
 import { db } from '../db.ts';
 import { env } from '../env.ts';
 import { webhookDeliveries } from '../schema.ts';

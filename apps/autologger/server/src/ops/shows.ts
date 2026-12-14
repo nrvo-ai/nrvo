@@ -1,5 +1,5 @@
 import type { Category, Show, ShowAccess } from '@autologger/contract';
-import { type Ctx, defineOp, newId, snapshot } from '@nrvo/kernel';
+import { type Ctx, defineOp, newId, snapshot } from '@nrvo/kernel-pg';
 import { checkRules } from '@nrvo/transcripts';
 import { and, asc, eq, notInArray, type SQL, sql } from 'drizzle-orm';
 import {
