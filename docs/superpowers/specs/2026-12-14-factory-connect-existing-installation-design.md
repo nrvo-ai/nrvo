@@ -51,7 +51,7 @@ on 2026-12-14; the README and Setup screen currently say to uninstall and reinst
     deliveries, `installations.importRepos`), then `/setup?installed=<id>`;
   - several: `/setup?choose=<login>,<login>` (account logins only, the person's own);
   - none: `/setup?error=none_to_connect`.
-  The existing fresh-install branch (with `installation_id`) is unchanged.
+    The existing fresh-install branch (with `installation_id`) is unchanged.
 - **GitHub client**: `listUserInstallations(userToken)` (paged like the repo list).
 - **Setup screen**: the Connect button under Install; with `?choose=`, one "Connect <login>" button
   per login (each calls `installations.connect` with that login); a message for

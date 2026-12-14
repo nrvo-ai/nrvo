@@ -33,6 +33,7 @@
 ### Task 1: Connect states and the `installations.connect` op
 
 **Files:**
+
 - Modify: `workers/factory/src/schema/account.ts` (`installStates`)
 - Generate: `workers/factory/drizzle/account/*` (via `npm run db:generate -w @nrvo/factory`)
 - Modify: `workers/factory/src/contract.ts` (input and output of `installations.connect`)
@@ -40,6 +41,7 @@
 - Test: `workers/factory/src/installations.test.ts`
 
 **Interfaces:**
+
 - Produces: `installStates` columns `kind: text('kind', { enum: ['install', 'connect'] }).notNull().default('install')` and `accountLogin: text('account_login')` (nullable). `InstallStateRow` (account.ts) carries both.
 - Produces: op `installations.connect`, input `{ teamId: Id, accountLogin?: string (1..100, /^[A-Za-z0-9-]+$/) }`, output `{ connectUrl: string }` = `https://github.com/login/oauth/authorize?client_id=<GITHUB_APP_CLIENT_ID>&state=<state>` (no `redirect_uri`: GitHub uses the App's callback URL, `/github/setup`).
 - `installations.start` writes `kind: 'install'` explicitly.
@@ -53,11 +55,13 @@
 ### Task 2: List the person's installations
 
 **Files:**
+
 - Modify: `workers/factory/src/github/api.ts` (`GitHubApi`, `createGitHubApi`)
 - Modify: `workers/factory/src/github/fake.ts`
 - Test: `workers/factory/src/github/api.test.ts`
 
 **Interfaces:**
+
 - Produces: `GitHubApi.listUserInstallations(userToken: string): Promise<{ id: string; accountLogin: string; accountType: 'User' | 'Organization' }[]>`: `GET {apiUrl}/user/installations?per_page=100&page=N` with `Bearer <userToken>`, paged up to `LIST_PAGE_LIMIT` like `listInstallationRepos`; reads `installations[].id` and `.account.{login,type}`.
 - Produces (fake): `userInstallations: Map<string /* userToken */, { id; accountLogin; accountType }[]>`; `listUserInstallations` records the call and returns the map's entry or `[]`.
 
@@ -70,10 +74,12 @@
 ### Task 3: `/github/setup` finishes a connect
 
 **Files:**
+
 - Modify: `workers/factory/src/github/setup.ts`
 - Test: `workers/factory/src/installations.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1's state `kind`/`accountLogin`; Task 2's `listUserInstallations`; existing `userAdministers`, `getInstallation`, `listInstallationRepos`, `AccountObject.teamOfInstallation`, `claimInstallation`, `wakeWaiters`, `installations.importRepos`.
 - Produces: `async function claim(env: Env, actor: Actor, state: InstallStateRow, installationId: string): Promise<Response>` in `setup.ts`: the existing steps from `getInstallation` through `importRepos`, returning the same redirects as today. Both branches use it.
 - Redirects: one candidate → `/setup?installed=<id>`; several → `/setup?choose=<encodeURIComponent(login)>,…` (sorted, logins as GitHub spells them); none → `/setup?error=none_to_connect`. Existing refusals unchanged (`expired`, `signin`, `not_admin`, `claimed`, `github`).
@@ -93,11 +99,13 @@
 ### Task 4: Setup screen and docs
 
 **Files:**
+
 - Modify: `workers/factory/web/src/screens/Setup.tsx`
 - Modify: `workers/factory/README.md` (the App setup notes and "Install the App and claim it")
 - Modify: `workers/factory/ARCHITECTURE.md` (the claim paragraph, lines ~43-47)
 
 **Interfaces:**
+
 - Consumes: `installations.connect` (Task 1); the `?choose=` and `error=none_to_connect` redirects (Task 3).
 
 - [ ] **Step 1: Setup.** Under "Install the GitHub App" (managers only), a secondary button **Connect an existing installation** calls `rpc('installations.connect', { teamId })` and `location.assign(connectUrl)`. With `?choose=` in the URL, an Alert titled "Choose the account to connect" lists one button per login, "Connect <login>", each calling the op with `accountLogin`. Add `none_to_connect: 'No installation you administer is waiting to be connected. Install the GitHub App first.'` to `INSTALL_ERRORS`. Replace the reinstall hint with: "Already installed on that account? Choose Connect an existing installation."
