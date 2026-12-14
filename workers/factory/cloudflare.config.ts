@@ -19,6 +19,8 @@ export default defineConfig(({ mode }) => ({
     entrypoint: './src/index.ts',
     compatibilityDate: '2026-09-08',
     compatibilityFlags: ['nodejs_compat'],
+    // open-compute serves the Worker on its own host name and refuses a workers.dev subdomain.
+    workersDev: false,
     // Every request reaches the Worker first (sign-in, OAuth, MCP, RPC, GitHub's routes); the
     // rest falls through to the built web app, whose unknown paths answer index.html.
     assets: { notFoundHandling: 'single-page-application', runWorkerFirst: true },
