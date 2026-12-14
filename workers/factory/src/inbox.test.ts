@@ -1,90 +1,94 @@
-// The long-poll inbox and the hold queue against real Postgres.
+// The long-poll inbox and the hold queue in the team object. A wait holds no AbortSignal (none
+// crosses a Durable Object call): it ends at its deadline, and what it returned stays delivered
+// until acked, so an answer lost on the way is returned again.
 
-import { changes, newId, sha256, teamMembers } from '@nrvo/kernel-pg';
+import { runInDurableObject } from 'cloudflare:test';
+import { changes, type Db, newId, sha256 } from '@nrvo/kernel';
 import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { db, sqlClient } from './db.ts';
-import './app.ts'; // configures the host (sign-up hooks)
-import { applyActions } from './github/apply.ts';
-import type { Action } from './github/route.ts';
-import './ops/index.ts';
+import { describe, expect, it } from 'vitest';
 import { cards, installations, leads, messages, repos } from './schema.ts';
-import { call, codeOf, resetDb, signUp } from './test/helpers.ts';
-
-beforeAll(async () => {
-  await resetDb();
-});
-
-afterAll(async () => {
-  await sqlClient.end();
-});
+import { call, codeOf, idIn, inAccount, inTeam, signUp, teamObject } from './test/helpers.ts';
 
 let n = 0;
 
-/** A user with a team, a repo, a card with an active lead, and a way to store messages. */
+type MessageInsert = typeof messages.$inferInsert;
+
+/** A user with a team, a repo, cards, leads and a way to store messages (written directly). */
 async function setup(email: string) {
   const actor = await signUp(email);
   const [team] = await call(actor, 'teams.list', {});
   const teamId: string = team.id;
+  const db = <T>(fn: (db: Db) => Promise<T>) => inTeam(teamId, fn);
   const installationId = newId('inst');
-  await db
-    .insert(installations)
-    .values({ id: installationId, teamId, accountLogin: email, accountType: 'User' });
-  const repoId = newId('repo');
-  await db.insert(repos).values({ id: repoId, installationId, fullName: `${email}/r` });
+  await inAccount((db) =>
+    db
+      .insert(installations)
+      .values({ id: installationId, teamId, accountLogin: email, accountType: 'User' }),
+  );
+  const repoId = idIn(teamId, 'repo');
+  const fullName = `${email}/r`;
+  await db((db) =>
+    db.insert(repos).values({ id: repoId, githubId: newId('gh'), installationId, fullName }),
+  );
   const addCard = async (extra: Partial<typeof cards.$inferInsert> = {}) => {
-    const id = newId('card');
-    await db
-      .insert(cards)
-      .values({ id, teamId, repoId, title: 't', source: 'web', lane: 'building', ...extra });
+    const id = idIn(teamId, 'card');
+    await db((db) =>
+      db
+        .insert(cards)
+        .values({ id, teamId, repoId, title: 't', source: 'web', lane: 'building', ...extra }),
+    );
     return id;
   };
   const addLead = async (cardId: string) => {
-    const leadId = newId('lead');
+    const leadId = idIn(teamId, 'lead');
     const key = `fak_${leadId}`;
-    await db.insert(leads).values({
-      id: leadId,
-      teamId,
-      userId: actor.user.id,
-      cardId,
-      feature: `f${n++}`,
-      label: `lead:f${n}`,
-      branch: 'b',
-      keyHash: sha256(key),
-      host: 'box',
-      tmuxSession: 's',
-    });
+    await db((db) =>
+      db.insert(leads).values({
+        id: leadId,
+        teamId,
+        userId: actor.user.id,
+        cardId,
+        feature: `f${n}`,
+        label: `lead:f${n++}`,
+        branch: 'b',
+        keyHash: sha256(key),
+        host: 'box',
+        tmuxSession: 's',
+      }),
+    );
     return { leadId, key };
   };
-  const send = (
-    action: Partial<Extract<Action, { do: 'message' }>>,
-    leadId: string,
-    cardId: string,
-  ) =>
-    applyActions(
-      db,
-      [
-        {
-          do: 'message',
-          to: { lead: { leadId, cardId, teamId, state: 'active' } },
-          kind: 'comment',
-          held: false,
-          source: {
-            repoFullName: `${email}/r`,
-            number: 1,
-            githubId: `gh${n++}`,
-            url: 'https://github.com/x/y/1',
-            authorLogin: 'someone',
-            authorAssociation: 'MEMBER',
-            body: 'please look',
-          },
-          ...action,
-        } as Action,
-      ],
-      { installationId: 'i' },
+  /** Stores a message (a comment to lead `leadId` unless `extra` says otherwise); its id. */
+  const send = async (extra: Partial<MessageInsert>, leadId: string | null, cardId: string) => {
+    const id = idIn(teamId, 'msg');
+    await db((db) =>
+      db.insert(messages).values({
+        id,
+        teamId,
+        target: leadId ? 'lead' : 'orchestrator',
+        leadId,
+        cardId,
+        kind: 'comment',
+        state: 'pending',
+        repoFullName: fullName,
+        number: 1,
+        githubId: `comment:${n++}`,
+        url: 'https://github.com/x/y/1',
+        authorLogin: 'someone',
+        authorAssociation: 'MEMBER',
+        body: 'please look',
+        ...extra,
+      }),
     );
-  return { actor, teamId, repoId, addCard, addLead, send };
+    return id;
+  };
+  const message = (id: string) =>
+    db((db) => db.select().from(messages).where(eq(messages.id, id))).then(([m]) => m!);
+  const listeners = () => runInDurableObject(teamObject(teamId), (obj) => obj.bus.listenerCount());
+  return { actor, teamId, repoId, fullName, db, addCard, addLead, send, message, listeners };
 }
+
+const ids = (list: { id: string }[]) => list.map((m) => m.id);
 
 describe('inbox', () => {
   it('inbox.wait returns pending messages once as delivered, and again until acked', async () => {
@@ -102,13 +106,13 @@ describe('inbox', () => {
       authorAssociation: 'MEMBER',
       body: 'please look',
     });
-    const [row] = await db.select().from(messages).where(eq(messages.id, first[0].id));
-    expect(row!.state).toBe('delivered');
+    expect((await s.message(first[0].id)).state).toBe('delivered');
     const again = await call(s.actor, 'inbox.wait', { agent });
-    expect(again.map((m: { id: string }) => m.id)).toEqual([first[0].id]);
+    expect(ids(again)).toEqual([first[0].id]);
     expect(await call(s.actor, 'inbox.ack', { agent, messageId: first[0].id })).toEqual({
       ok: true,
     });
+    expect(await s.message(first[0].id)).toMatchObject({ state: 'answered' });
     expect(await call(s.actor, 'inbox.wait', { agent })).toEqual([]);
   });
 
@@ -116,31 +120,21 @@ describe('inbox', () => {
     const s = await setup('o@example.com');
     const o = await call(s.actor, 'orchestrator.register', { teamId: s.teamId, host: 'box' });
     const card = await s.addCard();
-    await applyActions(
-      db,
-      [
-        {
-          do: 'message',
-          to: { orchestrator: { teamId: s.teamId, cardId: card } },
-          kind: 'new_request',
-          held: false,
-          source: {
-            repoFullName: 'o/r',
-            number: 3,
-            githubId: 'gho',
-            url: 'u',
-            authorLogin: 'p',
-            authorAssociation: 'OWNER',
-            body: 'build it',
-          },
-        },
-      ],
-      { installationId: 'i' },
-    );
+    await s.send({ kind: 'new_request', body: 'build it' }, null, card);
     const got = await call(s.actor, 'inbox.wait', {
       agent: { orchestratorId: o.orchestratorId, key: o.key },
     });
     expect(got).toMatchObject([{ kind: 'new_request', body: 'build it' }]);
+    // A waiting orchestrator wakes when a held request for the team is approved.
+    const agent = { orchestratorId: o.orchestratorId, key: o.key };
+    await call(s.actor, 'inbox.ack', { agent, messageId: got[0].id });
+    const held = await s.send({ kind: 'new_request', state: 'held' }, null, card);
+    const waiting = call(s.actor, 'inbox.wait', { agent, waitSec: 5 });
+    await new Promise((r) => setTimeout(r, 200));
+    const t0 = Date.now();
+    await call(s.actor, 'messages.approve', { messageId: held });
+    expect(ids(await waiting)).toEqual([held]);
+    expect(Date.now() - t0).toBeLessThan(1000);
   });
 
   it('a lead cannot read another lead’s inbox', async () => {
@@ -149,24 +143,70 @@ describe('inbox', () => {
     const c2 = await s.addCard();
     const l1 = await s.addLead(c1);
     const l2 = await s.addLead(c2);
-    await s.send({}, l2.leadId, c2);
+    const msg = await s.send({}, l2.leadId, c2);
     expect(
       await codeOf(call(s.actor, 'inbox.wait', { agent: { leadId: l2.leadId, key: l1.key } })),
     ).toBe('not_found');
     expect(await call(s.actor, 'inbox.wait', { agent: l1 })).toEqual([]);
-    const [msg] = await db.select().from(messages).where(eq(messages.leadId, l2.leadId));
-    expect(await codeOf(call(s.actor, 'inbox.ack', { agent: l1, messageId: msg!.id }))).toBe(
+    expect(await codeOf(call(s.actor, 'inbox.ack', { agent: l1, messageId: msg }))).toBe(
       'not_found',
     );
+    // Another team's member, with the lead's own id and key: no such lead in their call.
+    const stranger = await signUp('b-stranger@example.com');
+    expect(await codeOf(call(stranger, 'inbox.wait', { agent: l2 }))).toBe('not_found');
+    expect((await s.message(msg)).state).toBe('pending');
   });
 
-  it('a wait times out empty', async () => {
+  it('waiter released at deadline', async () => {
     const s = await setup('c@example.com');
     const agent = await s.addLead(await s.addCard());
     const t0 = Date.now();
-    expect(await call(s.actor, 'inbox.wait', { agent, waitSec: 1 })).toEqual([]);
+    const waiting = call(s.actor, 'inbox.wait', { agent, waitSec: 1 });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await s.listeners()).toBe(1);
+    expect(await waiting).toEqual([]);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
     expect(Date.now() - t0).toBeLessThan(2500);
+    expect(await s.listeners()).toBe(0);
+  });
+
+  it('a wait wakes for its own agent only', async () => {
+    const s = await setup('w@example.com');
+    const c1 = await s.addCard();
+    const c2 = await s.addCard();
+    const mine = await s.addLead(c1);
+    const other = await s.addLead(c2);
+    const theirs = await s.send({ state: 'held' }, other.leadId, c2);
+    const ours = await s.send({ state: 'held' }, mine.leadId, c1);
+    let result: { id: string }[] | null = null;
+    const waiting = call(s.actor, 'inbox.wait', { agent: mine, waitSec: 5 }).then((r) => {
+      result = r;
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    // Another lead's message does not end this wait.
+    await call(s.actor, 'messages.approve', { messageId: theirs });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(result).toBeNull();
+    await call(s.actor, 'messages.approve', { messageId: ours });
+    await waiting;
+    expect(ids(result!)).toEqual([ours]);
+    expect(await s.listeners()).toBe(0);
+  });
+
+  it('lost answer is redelivered', async () => {
+    const s = await setup('l@example.com');
+    const card = await s.addCard();
+    const agent = await s.addLead(card);
+    const msg = await s.send({ state: 'held' }, agent.leadId, card);
+    const waiting = call(s.actor, 'inbox.wait', { agent, waitSec: 5 });
+    await new Promise((r) => setTimeout(r, 200));
+    await call(s.actor, 'messages.approve', { messageId: msg });
+    // The answer is computed and the message marked delivered; say the agent never got it.
+    expect(ids(await waiting)).toEqual([msg]);
+    expect((await s.message(msg)).state).toBe('delivered');
+    const t0 = Date.now();
+    expect(ids(await call(s.actor, 'inbox.wait', { agent, waitSec: 5 }))).toEqual([msg]);
+    expect(Date.now() - t0).toBeLessThan(1000);
   });
 });
 
@@ -175,7 +215,7 @@ describe('hold queue', () => {
     const s = await setup('d@example.com');
     const card = await s.addCard();
     const agent = await s.addLead(card);
-    await s.send({ held: true }, agent.leadId, card);
+    await s.send({ state: 'held' }, agent.leadId, card);
     let result: { id: string }[] | null = null;
     const waiting = call(s.actor, 'inbox.wait', { agent, waitSec: 5 }).then((r) => {
       result = r;
@@ -195,79 +235,72 @@ describe('hold queue', () => {
     const s = await setup('e@example.com');
     const card = await s.addCard();
     const agent = await s.addLead(card);
-    await s.send({ held: true }, agent.leadId, card);
-    const [msg] = await db.select().from(messages).where(eq(messages.teamId, s.teamId));
+    const msg = await s.send({ state: 'held' }, agent.leadId, card);
     const member = await signUp('member@example.com');
-    await db
-      .insert(teamMembers)
-      .values({ teamId: s.teamId, userId: member.user.id, role: 'member' });
-    expect(await codeOf(call(member, 'messages.approve', { messageId: msg!.id }))).toBe(
-      'forbidden',
-    );
-    expect(await codeOf(call(member, 'messages.dismiss', { messageId: msg!.id }))).toBe(
-      'forbidden',
-    );
+    await call(s.actor, 'teams.invite', {
+      teamId: s.teamId,
+      email: member.user.email,
+      role: 'member',
+    });
+    expect(await codeOf(call(member, 'messages.approve', { messageId: msg }))).toBe('forbidden');
+    expect(await codeOf(call(member, 'messages.dismiss', { messageId: msg }))).toBe('forbidden');
     const stranger = await signUp('stranger@example.com');
-    expect(await codeOf(call(stranger, 'messages.approve', { messageId: msg!.id }))).toBe(
-      'not_found',
-    );
+    expect(await codeOf(call(stranger, 'messages.approve', { messageId: msg }))).toBe('not_found');
     const mcp = { ...s.actor, via: 'mcp' as const };
-    expect(await codeOf(call(mcp, 'messages.approve', { messageId: msg!.id }, 'mcp'))).toBe(
+    expect(await codeOf(call(mcp, 'messages.approve', { messageId: msg }, 'mcp'))).toBe(
       'not_found',
     );
-    expect(await codeOf(call(mcp, 'messages.dismiss', { messageId: msg!.id }, 'mcp'))).toBe(
+    expect(await codeOf(call(mcp, 'messages.dismiss', { messageId: msg }, 'mcp'))).toBe(
       'not_found',
     );
     expect(await codeOf(call(mcp, 'messages.list', { teamId: s.teamId }, 'mcp'))).toBe('not_found');
-    const [still] = await db.select().from(messages).where(eq(messages.id, msg!.id));
-    expect(still!.state).toBe('held');
+    expect((await s.message(msg)).state).toBe('held');
   });
 
   it('approving a held request releases its card; dismissing closes it', async () => {
     const s = await setup('f@example.com');
-    const source = (githubId: string) => ({
-      repoFullName: 'f/r',
-      number: 9,
-      githubId,
-      url: 'u',
-      authorLogin: 'outsider',
-      authorAssociation: 'NONE',
-      body: 'do it',
-    });
-    const request = (githubId: string): Action => ({
-      do: 'card',
-      teamId: s.teamId,
-      repoId: s.repoId,
-      source: 'issue',
-      number: 9,
-      title: 'outsider ask',
-      body: 'do it',
-      held: true,
-      mention: source(githubId),
-    });
-    await applyActions(db, [request('r1'), request('r2')], { installationId: 'i' });
-    const held = await db
-      .select()
-      .from(messages)
-      .where(and(eq(messages.teamId, s.teamId), eq(messages.state, 'held')));
-    expect(held).toHaveLength(2);
-    const [a, b] = held;
-    expect(await call(s.actor, 'messages.approve', { messageId: a!.id })).toEqual({ ok: true });
-    const [cardA] = await db.select().from(cards).where(eq(cards.id, a!.cardId!));
+    const request = async () => {
+      const cardId = await s.addCard({
+        source: 'issue',
+        sourceNumber: 9,
+        lane: 'requested',
+        held: true,
+        title: 'outsider ask',
+        body: 'do it',
+      });
+      const id = await s.send(
+        {
+          kind: 'new_request',
+          state: 'held',
+          number: 9,
+          authorLogin: 'outsider',
+          authorAssociation: 'NONE',
+          body: 'do it',
+        },
+        null,
+        cardId,
+      );
+      return { id, cardId };
+    };
+    const a = await request();
+    const b = await request();
+    expect(await call(s.actor, 'messages.approve', { messageId: a.id })).toEqual({ ok: true });
+    const [cardA] = await s.db((db) => db.select().from(cards).where(eq(cards.id, a.cardId)));
     expect(cardA).toMatchObject({ held: false, lane: 'requested' });
-    const [msgA] = await db.select().from(messages).where(eq(messages.id, a!.id));
-    expect(msgA!.state).toBe('pending');
+    expect((await s.message(a.id)).state).toBe('pending');
     // The change log credits the approver, on the web, for the card and the message.
     for (const [entity, id] of [
-      ['card', a!.cardId!],
-      ['message', a!.id],
+      ['card', a.cardId],
+      ['message', a.id],
     ] as const) {
-      const rows = await db
-        .select()
-        .from(changes)
-        .where(
-          and(eq(changes.entity, entity), eq(changes.entityId, id), eq(changes.kind, 'update')),
-        );
+      const rows = await s.db((db) =>
+        db
+          .select()
+          .from(changes)
+          .where(
+            and(eq(changes.entity, entity), eq(changes.entityId, id), eq(changes.kind, 'update')),
+          ),
+      );
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
         actorId: s.actor.user.id,
@@ -276,13 +309,12 @@ describe('hold queue', () => {
       });
       expect(rows[0]!.summary).not.toContain('GitHub');
     }
-    expect(await call(s.actor, 'messages.dismiss', { messageId: b!.id })).toEqual({ ok: true });
-    const [cardB] = await db.select().from(cards).where(eq(cards.id, b!.cardId!));
+    expect(await call(s.actor, 'messages.dismiss', { messageId: b.id })).toEqual({ ok: true });
+    const [cardB] = await s.db((db) => db.select().from(cards).where(eq(cards.id, b.cardId)));
     expect(cardB).toMatchObject({ lane: 'closed' });
-    const [msgB] = await db.select().from(messages).where(eq(messages.id, b!.id));
-    expect(msgB!.state).toBe('dismissed');
+    expect((await s.message(b.id)).state).toBe('dismissed');
     // Decided messages cannot be decided again.
-    expect(await codeOf(call(s.actor, 'messages.approve', { messageId: b!.id }))).toBe('conflict');
+    expect(await codeOf(call(s.actor, 'messages.approve', { messageId: b.id }))).toBe('conflict');
   });
 });
 
@@ -297,7 +329,7 @@ describe('agents and held cards', () => {
       ),
     ).toBe('not_found');
     expect(await codeOf(call(s.actor, 'cards.claim', { ...o, cardId: card }))).toBe('conflict');
-    const [row] = await db.select().from(cards).where(eq(cards.id, card));
+    const [row] = await s.db((db) => db.select().from(cards).where(eq(cards.id, card)));
     expect(row).toMatchObject({ lane: 'requested', held: true });
   });
 

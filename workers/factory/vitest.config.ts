@@ -18,6 +18,7 @@ export default defineWorkersConfig({
       'src/agents.test.ts',
       'src/board.test.ts',
       'src/factory.test.ts',
+      'src/inbox.test.ts',
       'src/installations.test.ts',
       'src/leads.test.ts',
       'src/objects/*.test.ts',

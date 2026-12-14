@@ -16,6 +16,7 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
   schema/         account.ts and team.ts: Factory's SQLite tables on each side
   contract.ts     op inputs/outputs (web-safe; exported as @nrvo/factory/contract)
   ops/            Factory's ops; index.ts registers the ported ones
+  held.ts         releasing a held card (messages.approve and the GitHub router)
 drizzle/        account/ and team/: one migration set per kind of object
 web/            Vite + React on @nrvo/ui: the board, the hold queue, setup
   src/api.ts      typed rpc, query keys, hooks; no socket: live screens poll (LIVE, 5 s)

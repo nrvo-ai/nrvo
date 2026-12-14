@@ -18,6 +18,7 @@ import {
 import { and, eq, inArray, ne, notExists, notInArray, or, sql } from 'drizzle-orm';
 import { type Db, db, type Tx } from '../db.ts';
 import { env } from '../env.ts';
+import { releaseCard } from '../held.ts';
 import { cards, installations, issueLinks, leads, messages, pulls, repos } from '../schema.ts';
 import { github } from './api.ts';
 import { upsertRepos } from './repos.ts';
@@ -197,74 +198,6 @@ async function newCard(w: Writer, a: Extract<Action, { do: 'card' }>): Promise<v
   });
   // Another worker stored the same request meanwhile: roll back this card; the retry skips it.
   if (!sent) throw new Error('The same request was routed twice at once; retrying.');
-}
-
-/** Where releaseCard writes its change log rows and realtime messages. */
-export interface ReleaseSink {
-  record(c: RecordChange): Promise<unknown>;
-  publish(topic: Topic, message: BusMessage): void;
-}
-
-/**
- * A held card is let through: it stops being held and its held new_request messages go to the
- * orchestrator. `who` completes the change summaries ("approved by ...").
- */
-export async function releaseCard(
-  db: Db | Tx,
-  cardId: string,
-  sink: ReleaseSink,
-  who: string,
-): Promise<void> {
-  const [before] = await db.select().from(cards).where(eq(cards.id, cardId));
-  if (!before?.held) return;
-  const [after] = await db
-    .update(cards)
-    .set({ held: false, updatedAt: new Date() })
-    .where(eq(cards.id, cardId))
-    .returning();
-  await sink.record({
-    entity: 'card',
-    entityId: cardId,
-    kind: 'update',
-    summary: `Card ${after!.title} approved by ${who}`,
-    showId: null,
-    teamId: after!.teamId,
-    before: snapshot(before),
-    after: snapshot(after),
-  });
-  const note = (topic: Topic, entity: string, id: string) =>
-    sink.publish(topic, { type: 'invalidate', entity, id });
-  note(scopeTopic('team', after!.teamId), 'card', cardId);
-  const held = await db
-    .select()
-    .from(messages)
-    .where(
-      and(
-        eq(messages.cardId, cardId),
-        eq(messages.kind, 'new_request'),
-        eq(messages.state, 'held'),
-      ),
-    );
-  for (const m of held) {
-    const [freed] = await db
-      .update(messages)
-      .set({ state: 'pending' })
-      .where(and(eq(messages.id, m.id), eq(messages.state, 'held')))
-      .returning();
-    if (!freed) continue;
-    await sink.record({
-      entity: 'message',
-      entityId: m.id,
-      kind: 'update',
-      summary: `Released the held request on ${m.repoFullName}#${m.number} (${who})`,
-      showId: null,
-      teamId: m.teamId,
-      before: snapshot(m),
-      after: snapshot(freed),
-    });
-    note(scopeTopic('team', m.teamId), 'message', m.id);
-    note(scopeTopic('orchestrator', m.teamId), 'message', m.id);
-  }
 }
 
 /** A trusted person asked for a held card on GitHub: the card and its request reach the agents. */

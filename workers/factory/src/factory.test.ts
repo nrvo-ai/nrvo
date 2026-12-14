@@ -24,7 +24,6 @@ describe('scaffold', () => {
 describe('MCP', () => {
   it('the MCP catalog has the agent ops and no human-only ones', () => {
     const names = mcpTools().tools.map((t) => t.name);
-    // inbox_wait and inbox_ack join the catalog with the inbox's port (Task 8, PORTING.md).
     for (const n of [
       'cards_claim',
       'cards_move',
@@ -32,6 +31,8 @@ describe('MCP', () => {
       'leads_attachPr',
       'github_token',
       'orchestrator_register',
+      'inbox_wait',
+      'inbox_ack',
     ])
       expect(names).toContain(n);
     for (const n of [

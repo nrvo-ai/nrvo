@@ -1,6 +1,6 @@
 // Web cards, lead registration and repo-scoped tokens in the team object, with a fake GitHub.
 
-import { type Db, getOp, newId } from '@nrvo/kernel';
+import { type Db, newId } from '@nrvo/kernel';
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useGitHub } from './github/api.ts';
@@ -252,21 +252,18 @@ describe('leads', () => {
         authorAssociation: 'MEMBER',
       }),
     );
-    // The inbox ops come to the team object in Task 8 (PORTING.md): until then this part waits.
-    if (getOp('inbox.wait')) {
-      const started = Date.now();
-      const inbox = await call(s.actor, 'inbox.wait', { agent, waitSec: 5 });
-      expect(Date.now() - started).toBeLessThan(2000);
-      expect(inbox.map((m: { id: string; kind: string }) => [m.id, m.kind])).toEqual([
-        [stop!.id, 'stop'],
-      ]);
-      expect(await call(s.actor, 'inbox.ack', { agent, messageId: stop!.id })).toEqual({
-        ok: true,
-      });
-      const waited = Date.now();
-      expect(await call(s.actor, 'inbox.wait', { agent, waitSec: 5 })).toEqual([]);
-      expect(Date.now() - waited).toBeLessThan(2000);
-    }
+    const started = Date.now();
+    const inbox = await call(s.actor, 'inbox.wait', { agent, waitSec: 5 });
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(inbox.map((m: { id: string; kind: string }) => [m.id, m.kind])).toEqual([
+      [stop!.id, 'stop'],
+    ]);
+    expect(await call(s.actor, 'inbox.ack', { agent, messageId: stop!.id })).toEqual({
+      ok: true,
+    });
+    const waited = Date.now();
+    expect(await call(s.actor, 'inbox.wait', { agent, waitSec: 5 })).toEqual([]);
+    expect(Date.now() - waited).toBeLessThan(2000);
     for (const [op, input] of [
       ['leads.heartbeat', { lead: agent }],
       ['leads.attachPr', { lead: agent, prNumber: 3 }],

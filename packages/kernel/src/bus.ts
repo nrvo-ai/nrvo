@@ -45,6 +45,13 @@ export class Bus {
     this.#all.add(fn);
     return () => void this.#all.delete(fn);
   }
+
+  /** Listeners subscribed now, on every topic and to all (a finished long-poll leaves none). */
+  listenerCount(): number {
+    let n = this.#all.size;
+    for (const set of this.#topics.values()) n += set.size;
+    return n;
+  }
 }
 
 /** One subscriber's failure must not stop delivery to the others (or fail the publishing op). */

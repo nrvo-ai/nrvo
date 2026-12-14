@@ -5,6 +5,7 @@ import './account.ts';
 import './changes.ts';
 import './orchestrators.ts';
 import './cards.ts';
+import './inbox.ts';
 import './installations.ts';
 import './leads.ts';
 import { type ChangeRow, type Ctx, conflict, registerChangeEntity } from '@nrvo/kernel';

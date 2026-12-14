@@ -343,6 +343,8 @@ describe('executeOp', () => {
     const waiting = s.run('items.wait', { space: s.id, after: 0 });
     await s.run('items.add', { space: s.id, id: 'a', name: 'A' });
     expect(await waiting).toEqual({ count: 1 });
+    // The wait's listener is gone once it answered.
+    expect(await s.inObj((o) => o.bus.listenerCount())).toBe(0);
     // Already above `after`: answers at once.
     expect(await s.run('items.wait', { space: s.id, after: 0 })).toEqual({ count: 1 });
   });
