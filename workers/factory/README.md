@@ -160,9 +160,10 @@ After a deploy, check each of these (`$URL` as above, `$J` a cookie jar):
     (Setup, Install) before the instance has reached its wait. The card appears within seconds,
     not after the hourly claim check: open-compute must keep an event sent before the instance
     waits for it.
-13. **A 55 s `inbox.wait` over ocd:** with an orchestrator key, call `inbox_wait` with
-    `{"waitSec":55}` on an empty inbox; it answers `[]` after about 55 s (not a proxy timeout or
-    an error), and a message routed to the agent during the wait ends it early.
+13. **A long `inbox.wait` over ocd:** with an orchestrator key, call `inbox_wait` with
+    `{"waitSec":55}` on an empty inbox; it answers `[]` after about 25 s, the server's cap
+    (open-compute ends a Durable Object call after 30 s), not a 503, and a message routed to the
+    agent during the wait ends it early.
 14. **Duplicate deliveries and an unknown instance:** items 7 and 8 above (open-compute's "already
     exists" and "not found" wording).
 

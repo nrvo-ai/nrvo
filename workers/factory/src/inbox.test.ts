@@ -6,6 +6,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { changes, type Db, newId, sha256 } from '@nrvo/kernel';
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
+import { INBOX_WAIT_CAP_SEC, inboxWaitMs } from './ops/inbox.ts';
 import { cards, installations, leads, messages, repos } from './schema.ts';
 import { call, codeOf, idIn, inAccount, inTeam, signUp, teamObject } from './test/helpers.ts';
 
@@ -155,6 +156,12 @@ describe('inbox', () => {
     const stranger = await signUp('b-stranger@example.com');
     expect(await codeOf(call(stranger, 'inbox.wait', { agent: l2 }))).toBe('not_found');
     expect((await s.message(msg)).state).toBe('pending');
+  });
+
+  it('a wait never outlasts open-compute’s 30 s Durable Object call limit', () => {
+    expect(INBOX_WAIT_CAP_SEC).toBeLessThan(30);
+    expect(inboxWaitMs(55)).toBe(INBOX_WAIT_CAP_SEC * 1000);
+    expect(inboxWaitMs(3)).toBe(3000);
   });
 
   it('waiter released at deadline', async () => {

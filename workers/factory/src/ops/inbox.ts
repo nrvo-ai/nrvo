@@ -25,6 +25,12 @@ import { requireTeam, teamHomeOf, teamRef } from '../scopes.ts';
 type MessageRow = typeof messages.$inferSelect;
 type Agent = { orchestratorId: string; key: string } | { leadId: string; key: string };
 
+// open-compute ends a Durable Object call after 30 s (`durable_objects.dispatch_timeout_ms`), and a
+// wait runs inside the team object. A longer `waitSec` is still accepted; the wait just ends at this
+// cap, and the agent calls again as the description tells it to.
+export const INBOX_WAIT_CAP_SEC = 25;
+export const inboxWaitMs = (waitSec: number) => Math.min(waitSec, INBOX_WAIT_CAP_SEC) * 1000;
+
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 const inboxMessage = (m: MessageRow): InboxMessage => ({
@@ -135,7 +141,8 @@ defineOp({
   kind: 'write',
   surfaces: ['web', 'mcp'],
   home: ({ agent }) => agentHome(agent),
-  watch: ({ agent, waitSec }, bus) => (waitSec ? watchInbox(agent, bus, waitSec * 1000) : null),
+  watch: ({ agent, waitSec }, bus) =>
+    waitSec ? watchInbox(agent, bus, inboxWaitMs(waitSec)) : null,
   async run(ctx, { agent }) {
     const own = await ownMessages(ctx, agent);
     const rows = await ctx.db
