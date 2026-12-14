@@ -82,7 +82,7 @@ export const idIn = (teamId: string, prefix: string) => newScopedId(prefix, team
  * Settings are bindings read on each call, so a test changes them on the live object.
  */
 export const setAccountSetting = (
-  name: 'GITHUB_APP_SLUG' | 'DEV_LOGIN' | 'NODE_ENV',
+  name: 'GITHUB_APP_SLUG' | 'GITHUB_APP_CLIENT_ID' | 'DEV_LOGIN' | 'NODE_ENV',
   value: string | null,
 ) =>
   runInDurableObject(account(), (obj) => {

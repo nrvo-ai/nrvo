@@ -40,11 +40,20 @@ export const installations = sqliteTable(
   (t) => [index('installations_team').on(t.teamId)],
 );
 
-/** One pending "Install the GitHub App" round trip: who started it, for which team. Single use. */
+/**
+ * One pending GitHub round trip for a team, single use: who started it, and whether it installs
+ * the App (`install`, back with an installation id) or connects an installation that already
+ * exists (`connect`, GitHub sign-in only; `accountLogin` names the account when the person chose
+ * one).
+ */
 export const installStates = sqliteTable('install_states', {
   state: text('state').primaryKey(),
   teamId: text('team_id').notNull(),
   userId: text('user_id').notNull(),
+  kind: text('kind', { enum: ['install', 'connect'] })
+    .notNull()
+    .default('install'),
+  accountLogin: text('account_login'),
   expiresAt: ms('expires_at').notNull(),
   createdAt: now('created_at'),
 });

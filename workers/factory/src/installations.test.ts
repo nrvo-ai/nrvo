@@ -219,6 +219,38 @@ describe('installations', () => {
     ).not.toBe('ok');
   });
 
+  it('connect: an admin gets a GitHub sign-in URL carrying a single-use connect state', async () => {
+    const a = await teamOf('connect-a@x.io');
+    const b = await teamOf('connect-b@x.io');
+    await setAccountSetting('GITHUB_APP_CLIENT_ID', 'Iv-test');
+    const { connectUrl } = await call(a.actor, 'installations.connect', {
+      teamId: a.teamId,
+      accountLogin: 'nrvo-ai',
+    });
+    const url = new URL(connectUrl);
+    expect(url.origin + url.pathname).toBe('https://github.com/login/oauth/authorize');
+    expect(url.searchParams.get('client_id')).toBe('Iv-test');
+    const state = url.searchParams.get('state')!;
+    expect(state).toMatch(/^fis_/);
+    const [row] = await inAccount((db) =>
+      db.select().from(installStates).where(eq(installStates.state, state)),
+    );
+    expect(row).toMatchObject({
+      kind: 'connect',
+      accountLogin: 'nrvo-ai',
+      teamId: a.teamId,
+      userId: a.actor.user.id,
+    });
+    expect(await codeOf(call(b.actor, 'installations.connect', { teamId: a.teamId }))).toBe(
+      'not_found',
+    );
+    expect(mcpTools().tools.map((t) => t.name)).not.toContain('installations_connect');
+    await setAccountSetting('GITHUB_APP_CLIENT_ID', null);
+    expect(await codeOf(call(a.actor, 'installations.connect', { teamId: a.teamId }))).toBe(
+      'unavailable',
+    );
+  });
+
   it('only the signed-in installer, still an admin, can finish the claim', async () => {
     const a = await teamOf('csrf-a@x.io');
     const stranger = await teamOf('csrf-victim@x.io');
