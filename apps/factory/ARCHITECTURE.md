@@ -37,6 +37,10 @@ GitHub ── POST /hooks/github ──► verify, dedupe, queue a github_event 
 - **The claim is bound to a person.** Starting an install stores a single-use state naming the
   person and team; the setup route needs that person's session, and GitHub's OAuth code proves they
   can administer the installation. A webhook for an unclaimed installation is parked.
+- **Allowlists at the door.** `acceptDelivery` in `github/webhook.ts` drops a delivery from an
+  installation account off `FACTORY_GITHUB_ACCOUNTS`, or a sender off `FACTORY_GITHUB_USERS`
+  (Factory's own App and `check_suite` excepted), before anything is stored; `github/setup.ts`
+  refuses claims on other accounts. `*` lifts a list.
 - **Who is listened to.** `author_association` OWNER, MEMBER or COLLABORATOR is delivered. GitHub
   reports a private member of an organization as CONTRIBUTOR or NONE on a public repo, so for an
   organization's installation the worker asks GitHub (Members: read) whether such a person is a

@@ -26,7 +26,10 @@ another app.
 - **Never import another app** (`apps/autologger`, `apps/study` or their packages). Biome enforces it.
 - Every capability is an op (`noun.verb`), authorized inside `run` with `requireTeam` / `requireCard`
   from `scopes.ts`; missing access is `not_found`. Content writes call `ctx.record`.
-- **Two non-op routes only:** `POST /hooks/github` (verify, dedupe, queue) and `GET /github/setup`
+- **Allowlists:** `FACTORY_GITHUB_ACCOUNTS` / `FACTORY_GITHUB_USERS` (`env.allow`, required in
+  production, `*` = any). The webhook drops deliveries off them unstored (`acceptDelivery`); setup
+  refuses claims on other accounts.
+- **Two non-op routes only:** `POST /hooks/github` (verify, allowlist, dedupe, queue) and `GET /github/setup`
   (complete the install claim). No business logic in either. Anything else is an op.
 - **Human-only ops** have `surfaces: ['web']`, never `'mcp'`: `cards.create`, `installations.*`, `repos.list`, `leads.remove` and every `teams.*` op that changes
   membership. Owners and admins (scope level `manage`) claim and retire; members

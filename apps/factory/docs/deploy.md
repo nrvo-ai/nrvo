@@ -40,6 +40,8 @@ Put the settings in `.env.factory` at the root of the checkout, mode 0600. Git i
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`         | The Google OAuth client.                                           |
 | `SUPERADMIN_EMAILS`                                | Comma-separated emails that approve new accounts.                  |
 | `FACTORY_REQUIRE_APPROVAL`                         | Default on: new accounts wait for a superadmin. `0` opens sign-up. |
+| `FACTORY_GITHUB_ACCOUNTS`                          | Required. GitHub accounts Factory accepts installs from, e.g. `nrvo-ai`; `*` for any.|
+| `FACTORY_GITHUB_USERS`                             | Required. GitHub logins whose activity Factory acts on; `*` for any trusted author.  |
 | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`                 | From the App's settings page.                                      |
 | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | The App's OAuth credentials (install check).                       |
 | `GITHUB_WEBHOOK_SECRET`                            | The App's webhook secret.                                          |
@@ -117,6 +119,9 @@ dev one:
   requiring one approving review and approval of the most recent push, that the App can't
   bypass). Factory refuses tokens for repositories
   that are not protected.
+- Set `FACTORY_GITHUB_ACCOUNTS` and `FACTORY_GITHUB_USERS` to the accounts and people allowed in
+  (Factory won't start without them in production). `*` opens either list to anyone the trust
+  rules in [factory.md](factory.md#who-may-do-what) accept.
 
 The agent-factory plugin's `create-github-app` tool does this through GitHub's manifest flow. The
 private key, client secret and webhook secret go into the settings above. Then install the App from

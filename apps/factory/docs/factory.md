@@ -44,6 +44,8 @@ All in `.env.factory` at the repo root (see `.env.example`).
 | `FACTORY_PORT`                                      | API port, default 8791.                                                                                                                 |
 | `FACTORY_PUBLIC_URL`                                | The origin people use: sign-in redirects, OAuth issuer, MCP. Default http://localhost:5184 in dev.                                      |
 | `FACTORY_REQUIRE_APPROVAL`                          | `0` opens sign-up; default 1.                                                                                                           |
+| `FACTORY_GITHUB_ACCOUNTS`                           | Installation accounts Factory accepts (comma list, or `*`). Required in production; unset means `*` in dev.                             |
+| `FACTORY_GITHUB_USERS`                              | GitHub logins whose deliveries Factory accepts besides its own App and CI results (comma list, or `*`). Required in production; unset means `*` in dev.|
 | `FACTORY_WORKER_CONCURRENCY`                        | Jobs the worker runs at once, default 2.                                                                                                |
 | `GITHUB_APP_ID`                                     | The GitHub App's id.                                                                                                                    |
 | `GITHUB_APP_SLUG`                                   | Required: the name in `github.com/apps/<slug>`. Installs start from it and the App's own comments (`<slug>[bot]`) are recognised by it. |
@@ -129,6 +131,11 @@ claims it from Setup.
 
 - Owners and admins (kernel team roles) claim installations and
   retire leads. Members create cards and run an orchestrator, and see the board.
+- **The allowlists come first.** The webhook drops, before storing anything, a delivery from an
+  installation account not on `FACTORY_GITHUB_ACCOUNTS`, or sent by anyone not on
+  `FACTORY_GITHUB_USERS` other than Factory's own App (`<slug>[bot]`) or a CI result
+  (`check_suite`). Setup refuses to claim an installation on any other account. `*` lifts either
+  list; the checks below then decide.
 - A message from an `OWNER`, `MEMBER` or `COLLABORATOR` goes straight to its agent. So does one from
   a member of the organization the App is installed on whose membership is private: GitHub reports
   them as a contributor on a public repo, so Factory asks GitHub whether they are a member. Anyone
