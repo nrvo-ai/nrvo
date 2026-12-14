@@ -45,7 +45,7 @@ GitHub ── POST /hooks/github ──► verify, dedupe, queue a github_event 
   down to `{ event, deliveryId }`, so none of their text is kept. The app's own comments are
   ignored.
 - **Protected repos only.** `github.token` mints a token only for a repo whose default branch has a
-  ruleset requiring a fresh approving review (stale approvals dismissed or last push approved) the
+  ruleset that requires approval of the most recent push and that the
   App cannot bypass (checked with GitHub, cached a minute).
 - **Per-agent keys.** Nrvo sees one identity per person, so each orchestrator and lead has its own
   key (stored hashed, shown once) that every agent op takes. A lead can read only its inbox and mint

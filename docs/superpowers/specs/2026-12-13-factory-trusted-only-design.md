@@ -46,13 +46,14 @@ A repo is **protected** when, for its default branch, both hold:
 
 1. `GET /repos/{owner}/{repo}/rules/branches/{default}` (active rulesets only, org rulesets
    included) returns a `pull_request` rule with `required_approving_review_count >= 1` and a
-   fresh approval: `dismiss_stale_reviews_on_push` or `require_last_push_approval` is true, so an
-   approval given before a later push doesn't count.
+   fresh approval: `require_last_push_approval` is true, so the last push needs an approval from
+   someone other than its pusher. (`dismiss_stale_reviews_on_push` alone isn't enough: the App
+   could push, approve its own push on a PR it adopted, and merge.)
 2. For at least one ruleset that supplies such a rule, `GET /repos/{owner}/{repo}/rulesets/{id}`
    (with `includes_parents=true`, so org rulesets resolve) answers
    `current_user_can_bypass: "never"` when asked with the App's installation token.
 
-Anything else is **unprotected**: no such rule (an approval rule that keeps stale approvals has its
+Anything else is **unprotected**: no such rule (an approval rule without last-push approval has its
 own reason), every such ruleset bypassable by the App, or a private repo on a plan without
 rulesets. A GitHub error or a missing field is **unknown**: also refused, with a "could not
 confirm" message. The default branch comes from
@@ -127,8 +128,8 @@ are a separate GitHub setting.
   minute.
 - `github.token` checks before minting. For an unprotected repo it throws `forbidden` with the
   message `<owner/repo> is not protected: <reason>. Add a ruleset on its default branch that
-  requires at least one approving review, dismisses stale approvals (or requires approval of the
-  last push), and that the Factory App cannot bypass.` For unknown it throws `forbidden` with
+  requires at least one approving review and approval of the most recent push, and that the
+  Factory App cannot bypass.` For unknown it throws `forbidden` with
   `Factory could not confirm <owner/repo> is protected (GitHub: <step>); try again in a minute.`
 - `repos.protection` (web, read): a team's repos with `{ repoId, protected, reason }`, through the
   same check and cache. Setup shows a "protected", "unprotected" or "unknown" badge per repo,

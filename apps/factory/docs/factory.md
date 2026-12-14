@@ -136,8 +136,8 @@ claims it from Setup.
   delivery, its job keeps only the event name and delivery id), so nothing waits for approval.
 - **Protect each repository.** `github.token` hands a lead a token only for a repository whose
   default branch has a ruleset requiring at least one approving review that the App cannot bypass,
-  and that dismisses stale approvals or requires approval of the last push, so a person always
-  reviews what an agent pushes. Setup shows each repository's protection state: protected,
+  and that requires approval of the most recent push, so a person always reviews what an agent
+  pushes (the App can't approve its own push). Setup shows each repository's protection state: protected,
   unprotected (with the reason) or unknown (GitHub could not be asked; tokens are refused until it
   can).
 - The trigger word is `@agent` (any case, whole word).

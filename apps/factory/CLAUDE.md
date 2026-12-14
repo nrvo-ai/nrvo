@@ -38,7 +38,7 @@ another app.
   the queued job's payload is cut to `{ event, deliveryId }`. There is no hold queue;
   the `held` columns and agent-side `cards.held` checks remain but are inert.
 - **Protected repos only.** `github.token` refuses a repository whose default branch has no ruleset
-  requiring a fresh approving review (stale approvals dismissed or last push approved) the App
+  requiring approval of the most recent push that the App
   cannot bypass (`github/protection.ts`).
 - **Agent keys:** every op that acts as an orchestrator or lead takes `{ orchestratorId | leadId, key }`
   (`agents.ts`); keys are stored hashed, returned once at register, compared in constant time, and

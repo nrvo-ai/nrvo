@@ -30,7 +30,7 @@ export const DEFAULT_PERMISSIONS: Permissions = {
   metadata: 'read',
 };
 
-/** Whether a repo's default branch needs a fresh approving review the Factory App cannot bypass. */
+/** Whether a repo's default branch needs an approval of the last push that the Factory App cannot bypass. */
 export type Protection =
   | { protected: true }
   /** unknown: GitHub erred or left out a field, so Factory could not tell (still refused). */
@@ -292,8 +292,9 @@ export function createGitHubApi(
           auth,
         );
         if (!Array.isArray(rules.json)) throw new Error('rules are not a list');
-        // A candidate rule asks for at least one approval that a later push can't carry over:
-        // stale approvals are dismissed, or the last push itself must be approved.
+        // A candidate rule asks for at least one approval of the last push by someone other than
+        // its pusher. Dismissing stale approvals alone isn't enough: the App could push, then
+        // approve its own push (it isn't the PR's author on an adopted PR) and merge.
         const candidates = new Set<number>();
         let approvals = false;
         for (const r of rules.json as unknown[]) {
@@ -302,7 +303,6 @@ export function createGitHubApi(
             ruleset_id?: number;
             parameters?: {
               required_approving_review_count?: number;
-              dismiss_stale_reviews_on_push?: boolean;
               require_last_push_approval?: boolean;
             };
           };
@@ -313,17 +313,13 @@ export function createGitHubApi(
           )
             continue;
           approvals = true;
-          if (
-            rule.parameters?.dismiss_stale_reviews_on_push === true ||
-            rule.parameters?.require_last_push_approval === true
-          )
-            candidates.add(rule.ruleset_id);
+          if (rule.parameters?.require_last_push_approval === true) candidates.add(rule.ruleset_id);
         }
         if (candidates.size === 0)
           return {
             protected: false,
             reason: approvals
-              ? `no ruleset on ${branch} requires a fresh approving review (dismiss stale approvals or require approval of the last push)`
+              ? `no ruleset on ${branch} requires approval of the most recent push`
               : `no ruleset on ${branch} requires an approving review`,
           };
         step = 'rulesets';

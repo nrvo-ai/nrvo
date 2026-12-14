@@ -114,7 +114,8 @@ dev one:
 - The same repository and organization permissions and the same events.
 - **Only on this account**, so only that organization can install it.
 - Protect each repository before installing the App on it (a ruleset on the default branch
-  requiring one approving review, dismissing stale approvals, that the App can't bypass). Factory refuses tokens for repositories
+  requiring one approving review and approval of the most recent push, that the App can't
+  bypass). Factory refuses tokens for repositories
   that are not protected.
 
 The agent-factory plugin's `create-github-app` tool does this through GitHub's manifest flow. The
