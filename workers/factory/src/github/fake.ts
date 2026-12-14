@@ -1,7 +1,7 @@
 // A GitHubApi for tests: records every call and returns deterministic values. Tests only.
 
 import { unavailable } from '@nrvo/kernel';
-import type { GitHubApi, PullSnapshot } from './api.ts';
+import type { GitHubApi, PullSnapshot, UserInstallation } from './api.ts';
 
 export type FakeGitHub = GitHubApi & {
   calls: { method: string; args: unknown[] }[];
@@ -12,6 +12,8 @@ export type FakeGitHub = GitHubApi & {
   installations: Map<string, { accountLogin: string; accountType: 'User' | 'Organization' }>;
   /** The repos listInstallationRepos returns per installation id (default: none). */
   installationRepos: Map<string, { id: string; fullName: string }[]>;
+  /** The installations listUserInstallations returns per user token (default: none). */
+  userInstallations: Map<string, UserInstallation[]>;
   /** What exchangeUserCode returns; null keeps `user-token-<code>`. */
   userToken: string | null;
   /** "<org>:<login>" entries for which isOrgMember is true. */
@@ -26,6 +28,7 @@ export function fakeGitHub(): FakeGitHub {
   const admins = new Set<string>();
   const installations: FakeGitHub['installations'] = new Map();
   const installationRepos: FakeGitHub['installationRepos'] = new Map();
+  const userInstallations: FakeGitHub['userInstallations'] = new Map();
   const issueCounters = new Map<string, number>();
   const rec = (method: string, args: unknown[]) => calls.push({ method, args });
 
@@ -35,6 +38,7 @@ export function fakeGitHub(): FakeGitHub {
     admins,
     installations,
     installationRepos,
+    userInstallations,
     userToken: null,
     orgMembers: new Set<string>(),
     orgMembersDown: false,
@@ -50,6 +54,10 @@ export function fakeGitHub(): FakeGitHub {
     async listInstallationRepos(installationId) {
       rec('listInstallationRepos', [installationId]);
       return installationRepos.get(installationId) ?? [];
+    },
+    async listUserInstallations(userToken) {
+      rec('listUserInstallations', [userToken]);
+      return userInstallations.get(userToken) ?? [];
     },
     async createIssue(installationId, repoFullName, issue) {
       rec('createIssue', [installationId, repoFullName, issue]);

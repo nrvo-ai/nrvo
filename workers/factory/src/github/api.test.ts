@@ -56,6 +56,29 @@ describe('GitHub API client', () => {
     expect(reqs[0]!.headers['User-Agent']).toBe(USER_AGENT);
   });
 
+  it('listUserInstallations pages /user/installations with the user token', async () => {
+    const inst = (i: number) => ({ id: i, account: { login: `acme${i}`, type: 'Organization' } });
+    const { reqs, fetchImpl } = stub({
+      'GET https://gh.test/user/installations?per_page=100&page=1': [
+        200,
+        { installations: Array.from({ length: 100 }, (_, i) => inst(i + 1)) },
+      ],
+      'GET https://gh.test/user/installations?per_page=100&page=2': [
+        200,
+        { installations: [{ id: 101, account: { login: 'me', type: 'User' } }] },
+      ],
+    });
+    const out = await createGitHubApi(cfg, fetchImpl).listUserInstallations('utok');
+    expect(out).toHaveLength(101);
+    expect(out[0]).toEqual({ id: '1', accountLogin: 'acme1', accountType: 'Organization' });
+    expect(out[100]).toEqual({ id: '101', accountLogin: 'me', accountType: 'User' });
+    expect(reqs.map((r) => r.url.slice(-6))).toEqual(['page=1', 'page=2']);
+    for (const r of reqs) {
+      expect(r.headers.Authorization).toBe('Bearer utok');
+      expect(r.headers['User-Agent']).toBe(USER_AGENT);
+    }
+  });
+
   it('createIssue mints a repo-scoped token and uses it', async () => {
     const { reqs, fetchImpl } = stub({
       'POST https://gh.test/app/installations/42/access_tokens': [201, { token: 'ghs_x' }],
