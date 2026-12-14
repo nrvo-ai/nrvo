@@ -8,6 +8,7 @@ import {
   type Actor,
   createOpQueue,
   type ObjectRef,
+  type OpQueue,
   type Surface,
   type TeamRole,
 } from '../src/op.ts';
@@ -121,6 +122,40 @@ describe('executeOp', () => {
     expect(done).toEqual(['A failed', 'B ok']);
     expect(await s.rows()).toEqual([{ id: 'b', name: 'B' }]);
     expect((await s.changes()).map((c) => c.entityId)).toEqual(['b']);
+  });
+
+  it('runs every op transaction through the object queue', async () => {
+    const s = space();
+    await s.inObj(async (o) => {
+      const count = async () => (await o.db.select().from(items)).length;
+      const inner = createOpQueue();
+      const seen: string[] = [];
+      const spy: OpQueue = {
+        async run(task) {
+          seen.push(`queued with ${await count()} items`);
+          const result = await inner.run(task);
+          seen.push(`done with ${await count()} items`);
+          return result;
+        },
+      };
+      const ann = actor('ann');
+      // The write happens inside the queued task: none before it runs, one after.
+      await o.run(s.self, 'items.add', { space: s.id, id: 'a', name: 'A' }, ann, { queue: spy });
+      expect(seen).toEqual(['queued with 0 items', 'done with 1 items']);
+      // A watched op that re-runs takes the queue again for its second transaction.
+      seen.length = 0;
+      const waiting = o.run(s.self, 'items.wait', { space: s.id, after: 1 }, ann, { queue: spy });
+      // Add only once its first transaction has answered (count 1), so it waits and re-runs.
+      while (seen.length < 2) await new Promise((r) => setTimeout(r, 1));
+      await o.run(s.self, 'items.add', { space: s.id, id: 'b', name: 'B' }, ann);
+      expect(await waiting).toEqual({ count: 2 });
+      expect(seen).toEqual([
+        'queued with 1 items',
+        'done with 1 items',
+        'queued with 2 items',
+        'done with 2 items',
+      ]);
+    });
   });
 
   it('changes keep order within an op', async () => {

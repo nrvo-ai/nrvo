@@ -6,6 +6,7 @@ import {
   createOpQueue,
   executeOp,
   type ObjectRef,
+  type OpQueue,
   type Surface,
   type TeamRole,
 } from '../src/op.ts';
@@ -34,9 +35,16 @@ export class TestObject extends DurableObject {
     name: string,
     input: unknown,
     actor: Actor,
-    opts: { surface?: Surface; role?: TeamRole | null; signal?: AbortSignal } = {},
+    opts: {
+      surface?: Surface;
+      role?: TeamRole | null;
+      signal?: AbortSignal;
+      /** Stands in for the object's queue (tests that watch the queue). */
+      queue?: OpQueue;
+    } = {},
   ): Promise<unknown> {
-    const { db, bus, queue } = this;
+    const { db, bus } = this;
+    const queue = opts.queue ?? this.queue;
     const env = { db, storage: this.ctx.storage, bus, queue, self, role: opts.role };
     return executeOp(env, name, input, actor, opts.surface ?? 'web', opts.signal);
   }
