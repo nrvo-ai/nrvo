@@ -12,6 +12,7 @@ export * from './config.ts';
 export * from './github.ts';
 export * from './mcp.ts';
 export * from './mcpConfig.ts';
+export * from './migrate.ts';
 export * from './oauth.ts';
 export * from './oauth-core.ts';
 export * from './origin.ts';

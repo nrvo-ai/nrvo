@@ -10,7 +10,6 @@ import {
   createOpQueue,
   type Db,
   executeOp,
-  KERNEL_CHANGES_DDL,
   type OpName,
   type Surface,
   type TeamRole,
@@ -23,7 +22,7 @@ import { assertHostConfig, type HostConfig, type HostCtx } from './config.ts';
 import { oauthRoutes } from './oauth.ts';
 import { type AccountRpc, type OpOutcome, outcome } from './router.ts';
 import { bearerFrom } from './rpc.ts';
-import { HOST_IDENTITY_DDL, teamMembers, teams, users } from './schema.ts';
+import { teamMembers, teams, users } from './schema.ts';
 import { actorFromBearer } from './tokens.ts';
 
 export abstract class AccountObjectBase<E = unknown>
@@ -43,8 +42,6 @@ export abstract class AccountObjectBase<E = unknown>
     void ctx.blockConcurrencyWhile(async () => {
       // After construction, so a subclass's migrate() can use its own fields.
       await Promise.resolve();
-      ctx.storage.sql.exec(HOST_IDENTITY_DDL);
-      ctx.storage.sql.exec(KERNEL_CHANGES_DDL);
       await this.migrate();
     });
   }
@@ -53,9 +50,11 @@ export abstract class AccountObjectBase<E = unknown>
   abstract hostConfig(): HostConfig;
 
   /**
-   * Create the app's own tables in this object (DDL through `this.ctx.storage.sql`, or
-   * drizzle's durable-sqlite `migrate`). Runs before any request reaches the object; a throw
-   * fails the object's start.
+   * Create every table of this object: the host's identity tables and the kernel's `changes`
+   * (src/schema.ts of both packages, which the app's Drizzle config for this object includes)
+   * and the app's own, by running the app's migration set (`migrateWithBaseline` for an app
+   * whose objects predate generated host migrations, else drizzle's durable-sqlite `migrate`).
+   * Runs before any request reaches the object; a throw fails the object's start.
    */
   abstract migrate(): void | Promise<void>;
 

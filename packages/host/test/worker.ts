@@ -1,5 +1,6 @@
 // The test Worker: an account object, a team object and the host's router in front of them.
 
+import { migrate } from 'drizzle-orm/durable-sqlite/migrator';
 import {
   AccountObjectBase,
   configureMcp,
@@ -9,7 +10,9 @@ import {
   ScopedObjectBase,
   teamOfTeam,
 } from '../src/index.ts';
-import { inputs, NOTES_DDL } from './ops.ts';
+import accountSet from './drizzle/account/migrations.js';
+import teamSet from './drizzle/team/migrations.js';
+import { inputs } from './ops.ts';
 
 export const TEST_CONFIG: HostConfig = {
   appName: 'Test',
@@ -37,12 +40,14 @@ export class TestAccountObject extends AccountObjectBase<Cloudflare.Env> {
   hostConfig(): HostConfig {
     return TEST_CONFIG;
   }
-  migrate(): void {}
+  migrate(): Promise<void> {
+    return migrate(this.db as never, accountSet);
+  }
 }
 
 export class TestTeamObject extends ScopedObjectBase<Cloudflare.Env> {
-  migrate(): void {
-    this.ctx.storage.sql.exec(NOTES_DDL);
+  migrate(): Promise<void> {
+    return migrate(this.db as never, teamSet);
   }
 }
 

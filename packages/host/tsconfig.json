@@ -1,7 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["@cloudflare/workers-types/2023-07-01", "@cloudflare/vitest-pool-workers"]
+    "types": ["@cloudflare/workers-types/2023-07-01", "@cloudflare/vitest-pool-workers"],
+    // drizzle-kit writes the test migration sets' indexes as JavaScript (test/drizzle/*/migrations.js).
+    "allowJs": true,
+    "checkJs": false
   },
   "include": ["src", "test", "vitest.config.ts"]
 }
