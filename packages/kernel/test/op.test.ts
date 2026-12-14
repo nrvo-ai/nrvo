@@ -1,10 +1,16 @@
 // The kernel's ops, change log, bus and scopes, run inside TestObject (a SQLite Durable Object).
 
 import { env, runInDurableObject } from 'cloudflare:test';
-import { asc } from 'drizzle-orm';
+import { asc, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { scopeTopic } from '../src/bus.ts';
-import type { Actor, ObjectRef, Surface, TeamRole } from '../src/op.ts';
+import {
+  type Actor,
+  createOpQueue,
+  type ObjectRef,
+  type Surface,
+  type TeamRole,
+} from '../src/op.ts';
 import { changes } from '../src/schema.ts';
 import { registerScopeKind, requireScope, type ScopeCtx, scopeAccess } from '../src/scopes.ts';
 import { afterCommitRan, items } from './ops.ts';
@@ -47,7 +53,9 @@ function space() {
       ),
     rows: () => inObj((o) => o.db.select().from(items).orderBy(asc(items.id))),
     changes: () =>
-      inObj((o) => o.db.select().from(changes).orderBy(asc(changes.at), asc(changes.seq))),
+      inObj((o) =>
+        o.db.select().from(changes).orderBy(asc(changes.at), asc(changes.seq), asc(sql`rowid`)),
+      ),
   };
 }
 
@@ -98,6 +106,23 @@ describe('executeOp', () => {
     expect(await s.rows()).toEqual([{ id: 'ok1', name: 'Y' }]);
   });
 
+  it('runs one op transaction at a time per object', async () => {
+    const s = space();
+    const done: string[] = [];
+    // A writes, waits on a real timer inside run (the input gate opens), then throws.
+    const a = s.run('items.add', { space: s.id, id: 'a', name: 'A', fail: true, waitMs: 50 }).then(
+      () => done.push('A ok'),
+      () => done.push('A failed'),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    // B is sent while A's transaction is open.
+    const b = s.run('items.add', { space: s.id, id: 'b', name: 'B' }).then(() => done.push('B ok'));
+    await Promise.all([a, b]);
+    expect(done).toEqual(['A failed', 'B ok']);
+    expect(await s.rows()).toEqual([{ id: 'b', name: 'B' }]);
+    expect((await s.changes()).map((c) => c.entityId)).toEqual(['b']);
+  });
+
   it('changes keep order within an op', async () => {
     const s = space();
     const { ids } = (await s.run('items.bulk', { space: s.id, count: 3 })) as { ids: string[] };
@@ -138,6 +163,8 @@ describe('executeOp', () => {
     expect(await err(a.run('items.list', { space: a.id }, { self: null }))).toBe(
       'not_found: Not found.',
     );
+    // An op whose home throws on its input.
+    expect(await err(a.run('bad.home', { space: a.id }))).toBe('not_found: Not found.');
     // An account op (no home) sent to a space.
     expect(await err(a.run('me.get', {}))).toBe('not_found: Not found.');
     expect(await a.run('me.get', {}, { self: null, role: null })).toEqual({
@@ -206,7 +233,9 @@ describe('executeOp', () => {
       await err(
         s.run('items.add', { space: s.id, id: 'a', name: 'A', colour: 1 }, { surface: 'mcp' }),
       ),
-    ).toBe('bad_request: items_add has no field colour; it takes space, id, name, fail, title.');
+    ).toBe(
+      'bad_request: items_add has no field colour; it takes space, id, name, fail, waitMs, title.',
+    );
     // The web surface drops them silently (parsing strips unknown keys).
     await s.run('items.add', { space: s.id, id: 'a', name: 'A', colour: 1 });
     expect(await s.rows()).toEqual([{ id: 'a', name: 'A' }]);
@@ -291,6 +320,24 @@ describe('scopes', () => {
     await expect(scopeAccess(ctxOf('ann'), { kind: 'lecture', id: 'x' })).rejects.toThrow(
       'unknown scope kind lecture',
     );
+  });
+});
+
+describe('op queue', () => {
+  it('runs one task at a time, in order, and goes on after a failure', async () => {
+    const q = createOpQueue();
+    const log: string[] = [];
+    const task = (name: string, ms: number, fail = false) =>
+      q.run(async () => {
+        log.push(`${name} start`);
+        await new Promise((r) => setTimeout(r, ms));
+        log.push(`${name} end`);
+        if (fail) throw new Error(name);
+        return name;
+      });
+    const results = await Promise.allSettled([task('a', 30, true), task('b', 1), task('c', 1)]);
+    expect(log).toEqual(['a start', 'a end', 'b start', 'b end', 'c start', 'c end']);
+    expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled', 'fulfilled']);
   });
 });
 

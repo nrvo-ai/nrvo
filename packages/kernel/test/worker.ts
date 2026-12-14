@@ -1,7 +1,14 @@
 import { DurableObject } from 'cloudflare:workers';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
 import { Bus } from '../src/bus.ts';
-import { type Actor, executeOp, type ObjectRef, type Surface, type TeamRole } from '../src/op.ts';
+import {
+  type Actor,
+  createOpQueue,
+  executeOp,
+  type ObjectRef,
+  type Surface,
+  type TeamRole,
+} from '../src/op.ts';
 import type { Db } from '../src/register.ts';
 import { KERNEL_CHANGES_DDL } from '../src/schema.ts';
 import { ITEMS_DDL } from './ops.ts';
@@ -10,6 +17,7 @@ import { ITEMS_DDL } from './ops.ts';
 export class TestObject extends DurableObject {
   readonly db: Db;
   readonly bus = new Bus();
+  readonly queue = createOpQueue();
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -28,7 +36,8 @@ export class TestObject extends DurableObject {
     actor: Actor,
     opts: { surface?: Surface; role?: TeamRole | null; signal?: AbortSignal } = {},
   ): Promise<unknown> {
-    const env = { db: this.db, storage: this.ctx.storage, bus: this.bus, self, role: opts.role };
+    const { db, bus, queue } = this;
+    const env = { db, storage: this.ctx.storage, bus, queue, self, role: opts.role };
     return executeOp(env, name, input, actor, opts.surface ?? 'web', opts.signal);
   }
 }

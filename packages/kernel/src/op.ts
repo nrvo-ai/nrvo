@@ -81,6 +81,31 @@ export interface OpEnv {
   self: ObjectRef | null;
   /** The caller's role in this object's team, as the router read it from the account object. */
   role?: TeamRole | null;
+  /** The object's op queue (createOpQueue, made once per object): one op transaction at a time. */
+  queue: OpQueue;
+}
+
+/** Runs tasks one at a time, in call order; a failed task does not stop the ones after it. */
+export interface OpQueue {
+  run<T>(task: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * A per-object op queue. Each op's transaction runs through it, so a second op's transaction
+ * never starts while another is open in the same object, even if a `run` waits on something
+ * other than storage (workerd's `storage.transaction` holds other events off as well; this keeps
+ * the guarantee in the kernel). `prepare` and long-poll waiting stay outside it. An op must not
+ * call executeOp on its own object from `run`: it would wait on itself.
+ */
+export function createOpQueue(): OpQueue {
+  let tail: Promise<unknown> = Promise.resolve();
+  return {
+    run(task) {
+      const next = tail.then(task);
+      tail = next.catch(() => {});
+      return next;
+    },
+  };
 }
 
 export interface RecordChange {
@@ -134,6 +159,12 @@ export interface OpDef<N extends OpName, P = undefined> {
    * too; `run` must re-authorize. The result is passed to `run` as its third argument.
    */
   prepare?(actor: Actor, input: OpParsed<N>): Promise<P>;
+  /**
+   * The op body, in one storage transaction of its home object. Wait only on `ctx.db` (the
+   * object's storage) here: external I/O (fetch, timers) and RPC calls to other objects belong in
+   * `prepare` or `afterCommit`. Other ops of this object wait while `run` is open, and a throw
+   * rolls back everything it wrote.
+   */
   run(ctx: Ctx, input: OpParsed<N>, prepared: P): Promise<OpResult<N, OpParsed<N>>>;
   /**
    * Optional long-poll. Called before the transaction, so it can start listening on the object's
@@ -178,8 +209,20 @@ export function snapshot<T extends Record<string, unknown>>(row: T | null | unde
   return rest;
 }
 
-const sameRef = (a: ObjectRef | null, b: ObjectRef | null): boolean =>
-  a === null || b === null ? a === b : a.kind === b.kind && a.id === b.id;
+/** The op's home for `input`; an input it cannot place (home throws) has none, so not_found. */
+function homeOf<N extends OpName>(
+  op: OpDef<N, unknown>,
+  input: OpParsed<N>,
+): ObjectRef | null | undefined {
+  try {
+    return op.home?.(input) ?? null;
+  } catch {
+    return undefined;
+  }
+}
+
+const sameRef = (a: ObjectRef | null | undefined, b: ObjectRef | null): boolean =>
+  a === undefined ? false : a === null || b === null ? a === b : a.kind === b.kind && a.id === b.id;
 
 /** Runs op `name` in the object `env` describes; the result type follows the input (OpResult). */
 export async function executeOp<N extends OpName, I = unknown>(
@@ -221,7 +264,7 @@ export async function executeOp<N extends OpName, I = unknown>(
   const input = inputSchema(name).parse(surfaceDefaults(name, raw, surface)) as OpParsed<N>;
   // An op sent to an object that is not its home (a hand-edited id naming another team) must not
   // confirm that anything exists.
-  if (!sameRef(op.home?.(input) ?? null, env.self)) throw new AppError('not_found', 'Not found.');
+  if (!sameRef(homeOf(op, input), env.self)) throw new AppError('not_found', 'Not found.');
   const prepared = op.prepare ? await op.prepare(actor, input) : undefined;
 
   const watch = op.watch?.(input, env.bus, signal);
@@ -398,7 +441,10 @@ async function runInTransaction<N extends OpName>(
   };
   // One storage transaction holds the op's writes and its change-log entries: a throw rolls back
   // every write made through the object's storage (and so through `db`) since it opened.
-  const result = await env.storage.transaction(() => op.run(ctx, input, prepared));
+  // The queue keeps other ops of this object out until it ends (see createOpQueue).
+  const result = await env.queue.run(() =>
+    env.storage.transaction(() => op.run(ctx, input, prepared)),
+  );
   // Bulk writes record one change per row; send each identical message (e.g. invalidate) once.
   const sent = new Set<string>();
   for (const [topic, message] of outbox) {

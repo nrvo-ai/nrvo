@@ -31,12 +31,15 @@ export const inputs = {
     name: z.string(),
     /** Throw after writing, recording, publishing and queueing an after-commit task. */
     fail: z.boolean().optional(),
+    /** Wait this long on a real timer inside `run` (after writing, before any throw). */
+    waitMs: z.number().int().optional(),
   }),
   'items.bulk': z.object({ space, count: z.number().int().min(1) }),
   'items.list': z.object({ space, compact: z.boolean().default(false) }),
   'items.rename': z.object({ space, id: z.string(), name: z.string() }),
   'items.wait': z.object({ space, after: z.number().int() }),
   'me.get': z.object({}),
+  'bad.home': z.object({ space }),
 };
 useOpInputs(inputs);
 useInputAliases({ title: 'name' });
@@ -66,8 +69,9 @@ defineOp({
     });
     ctx.publish(scopeTopic('space', input.space), { type: 'item.added' });
     ctx.afterCommit(async () => void afterCommitRan.push(input.id));
+    // Real I/O between the writes and the throw: the rollback must not depend on the op being sync.
+    if (input.waitMs) await new Promise((r) => setTimeout(r, input.waitMs));
     if (input.fail) {
-      // Real I/O between the writes and the throw: the rollback must not depend on the op being sync.
       await new Promise((r) => setTimeout(r, 5));
       throw new Error('boom');
     }
@@ -157,6 +161,20 @@ defineOp({
       wait: (result) => (result.count > input.after ? null : woken),
       cancel: off,
     };
+  },
+});
+
+// An op whose home cannot be worked out from its input.
+defineOp({
+  name: 'bad.home',
+  description: 'Its home throws.',
+  kind: 'read',
+  surfaces: ['web'],
+  home: () => {
+    throw new Error('no home');
+  },
+  async run() {
+    return null;
   },
 });
 

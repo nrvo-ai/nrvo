@@ -19,7 +19,11 @@ export const changes = sqliteTable(
   {
     id: text('id').primaryKey(),
     at: ms('at').notNull(),
-    /** Order within one op call (0, 1, 2… in record order): `at` alone does not keep it. */
+    /**
+     * Order within one op call (0, 1, 2… in record order): `at` alone does not keep it. List an
+     * object's changes by (at, seq, rowid): rowid breaks ties between ops in the same millisecond
+     * (ops commit one at a time per object, so rowid follows commit order).
+     */
     seq: integer('seq').notNull(),
     actorId: text('actor_id'),
     via: text('via', { enum: viaEnum }).notNull(),

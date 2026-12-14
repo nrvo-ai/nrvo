@@ -16,7 +16,7 @@
 // The runtime side holds definitions only, never data: at module load a variant calls
 // `useOpInputs` (and `useInputAliases`), `defineOp` for each op and `registerScopeKind` for each
 // scope kind. There is no kernel-wide database: each Durable Object creates its own `db` over its
-// storage, runs KERNEL_CHANGES_DDL, and passes `{ db, storage, bus, self, role }` to `executeOp`.
+// storage, runs KERNEL_CHANGES_DDL, and passes `{ db, storage, bus, queue, self, role }` to `executeOp`.
 
 import type { DrizzleSqliteDODatabase } from 'drizzle-orm/durable-sqlite';
 import type { z } from 'zod';
