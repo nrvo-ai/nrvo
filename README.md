@@ -20,7 +20,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how the kernel, the modules and an ap
 | App                            | What                                                                                                                                                                                                                                   |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [AutoLogger](apps/autologger/) | Session logging for live productions: operators log timecoded events, audio is transcribed, agents build topics, dashboards and a show wiki. Its docs are served by the app at `/docs`.                                                |
-| [Factory](apps/factory/)       | A board for an agent factory: GitHub issues and PRs become cards, comments reach the right agent, and agents act on GitHub as a bot. A web board, a hold queue for outsiders' comments and an MCP surface for orchestrators and leads. |
+| [Factory](workers/factory/)    | A board for an agent factory: GitHub issues and PRs become cards, comments reach the right agent, and agents act on GitHub as a bot. A web board, a hold queue for outsiders' comments and an MCP surface for orchestrators and leads. |
 | [Study](apps/study/)           | Research wikis from trusted documents and recordings; approved practices ship as Claude Code skills and agents.                                                                                                                        |
 | [stt](apps/stt/)               | Self-hosted speech-to-text service (Python, GPU) the apps' transcripts module can use instead of Deepgram.                                                                                                                             |
 
@@ -54,7 +54,7 @@ npm run dev:web                            # AutoLogger's web app on :5173, prox
 Open http://localhost:5173 and sign in. More, including the worker:
 [AutoLogger's README](apps/autologger/README.md). Study runs beside it:
 [apps/study/docs/study.md](apps/study/docs/study.md). Factory too:
-[apps/factory/docs/factory.md](apps/factory/docs/factory.md).
+[workers/factory/docs/factory.md](workers/factory/docs/factory.md).
 
 ## Tests
 
@@ -96,7 +96,7 @@ checks in CI.
 | `packages/`            | The kernel, host, shared UI and the modules (`@nrvo/*`)                                 |
 | `apps/autologger/`     | AutoLogger: server, web, contract, Companion module, import helper, its docs and deploy |
 | `apps/study/`          | Study: server, web and its docs                                                         |
-| `apps/factory/`        | Factory: server, web, its docs and deploy                                               |
+| `workers/factory/`     | Factory: server, web, its docs and deploy                                               |
 | `apps/stt/`            | The speech-to-text service (Python; not an npm workspace)                               |
 | `plugins/`             | Claude Code plugins; `.claude-plugin/marketplace.json` is the catalogue                 |
 | `docs/developers/`     | Repo-wide developer docs: contributing, plugins, the platform and transcripts designs   |

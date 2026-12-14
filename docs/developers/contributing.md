@@ -53,7 +53,7 @@ work and are not transcribed. More on storage and the worker in [Self-hosting](/
   parameter properties), and relative imports end in `.ts`.
 - Schema changes: edit the owning `schema.ts` (the app's: `apps/autologger/server/src/db/schema.ts`;
   the kernel's or a module's: `packages/<name>/src/schema.ts`), then run `npx drizzle-kit generate`
-  in `apps/autologger/server`, and also in `apps/study/server` and `apps/factory/server` for kernel and module tables (Factory
+  in `apps/autologger/server`, and also in `apps/study/server` and `workers/factory` for kernel and module tables (Factory
   takes the kernel's only). Never
   edit generated migrations.
 - UI keeps the established look: see `apps/autologger/web/DESIGN.md` and the shared design system in

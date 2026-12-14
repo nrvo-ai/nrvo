@@ -1,0 +1,31 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["@cloudflare/workers-types/2023-07-01", "@cloudflare/vitest-pool-workers"],
+    // drizzle-kit writes each migration set's index as JavaScript (drizzle/*/migrations.js).
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": ["src", "drizzle", "cloudflare.config.ts", "vitest.config.ts", "drizzle.config.ts"],
+  // Not ported to the Worker yet: PORTING.md says which task ports each.
+  "exclude": [
+    "src/agents.ts",
+    "src/seed.ts",
+    "src/scopes.ts",
+    "src/ops/cards.ts",
+    "src/ops/changes.ts",
+    "src/ops/inbox.ts",
+    "src/ops/installations.ts",
+    "src/ops/leads.ts",
+    "src/ops/orchestrators.ts",
+    "src/github",
+    "src/agents.test.ts",
+    "src/board.test.ts",
+    "src/factory.test.ts",
+    "src/inbox.test.ts",
+    "src/installations.test.ts",
+    "src/leads.test.ts",
+    "src/revert.test.ts",
+    "src/seed.test.ts"
+  ]
+}

@@ -12,7 +12,7 @@ whatever the sweep finds to this file.
 - `biome.json`: the app's `overrides` block (`includes: ["apps/<name>/**"]`, `noRestrictedImports`
   forbidding other apps' packages and paths), and every package's block that forbids importing apps
   (the path group `**/apps/**` and package names such as `@autologger/server`,
-  `@autologger/web`, `@autologger/contract`, `@nrvo/study-server`, `@nrvo/factory-server`).
+  `@autologger/web`, `@autologger/contract`, `@nrvo/study-server`, `@nrvo/factory`).
 - `tsconfig.base.json` / project references, if any name app paths.
 - Packages that read an app's files: `packages/documents/test/db.ts` and
   `packages/knowledge/test/db.ts` apply AutoLogger's migrations (`apps/autologger/server/drizzle`)

@@ -74,8 +74,7 @@
                   "@autologger/web": "The kernel never imports a variant.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -111,8 +110,7 @@
                   "@nrvo/media": "The host knows no module.",
                   "@nrvo/documents": "The host knows no module.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "The host never imports a variant.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "The host never imports a variant."
                 },
                 "patterns": [
                   {
@@ -146,8 +144,7 @@
                   "@nrvo/media": "Knowledge reaches sources through its host, not another module.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -185,8 +182,7 @@
                   "@nrvo/media": "Transcripts reaches recordings through its host, not another module.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -224,8 +220,7 @@
                   "@nrvo/transcripts": "Media never imports another module: tell the host (recordingsDeleted) instead.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -268,8 +263,7 @@
                   "@nrvo/media": "Documents never imports another module: the variant links them through its hosts.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -315,8 +309,7 @@
                   "@nrvo/documents": "packages/ui is browser code: import @nrvo/documents/contract, not the module's server entry.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -361,8 +354,7 @@
                 "paths": {
                   "@nrvo/study-server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
                   "@nrvo/study-web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
-                  "@nrvo/factory-server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
-                  "@nrvo/factory-web": "Variants never import each other; shared browser code lives in @nrvo/ui."
+                  "@nrvo/factory": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module)."
                 },
                 "patterns": [
                   {
@@ -370,7 +362,7 @@
                     "message": "Variants never import each other; move shared code into a package."
                   },
                   {
-                    "group": ["**/apps/factory/**"],
+                    "group": ["**/workers/factory/**"],
                     "message": "Variants never import each other; move shared code into a package."
                   }
                 ]
@@ -392,8 +384,7 @@
                   "@autologger/contract": "Study is its own variant: @autologger/contract is AutoLogger's aggregate contract. Import the module's /contract subpath.",
                   "@autologger/server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
                   "@autologger/web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
-                  "@nrvo/factory-server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
-                  "@nrvo/factory-web": "Variants never import each other; shared browser code lives in @nrvo/ui."
+                  "@nrvo/factory": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module)."
                 },
                 "patterns": [
                   {
@@ -401,7 +392,7 @@
                     "message": "Variants never import each other; move shared code into a package."
                   },
                   {
-                    "group": ["**/apps/factory/**"],
+                    "group": ["**/workers/factory/**"],
                     "message": "Variants never import each other; move shared code into a package."
                   }
                 ]
@@ -412,7 +403,7 @@
       }
     },
     {
-      "includes": ["apps/factory/**"],
+      "includes": ["workers/factory/**"],
       "linter": {
         "rules": {
           "style": {

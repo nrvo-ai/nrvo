@@ -1,7 +1,7 @@
-# Factory on this machine (apps/factory/docs/factory.md):
+# Factory on this machine (workers/factory/docs/factory.md):
 #   docker compose -f compose.factory.yaml up -d
 # Its own Postgres on port 54349. Run the server, worker and web app from the repo
-# (npm run dev / dev:worker -w @nrvo/factory-server, npm run dev -w @nrvo/factory-web), with
+# (npm run dev / dev:worker -w @nrvo/factory, npm run dev -w @nrvo/factory), with
 # FACTORY_DATABASE_URL in .env.factory. Factory needs no object storage or stt service.
 name: factory
 services:

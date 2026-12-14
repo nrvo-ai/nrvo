@@ -15,7 +15,7 @@ plugins/*/evals/results/
 apps/study/server/data/
 
 # Factory run-time data
-apps/factory/server/data/
+workers/factory/data/
 
 
 # YouTube cookies and other deploy secrets mounted by compose (apps/autologger/secrets/)

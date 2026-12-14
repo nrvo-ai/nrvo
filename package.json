@@ -11,7 +11,7 @@
     "apps/*",
     "apps/autologger/*",
     "apps/study/*",
-    "apps/factory/*"
+    "workers/*"
   ],
   "scripts": {
     "dev:server": "npm run dev -w @autologger/server",

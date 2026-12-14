@@ -45,15 +45,19 @@ export abstract class AccountObjectBase<E = unknown>
       await Promise.resolve();
       ctx.storage.sql.exec(HOST_IDENTITY_DDL);
       ctx.storage.sql.exec(KERNEL_CHANGES_DDL);
-      this.migrate();
+      await this.migrate();
     });
   }
 
   /** The app's host config (built from `this.env`); read once per object instance. */
   abstract hostConfig(): HostConfig;
 
-  /** Create the app's own tables in this object (DDL through `this.ctx.storage.sql`). */
-  abstract migrate(): void;
+  /**
+   * Create the app's own tables in this object (DDL through `this.ctx.storage.sql`, or
+   * drizzle's durable-sqlite `migrate`). Runs before any request reaches the object; a throw
+   * fails the object's start.
+   */
+  abstract migrate(): void | Promise<void>;
 
   /**
    * Runs in the sign-up transaction after a new user row is inserted (e.g. a personal team).

@@ -4,7 +4,7 @@ Nrvo is a kernel for building agent-native apps; this monorepo holds the platfor
 built on it. Read ARCHITECTURE.md first. Shared code is in `packages/` (`@nrvo/*`: kernel, host,
 ui and the knowledge, transcripts, media and documents modules). Each app lives in one folder
 with its own `CLAUDE.md`: AutoLogger in `apps/autologger/`, Study in `apps/study/`, Factory in
-`apps/factory/`, the stt service in `apps/stt/`. Read the `CLAUDE.md` of the app or package you change. The rules that keep
+`workers/factory/`, the stt service in `apps/stt/`. Read the `CLAUDE.md` of the app or package you change. The rules that keep
 this codebase clean:
 
 - **One op per capability.** New behaviour = a new op (`defineOp`) in the app's or module's ops

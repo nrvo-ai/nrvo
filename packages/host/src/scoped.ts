@@ -41,13 +41,16 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
       // After construction, so a subclass's migrate() can use its own fields.
       await Promise.resolve();
       ctx.storage.sql.exec(KERNEL_CHANGES_DDL);
-      this.migrate();
+      await this.migrate();
       this.#self = (await ctx.storage.get<ObjectRef>(SELF_KEY)) ?? null;
     });
   }
 
-  /** Create the object's tables (DDL through `this.ctx.storage.sql`). */
-  abstract migrate(): void;
+  /**
+   * Create the object's tables (DDL through `this.ctx.storage.sql`, or drizzle's durable-sqlite
+   * `migrate`). Runs before any request reaches the object; a throw fails the object's start.
+   */
+  abstract migrate(): void | Promise<void>;
 
   /** This object's ref, once a call has named it (null before the first call). */
   get self(): ObjectRef | null {
