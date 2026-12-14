@@ -104,8 +104,11 @@ holds, so no agent can act as them. Elsewhere it answers `not_found`.
 ```bash
 curl -s -c /tmp/factory.jar -H 'content-type: application/json' \
   -d '{"email":"you@example.com"}' $URL/auth/dev-login          # the first account is a superadmin
-curl -s -b /tmp/factory.jar -H 'content-type: application/json' -d '{}' $URL/api/rpc/dev.seed
+curl -s -b /tmp/factory.jar -H "Origin: $URL" -H 'content-type: application/json' -d '{}' $URL/api/rpc/dev.seed
 ```
+
+A write that carries the session cookie must come from Factory's own origin (a browser says so;
+curl needs `-H "Origin: $URL"`), and `/api/rpc` takes `application/json` only.
 
 ## Verify
 
@@ -114,8 +117,9 @@ After a deploy, check each of these (`$URL` as above, `$J` a cookie jar):
 1. **Health:** `curl -s $URL/healthz` answers `{"ok":true}`; `curl -s $URL/` is the web app's HTML.
 2. **Dev login:** `curl -s -c $J -H 'content-type: application/json' -d '{"email":"you@example.com"}'
    $URL/auth/dev-login` answers `{"ok":true,...}` (and the sign-in page offers it in a browser).
-3. **Create a team:** `POST $URL/api/rpc/teams.create` with `{"name":"Smoke"}` (cookie `-b $J`);
-   `teams.list` shows it.
+3. **Create a team:** `POST $URL/api/rpc/teams.create` with `{"name":"Smoke"}` (cookie `-b $J`,
+   `-H "Origin: $URL"`); `teams.list` shows it. Without the `Origin` header the same call answers
+   403, and with `content-type: text/plain` 415.
 4. **Create a card:** run `dev.seed` (above), take a repo id from `repos.list` `{"teamId":"<Factory
    dev team id>"}`, then `cards.create` `{"teamId":…,"repoId":…,"title":"Smoke card"}`.
 5. **The board shows it:** `cards.list` `{"teamId":…}` includes "Smoke card", and so does the Board
@@ -140,6 +144,30 @@ After a deploy, check each of these (`$URL` as above, `$J` a cookie jar):
    That is the API's wording; the binding's own (`flow.get` in the Worker) shows only in the logs
    (`ocd --system logs`) when a lookup fails. A different wording makes a redelivery whose Workflow
    was never started answer 500 instead of starting it.
+
+9. **A fresh team object's first call** (`ctx.id.name`): right after `teams.create`, the new
+   team's first op (`cards.list` `{"teamId":…}`) answers `{"ok":true,"data":[]}`. A `not_found`
+   there means open-compute names the object differently from `idFromName` (`ScopedObjectBase`
+   checks the ref against `ctx.id.name` when the runtime gives it).
+10. **A failing op leaves nothing** (`storage.transaction` rollback on open-compute): every op's
+    writes and change-log entries rely on it. No Factory op fails after a write on demand, so
+    deploy a scratch Worker with a SQLite Durable Object whose `fetch` runs
+    `await ctx.storage.transaction(async () => { ctx.storage.sql.exec('INSERT INTO t VALUES (1)');
+    throw new Error('x'); })` (table `t` created first), catches the throw, and answers
+    `SELECT count(*) FROM t`: it must be 0. Delete the scratch Worker afterwards.
+11. **Empty secrets accepted:** a deploy with an optional secret set to `""` (e.g.
+    `POSTHOG_KEY`) starts, `/healthz` answers, and the feature reads as off (`/api/capabilities`
+    shows `posthog: null`).
+12. **A claim right after an unclaimed delivery** (`sendEvent` before `waitForEvent`): post a
+    signed `issues` delivery for an installation no team has claimed, then claim it at once
+    (Setup, Install) before the instance has reached its wait. The card appears within seconds,
+    not after the hourly claim check: open-compute must keep an event sent before the instance
+    waits for it.
+13. **A 55 s `inbox.wait` over ocd:** with an orchestrator key, call `inbox_wait` with
+    `{"waitSec":55}` on an empty inbox; it answers `[]` after about 55 s (not a proxy timeout or
+    an error), and a message routed to the agent during the wait ends it early.
+14. **Duplicate deliveries and an unknown instance:** items 7 and 8 above (open-compute's "already
+    exists" and "not found" wording).
 
 ## Register a GitHub App
 
@@ -207,6 +235,8 @@ applied once the claim comes.
 
 ## Agents
 
-An agent connects over MCP at `/mcp` (OAuth 2.1, or a personal access token from Setup) as the
-person who runs it, and adds a per-agent key: `orchestrator_register` and `leads_register` return
-one, shown once. `FACTORY_INSTRUCTIONS` in `src/mcp.ts` is what the agent reads.
+An agent connects over MCP at `/mcp` with a personal access token from Setup (`Authorization:
+Bearer <token>`) as the person who runs it, and adds a per-agent key: `orchestrator_register` and `leads_register` return
+one, shown once. `FACTORY_INSTRUCTIONS` in `src/mcp.ts` is what the agent reads. MCP clients that
+sign in with OAuth do not work yet: the host's OAuth server sends people to a consent screen
+(`/oauth/consent`) that Factory does not have.

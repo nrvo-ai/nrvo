@@ -82,7 +82,7 @@
                   "@nrvo/factory": "The kernel never imports an app or a Worker.",
                   "@nrvo/kernel-pg": "The Postgres platform is frozen for AutoLogger and Study until they move: nothing new imports @nrvo/kernel-pg or @nrvo/host-node.",
                   "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study until they move: nothing new imports @nrvo/kernel-pg or @nrvo/host-node.",
-                  "hono": "The kernel imports only its own files, zod, drizzle-orm and cloudflare:workers."
+                  "hono": "The kernel imports only its own files, zod, drizzle-orm, cloudflare:workers and node:* built-ins (nodejs_compat)."
                 },
                 "patterns": [
                   {

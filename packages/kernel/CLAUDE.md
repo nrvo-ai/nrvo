@@ -5,7 +5,8 @@ The base every app builds on for Workers and SQLite Durable Objects: the ops reg
 in-object realtime bus and the per-object op queue. The Postgres twin is `packages/kernel-pg`
 (frozen; AutoLogger and Study run on it until they move). Host: `packages/host`.
 
-- **Imports:** its own files, `zod`, `drizzle-orm` and `cloudflare:workers` only. Never the host, a
+- **Imports:** its own files, `zod`, `drizzle-orm`, `cloudflare:workers` and `node:*` built-ins
+  (the Workers' `nodejs_compat`, e.g. `node:crypto` in `ids.ts`) only. Never the host, a
   module, an app or a Worker, and never `@nrvo/kernel-pg` (lint enforces it).
 - **Knows no app nouns.** Apps plug in through `Register`/`Names` augmentation and the `register*`
   hooks.

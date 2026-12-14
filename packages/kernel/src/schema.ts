@@ -2,8 +2,9 @@
 // teams live in the account object and are owned by the host, not here. Scope ids in a change
 // (session, show, team) are plain ids: there are no cross-object foreign keys.
 //
-// Until drizzle-kit generates migrations (Task 6), an object creates the table by running
-// KERNEL_CHANGES_DDL on construction; it must match `changes` below.
+// Tables are created from DDL on start: an object runs KERNEL_CHANGES_DDL on construction, and it
+// must match `changes` below. A versioned migration path is due before any data must be kept
+// (plan 2).
 
 import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';

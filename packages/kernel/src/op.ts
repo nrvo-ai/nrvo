@@ -194,8 +194,10 @@ export interface OpDef<N extends OpName, P = undefined> {
    * Optional long-poll. Called before the transaction, so it can start listening on the object's
    * bus and miss nothing. After commit, `wait(result)` returns a promise that resolves when the
    * answer may have changed, on timeout or on `signal` abort, and the op runs again in a fresh
-   * transaction (unless aborted); null answers at once. Waiting must not touch the database.
-   * `cancel` is always called at the end.
+   * transaction (unless aborted); null answers at once. Waiting writes nothing and opens no
+   * transaction; it may make short reads outside the op queue (Factory's inbox reads the agent's
+   * topic), which can see another op's uncommitted state, so they must be idempotent and only
+   * decide whether to wait. `cancel` is always called at the end.
    */
   watch?(
     input: OpParsed<N>,

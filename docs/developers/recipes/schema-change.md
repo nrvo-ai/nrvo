@@ -1,6 +1,6 @@
 # Change the schema
 
-For any new table, column, index, constraint or backfill in AutoLogger, Study or a module. Registering
+For any new table, column, index, constraint or backfill in AutoLogger, Study, Factory or a module. Registering
 undo or scopes for a new table: `packages/kernel-pg/CLAUDE.md`; the op that uses it:
 [add-op.md](add-op.md). Read the owning package's `CLAUDE.md` before changing a module's tables.
 
@@ -9,21 +9,33 @@ exception is a custom data migration (below).
 
 ## Where the table lives, and where to generate
 
-| Tables in                                              | Generate (`npx drizzle-kit generate --name <short_name>`) in            |
-| ------------------------------------------------------ | ----------------------------------------------------------------------- |
-| `apps/autologger/server/src/db/schema.ts` (AutoLogger) | `apps/autologger/server`                                                |
-| `packages/kernel-pg/src/schema.ts`                     | `apps/autologger/server`, `apps/study/server` **and** `workers/factory` |
-| `packages/knowledge/src/schema.ts`                     | `apps/autologger/server` **and** `apps/study/server`                    |
-| `packages/transcripts/src/schema.ts`                   | `apps/autologger/server` **and** `apps/study/server`                    |
-| `packages/media/src/schema.ts`                         | `apps/autologger/server` **and** `apps/study/server`                    |
-| `packages/documents/src/schema.ts`                     | `packages/documents` (its own migrations; AutoLogger does not use it)   |
-| `apps/study/server/src/schema.ts`                      | `apps/study/server` (`npm run db:generate -w @nrvo/study-server`)       |
-| `workers/factory/src/schema.ts`                        | `workers/factory` (`npm run db:generate -w @nrvo/factory`)              |
+| Tables in                                              | Generate (`npx drizzle-kit generate --name <short_name>`) in          |
+| ------------------------------------------------------ | --------------------------------------------------------------------- |
+| `apps/autologger/server/src/db/schema.ts` (AutoLogger) | `apps/autologger/server`                                              |
+| `packages/kernel-pg/src/schema.ts`                     | `apps/autologger/server` **and** `apps/study/server`                  |
+| `packages/knowledge/src/schema.ts`                     | `apps/autologger/server` **and** `apps/study/server`                  |
+| `packages/transcripts/src/schema.ts`                   | `apps/autologger/server` **and** `apps/study/server`                  |
+| `packages/media/src/schema.ts`                         | `apps/autologger/server` **and** `apps/study/server`                  |
+| `packages/documents/src/schema.ts`                     | `packages/documents` (its own migrations; AutoLogger does not use it) |
+| `apps/study/server/src/schema.ts`                      | `apps/study/server` (`npm run db:generate -w @nrvo/study-server`)     |
+| `workers/factory/src/schema/{account,team}.ts`         | `workers/factory` (`npm run db:generate -w @nrvo/factory`; see below) |
 
 `apps/autologger/server/drizzle.config.ts` reads only AutoLogger's `src/db/schema.ts`, which
 re-exports the kernel and module tables; `apps/study/server/drizzle.config.ts` lists the kernel,
-knowledge, media and transcripts schema files plus Study's own; `workers/factory/drizzle.config.ts` lists the kernel's and Factory's own.
-A kernel or module change missed in one of them leaves that app's database behind.
+knowledge, media and transcripts schema files plus Study's own. A kernel or module change missed in
+one of them leaves that app's database behind.
+
+**Factory** (Workers, SQLite Durable Objects) is different. Its drizzle config covers only
+Factory's own tables, in two sets: `src/schema/account.ts` → `drizzle/account` (the account
+object) and `src/schema/team.ts` → `drizzle/team` (each team object); `npm run db:generate -w
+@nrvo/factory` generates both. Each object applies its set itself when it starts (drizzle's
+durable-sqlite `migrate`, in its `migrate()`); there is no migrate command. The tables of
+`packages/host` (identity) and `packages/kernel` (the change log) are not migrations at all: each
+object creates them from DDL on start (`HOST_IDENTITY_DDL`, `KERNEL_CHANGES_DDL`), which must
+match their schema files (a versioned migration path for them is due before their data must be
+kept). `kernel-pg` changes never touch Factory. Timestamps on the Workers side are integer
+milliseconds whose defaults are set by the app (`$defaultFn`), not by SQLite: a raw SQL insert
+must set `created_at` and `updated_at` itself.
 
 ## Steps
 
@@ -47,8 +59,8 @@ A kernel or module change missed in one of them leaves that app's database behin
    be NOT NULL on existing data: add it nullable or with a default first. Moving a table between
    Postgres schemas prompts interactively ("renamed from …"); answer it, don't script around it.
 4. Apply: `npm run db:migrate` (AutoLogger; the API also migrates on boot) and
-   `npm run db:migrate -w @nrvo/study-server` (or `-w @nrvo/factory`) when that set changed. Test databases
-   migrate themselves.
+   `npm run db:migrate -w @nrvo/study-server` when that set changed. Test databases migrate
+   themselves. Factory needs no step: each object applies its set when it next starts.
 5. Update the mappers and wire types: `apps/autologger/server/src/ops/map.ts` and
    `apps/autologger/contract/src/entities.ts` (AutoLogger), or the module's `src/contract/`; then every op
    that reads or writes the table.

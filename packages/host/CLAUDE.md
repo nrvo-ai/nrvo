@@ -10,7 +10,8 @@ twin is `packages/host-node` (frozen; AutoLogger and Study run on it until they 
 ## Layout
 
 ```
-src/worker.ts    createWorkerApp: the Worker's Hono app (auth, OAuth, MCP, RPC routes, health)
+src/worker.ts    createWorkerApp: the Worker's Hono app (auth, OAuth, MCP, RPC routes, health);
+                 ACCOUNT_PATHS lists what goes to the account object, the rest to the web app
 src/router.ts    routeOp: run an op in its home object. Resolves the caller's role in the account
                  object on every call (never cached in a scope object), then calls the home
                  object over RPC; results cross RPC as envelopes ({ ok, data } | { ok: false,
@@ -22,16 +23,18 @@ src/scoped.ts    ScopedObjectBase: one object per scope, named `kind:id`; runOp 
 src/auth.ts, tokens.ts, oauth.ts, oauth-core.ts   sign-in, token hashing, OAuth endpoints, pure helpers
 src/mcp.ts, mcpConfig.ts, coerce.ts, rpc.ts       MCP tools per op, configureMcp, RPC route
 src/config.ts    HostConfig (public URL, sign-in options, naming); assertHostConfig
-src/github.ts    GitHub webhook signature verification helpers
+src/origin.ts    crossOriginProblem: the same-origin rule for cookie-authenticated writes
+src/github.ts    appJwt: the GitHub App JWT for apps that act as a GitHub App
 src/schema.ts    the host's identity tables and the change-log DDL every object gets
 test/            vitest in the Workers pool (@cloudflare/vitest-pool-workers), real objects
 ```
 
 ## Rules
 
-- **Imports:** only `@nrvo/kernel`, `hono`, `drizzle-orm`, `zod`, `arctic`, the MCP SDK and
-  `cloudflare:workers`. It never imports a module, an app or a Worker, and never `@nrvo/kernel-pg`
-  or `@nrvo/host-node` (lint enforces it). An app hands its config, ops and object classes in.
+- **Imports:** only `@nrvo/kernel`, `hono`, `drizzle-orm`, `zod`, `arctic`, the MCP SDK,
+  `cloudflare:workers` and `node:*` built-ins (`nodejs_compat`, e.g. `node:crypto` in
+  `github.ts`). It never imports a module, an app or a Worker, and never `@nrvo/kernel-pg` or
+  `@nrvo/host-node` (lint enforces it). An app hands its config, ops and object classes in.
 - **No module-level database handle.** Several object instances can share an isolate: every query
   goes through the `db` of the object or of the op context.
 - **An op runs in its home object** (`OpDef.home`; no home means the account object). One storage
@@ -43,7 +46,13 @@ test/            vitest in the Workers pool (@cloudflare/vitest-pool-workers), r
 - **One object never reads another's storage;** cross-object work is an RPC call to the owner.
 - **Surfaces:** the router takes the caller's surface from how they signed in, never from the
   request. `'internal'` ops are server-only (Worker routes, Workflows) and answer `not_found` on
-  every public surface; they run via `runSystemOp`.
+  every public surface. They run either as a person, through `routeOp(..., 'internal')` (the
+  home object's `runOp`, with the role the router read), or as the system, through
+  `ScopedObjectBase.runSystemOp` (`systemActor`, no role).
+- **Cookie-authenticated writes** (any method but GET and HEAD carrying the session cookie) are
+  accepted only from the app's own origin (`origin.ts`: `Sec-Fetch-Site` same-origin or none, or
+  else `Origin` equal to the public URL's): sibling Workers on open-compute are same-site.
+  `/api/rpc` takes `application/json` only (415). Bearer callers are unaffected.
 - **Long-polls** cannot carry an `AbortSignal` across RPC: they end at their own deadline.
 - Erasable TypeScript only; relative imports end in `.ts`.
 
