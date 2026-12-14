@@ -226,6 +226,30 @@ describe('HTTP', () => {
 });
 
 describe('internal ops', () => {
+  it('a scoped object runs an internal op as the system, with no role', async () => {
+    const team = env.TEAM.get(env.TEAM.idFromName(objectName({ kind: 'team', id: 'team_s' })));
+    const self = { kind: 'team', id: 'team_s' };
+    expect(
+      await team.runSystemOp(self, 'notes.internal', { team: 'team_s', id: 'n1' }, 'GitHub'),
+    ).toEqual({ ok: true, data: { id: 'n1', role: null } });
+    // Only internal ops: a client op answers as if unknown.
+    const out = await team.runSystemOp(
+      self,
+      'notes.add',
+      { team: 'team_s', id: 'n', body: 'b' },
+      'GitHub',
+    );
+    expect(out).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    // Its ref is checked as runOp checks it.
+    const other = await team.runSystemOp(
+      { kind: 'team', id: 'team_x' },
+      'notes.internal',
+      { team: 'team_x', id: 'n' },
+      'GitHub',
+    );
+    expect(other).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
   it('server code runs them with routeOp; RPC and MCP cannot reach them', async () => {
     const ann = await member();
     await addTeam('team_a', ann.user.id, 'owner');

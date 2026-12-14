@@ -7,14 +7,27 @@
 // gives the installation to the team (one transaction); then the op installations.importRepos runs
 // in the team object as the installer, bringing in its repos and recording the claim. If the team half fails the claim
 // stands and the installer sees error=github; installing again repeats both halves safely.
+// Webhook Workflows that were waiting for the claim are woken once the account half is done.
 
 import { routeOp } from '@nrvo/host';
 import type { Env } from '../env.ts';
+import { CLAIMED_EVENT, type ClaimedPayload } from '../flows/github-event.ts';
 import { accountObject } from '../objects/stubs.ts';
 import { routerEnv } from '../router.ts';
 import { github } from './api.ts';
 
 export const GITHUB_SETUP_ROUTE = '/github/setup';
+
+/** Tell each waiting GitHubEventFlow instance its installation's team (best effort, logged). */
+async function wakeWaiters(env: Env, ids: string[], teamId: string): Promise<void> {
+  const payload: ClaimedPayload = { teamId };
+  for (const id of ids)
+    try {
+      await (await env.GITHUB_EVENT_FLOW.get(id)).sendEvent({ type: CLAIMED_EVENT, payload });
+    } catch (e) {
+      console.error('github setup: could not wake a waiting event', (e as Error).message);
+    }
+}
 
 const to = (path: string) => new Response(null, { status: 302, headers: { Location: path } });
 const refuse = (error: 'expired' | 'signin' | 'not_admin' | 'claimed' | 'github') =>
@@ -63,6 +76,8 @@ export async function handleGitHubSetup(req: Request, env: Env): Promise<Respons
     accountType: info.accountType,
   });
   if (!claimed.ok) return refuse(claimed.error);
+  // Events that arrived before the claim waited for it: their Workflows go on to apply them.
+  await wakeWaiters(env, claimed.waiters, state.teamId);
   try {
     // An op in the team object, as the installer: the kernel records its change and publishes.
     await routeOp(

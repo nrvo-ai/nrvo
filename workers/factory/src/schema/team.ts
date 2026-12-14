@@ -201,3 +201,13 @@ export const pulls = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.repoId, t.number] })],
 );
+
+/**
+ * Webhook deliveries this team object has applied (github.event), with what the apply returned:
+ * a Workflow step retried after its apply committed gets the same answer and writes nothing.
+ */
+export const appliedDeliveries = sqliteTable('applied_deliveries', {
+  deliveryId: text('delivery_id').primaryKey(),
+  result: text('result', { mode: 'json' }).notNull(),
+  createdAt: now('created_at'),
+});

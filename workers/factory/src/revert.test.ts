@@ -1,18 +1,38 @@
 // Undo (changes.revert) of every Factory change entity: what comes back, what refuses, and that
 // nothing else is deleted along the way. Team changes live in the team object's change log.
 
+import { env } from 'cloudflare:test';
 import { type ChangeRow, changes, type Db, snapshot } from '@nrvo/kernel';
 import { and, count, desc, eq, sql } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { githubEventSteps } from './flows/github-event.ts';
 import { useGitHub } from './github/api.ts';
 import { fakeGitHub } from './github/fake.ts';
+import { fx } from './github/fixtures/index.ts';
 import { cards, installations, leads, messages, orchestrators, repos } from './schema.ts';
-import { call, codeOf, idIn, inAccount, inTeam, signUp } from './test/helpers.ts';
+import {
+  account,
+  call,
+  codeOf,
+  idIn,
+  inAccount,
+  inlineStep,
+  inTeam,
+  signUp,
+} from './test/helpers.ts';
 
 beforeEach(() => {
   useGitHub(fakeGitHub());
 });
+
+let deliveries = 0;
+/** A webhook delivery as GitHub sends it, applied by GitHubEventFlow's steps. */
+async function deliver(event: string, body: Record<string, unknown>) {
+  const id = `rev-${++deliveries}`;
+  await account().recordDelivery(id, event, JSON.stringify(body), '77');
+  await githubEventSteps(env, id, id, inlineStep);
+}
 
 let teamOfTest = '';
 /** The team object's database of the test's team. */
@@ -108,10 +128,10 @@ describe('changes.revert', () => {
     );
 
     const orchestrator = await call(member, 'orchestrator.register', { teamId, host: 'box' });
-    const newCard = async () => {
+    const newCard = async (extra: Partial<typeof cards.$inferInsert> = {}) => {
       const id = idIn(teamId, 'card');
       await db((d) =>
-        d.insert(cards).values({ id, teamId, repoId: r77, title: 't', source: 'web' }),
+        d.insert(cards).values({ id, teamId, repoId: r77, title: 't', source: 'web', ...extra }),
       );
       await call(member, 'cards.claim', { ...orchestrator, cardId: id });
       return id;
@@ -125,38 +145,26 @@ describe('changes.revert', () => {
       host: 'box',
       tmuxSession: 'lead-1',
     });
-    const claimedCard = await newCard();
-    // A message the system wrote (a webhook): no actor. (GitHub events are applied in the team
-    // object from Task 9; here the row and its change are written as that would.)
-    const systemMsgId = idIn(teamId, 'msg');
-    await db((d) =>
-      d.insert(messages).values({
-        id: systemMsgId,
-        teamId,
-        target: 'orchestrator',
-        cardId: claimedCard,
-        kind: 'mention',
-        state: 'pending',
-        repoFullName: 'acme/web',
-        number: 1,
-        githubId: 'comment:1',
-        url: '',
-        authorLogin: 'alice',
-        authorAssociation: 'MEMBER',
-        body: '@agent hi',
+    // A card that came from issue #1 of acme/web, claimed.
+    const claimedCard = await newCard({ source: 'issue', sourceNumber: 1, issueNumber: 1 });
+    // A message the system wrote: a member's @agent on that issue, applied by the webhook path.
+    await deliver(
+      'issue_comment',
+      fx('issue_comment', (p) => {
+        p.installation = { id: 77, account: { login: 'acme', type: 'User' } };
+        p.repository = { id: 770, full_name: 'acme/web', html_url: 'https://github.com/acme/web' };
+        p.issue.number = 1;
+        p.comment.id = 1;
+        p.comment.body = '@agent hi';
       }),
     );
     const [systemMsg] = await db((d) =>
       d.select().from(messages).where(eq(messages.githubId, 'comment:1')),
     );
-    await logChange(teamId, {
-      via: 'system',
-      op: 'github.event',
-      entity: 'message',
-      entityId: systemMsgId,
-      kind: 'create',
-      summary: 'Mention from alice',
-      after: snapshot(systemMsg),
+    expect(systemMsg).toMatchObject({
+      kind: 'mention',
+      cardId: claimedCard,
+      target: 'orchestrator',
     });
 
     const start = await counts();
@@ -165,26 +173,14 @@ describe('changes.revert', () => {
 
     // Installation: never undone, neither the claim nor the system's later updates.
     expect(await revert(owner, (await latestChange('installation', '77')).id)).toBe('conflict');
-    const [beforeSuspend] = await inAccount((d) =>
-      d.select().from(installations).where(eq(installations.id, '77')),
+    // GitHub suspends the App: the webhook path updates the installation and logs it as the system.
+    await deliver(
+      'installation',
+      fx('installation', (p) => {
+        p.action = 'suspend';
+        p.installation = { id: 77, account: { login: 'acme', type: 'User' } };
+      }),
     );
-    const [afterSuspend] = await inAccount((d) =>
-      d
-        .update(installations)
-        .set({ suspended: true })
-        .where(eq(installations.id, '77'))
-        .returning(),
-    );
-    await logChange(teamId, {
-      via: 'system',
-      op: 'github.event',
-      entity: 'installation',
-      entityId: '77',
-      kind: 'update',
-      summary: 'GitHub suspended the installation on acme',
-      before: snapshot(beforeSuspend),
-      after: snapshot(afterSuspend),
-    });
     const suspended = await latestChange('installation', '77');
     expect(suspended).toMatchObject({ via: 'system', actorId: null, kind: 'update' });
     expect(await revert(member, suspended.id)).toBe('forbidden');

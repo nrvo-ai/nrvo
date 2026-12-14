@@ -18,6 +18,8 @@ export default defineWorkersConfig({
       'src/agents.test.ts',
       'src/board.test.ts',
       'src/factory.test.ts',
+      'src/flows/*.test.ts',
+      'src/github/*.test.ts',
       'src/inbox.test.ts',
       'src/installations.test.ts',
       'src/leads.test.ts',
@@ -34,12 +36,18 @@ export default defineWorkersConfig({
             ACCOUNT: { className: 'AccountObject', useSQLite: true },
             TEAM: { className: 'TeamObject', useSQLite: true },
           },
+          workflows: {
+            GITHUB_EVENT_FLOW: { name: 'factory-github-event', className: 'GitHubEventFlow' },
+            PR_CHECK_FLOW: { name: 'factory-pr-check', className: 'PrCheckFlow' },
+          },
           bindings: {
             FACTORY_PUBLIC_URL: 'http://localhost',
             DEV_LOGIN: '0',
             // Test accounts are active at once (the default makes them wait for a superadmin).
             FACTORY_REQUIRE_APPROVAL: '0',
             SUPERADMIN_EMAILS: '',
+            // The webhook tests sign their deliveries with it.
+            GITHUB_WEBHOOK_SECRET: 'whsec_test',
           },
         },
       },

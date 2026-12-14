@@ -17,6 +17,9 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
   contract.ts     op inputs/outputs (web-safe; exported as @nrvo/factory/contract)
   ops/            Factory's ops; index.ts registers the ported ones
   held.ts         releasing a held card (messages.approve and the GitHub router)
+  github/         webhook (verify, store, start a Workflow), route.ts (event → actions), apply.ts
+                  (internal ops github.event / github.prCheck), setup.ts (install claim), api client
+  flows/          Workflows: GitHubEventFlow (one per delivery), PrCheckFlow (a delayed PR check)
 drizzle/        account/ and team/: one migration set per kind of object
 web/            Vite + React on @nrvo/ui: the board, the hold queue, setup
   src/api.ts      typed rpc, query keys, hooks; no socket: live screens poll (LIVE, 5 s)
@@ -34,7 +37,7 @@ another app.
 - **Never import another app** (`apps/autologger`, `apps/study` or their packages). Biome enforces it.
 - Every capability is an op (`noun.verb`), authorized inside `run` with `requireTeam` / `requireCard`
   from `scopes.ts`; missing access is `not_found`. Content writes call `ctx.record`.
-- **Two non-op routes only:** `POST /hooks/github` (verify, dedupe, queue) and `GET /github/setup`
+- **Two non-op routes only:** `POST /hooks/github` (verify, store, start the delivery's Workflow) and `GET /github/setup`
   (complete the install claim). No business logic in either. Anything else is an op.
 - **Human-only ops** have `surfaces: ['web']`, never `'mcp'`: `messages.approve`, `messages.dismiss`,
   `cards.create`, `installations.*`, `repos.list`, `leads.remove` and every `teams.*` op that changes
@@ -42,7 +45,9 @@ another app.
   write.
 - **Internal ops** (only Factory's own routes run them) have `surfaces: ['internal']`: no client
   surface reaches them and they are in no catalog. `installations.importRepos` is the team half of
-  the install claim that `GET /github/setup` runs with `routeOp(..., 'internal')`.
+  the install claim that `GET /github/setup` runs with `routeOp(..., 'internal')`. `github.event` and
+  `github.prCheck` are run by the Workflows through `TeamObject.applyGitHubEvent` / `runPrCheck`
+  as the system (`runSystemOp`: no caller, no role; changes recorded `via: 'system'`, no actor).
 - **Agents may never** approve or dismiss held messages, create or close cards, retire leads,
   merge a PR or mark one ready. The service never runs an agent or calls an LLM.
 - **Held cards:** a request from an outsider is a card with `held = true` plus a `held` message.

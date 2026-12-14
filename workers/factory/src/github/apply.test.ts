@@ -1,63 +1,123 @@
-// Routing applied to the database: cards, messages, lanes, the PR mirror and pr_check.
+// Routing applied to a team object: cards, messages, lanes, the PR mirror and PR checks. Each
+// event is stored in the account object as the webhook stores it, then run through
+// GitHubEventFlow's steps with an inline `step` (flows.test.ts runs the real Workflows).
 
-import { readFileSync } from 'node:fs';
-import {
-  type Actor,
-  changes,
-  type JobRow,
-  jobs,
-  newId,
-  scopeTopic,
-  subscribe,
-} from '@nrvo/kernel-pg';
+import { env, runInDurableObject } from 'cloudflare:test';
+import { type Actor, changes, type Db, type Topic } from '@nrvo/kernel';
 import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import '../app.ts'; // configures the host (sign-up hooks)
-import '../ops/index.ts';
-import { db, sqlClient } from '../db.ts';
-import { env } from '../env.ts';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Env } from '../env.ts';
+import { githubEventSteps } from '../flows/github-event.ts';
+import { prCheckSteps } from '../flows/pr-check.ts';
 import { cards, installations, issueLinks, leads, messages, pulls, repos } from '../schema.ts';
-import { call, codeOf, resetDb, signUp } from '../test/helpers.ts';
+import {
+  account,
+  call,
+  codeOf,
+  idIn,
+  inAccount,
+  inlineStep,
+  signUp,
+  teamObject,
+} from '../test/helpers.ts';
 import { useGitHub } from './api.ts';
-import { runGitHubEvent, runPrCheck } from './apply.ts';
+import { pullIdOf } from './apply.ts';
 import { type FakeGitHub, fakeGitHub } from './fake.ts';
+import { fx, type Payload } from './fixtures/index.ts';
 
-// biome-ignore lint/suspicious/noExplicitAny: webhook payloads are untyped JSON
-type Payload = any;
-
-function fx(name: string, edit: (p: Payload) => void = () => {}): Payload {
-  const p = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
-  edit(p);
-  return p;
+/**
+ * A query builder on the test team's object database: the chain is recorded here and run inside
+ * the object when awaited, so the assertions read as they did on Postgres.
+ */
+function remoteDb(run: <T>(fn: (db: Db) => Promise<T>) => Promise<T>): Db {
+  const chain = (calls: [PropertyKey, unknown[]][]): unknown =>
+    new Proxy(() => {}, {
+      get(_t, prop) {
+        if (prop === 'then')
+          return (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) =>
+            run(
+              (d) =>
+                calls.reduce<unknown>(
+                  // biome-ignore lint/suspicious/noExplicitAny: replaying a recorded builder chain
+                  (q, [m, args]) => (q as any)[m](...args),
+                  d,
+                ) as Promise<unknown>,
+            ).then(ok, ko);
+        return (...args: unknown[]) => chain([...calls, [prop, args]]);
+      },
+    });
+  return chain([]) as Db;
 }
 
 let seq = 0;
-const job = (kind: JobRow['kind'], payload: unknown) =>
-  ({ id: `job_${++seq}`, kind, payload }) as unknown as JobRow;
-const event = (name: string, body: Payload, deliveryId = `d${++seq}`) =>
-  runGitHubEvent(job('github_event', { event: name, deliveryId, body }));
-
 let gh: FakeGitHub;
 let teamId: string;
 let userId: string;
 let person: Actor;
-const REPO = '1001';
+/** The team object's id of GitHub repo 1001 (nrvo-ai/web). */
+let REPO: string;
+const GITHUB_REPO = '1001';
+/** PR checks the event flow started (PR_CHECK_FLOW stubbed: flows.test.ts runs the real one). */
+let checks: { id: string; params: { teamId: string; pullId: string } }[];
+
+const db = remoteDb((fn) => runInDurableObject(teamObject(teamId), (o) => fn(o.db)));
+
+const flowEnv = (): Env =>
+  ({
+    ...env,
+    PR_CHECK_FLOW: {
+      create: async (o: (typeof checks)[number]) => void checks.push(o),
+    } as unknown as Workflow,
+  }) as Env;
+
+/** Deliver `body` as GitHub would (stored in the account object), then run its Workflow's steps. */
+async function event(name: string, body: Payload, deliveryId = `d${++seq}`): Promise<string> {
+  const inst = body.installation?.id;
+  await account().recordDelivery(
+    deliveryId,
+    name,
+    JSON.stringify(body),
+    inst == null ? null : String(inst),
+  );
+  return githubEventSteps(flowEnv(), deliveryId, deliveryId, inlineStep);
+}
+
+/** Collect what the team object publishes on `topic` until the returned stop is called. */
+async function listen(topic: Topic, heard: unknown[]): Promise<() => Promise<void>> {
+  const stop = await runInDurableObject(teamObject(teamId), (o) =>
+    o.bus.subscribe(topic, (m) => heard.push(m)),
+  );
+  return () => runInDurableObject(teamObject(teamId), () => stop());
+}
+
+const topic = (kind: string, id: string) => `scope:${kind}:${id}` as Topic;
+
+/** Set a Worker setting as the team object sees it (its `this.env`). */
+const setTeamSetting = (name: 'GITHUB_APP_SLUG', value: string) =>
+  runInDurableObject(teamObject(teamId), (o) => {
+    (o as unknown as { env: Record<string, unknown> }).env[name] = value;
+  });
 
 /** Installation 42 claimed by team T with nrvo-ai/web; a lead on PR 7 when `withLead`. */
 async function setup(withLead = true) {
-  await resetDb();
-  const actor = await signUp('t@example.com');
+  const actor = await signUp(`t${++seq}@example.com`);
   userId = actor.user.id;
   person = actor;
   const [team] = await call(actor, 'teams.list', {});
   teamId = team.id;
+  await setTeamSetting('GITHUB_APP_SLUG', 'factory');
+  await inAccount((d) =>
+    d
+      .insert(installations)
+      .values({ id: '42', teamId, accountLogin: 'nrvo-ai', accountType: 'Organization' }),
+  );
+  REPO = idIn(teamId, 'repo');
   await db
-    .insert(installations)
-    .values({ id: '42', teamId, accountLogin: 'nrvo-ai', accountType: 'Organization' });
-  await db.insert(repos).values({ id: REPO, installationId: '42', fullName: 'nrvo-ai/web' });
+    .insert(repos)
+    .values({ id: REPO, githubId: GITHUB_REPO, installationId: '42', fullName: 'nrvo-ai/web' });
   if (!withLead) return null;
-  const cardId = newId('card');
-  const leadId = newId('lead');
+  const cardId = idIn(teamId, 'card');
+  const leadId = idIn(teamId, 'lead');
   await db.insert(cards).values({
     id: cardId,
     teamId,
@@ -76,22 +136,17 @@ async function setup(withLead = true) {
     label: 'lead:login',
     branch: 'lead/login',
     prNumber: 7,
-    keyHash: newId('k'),
+    keyHash: idIn(teamId, 'k'),
     host: 'box',
     tmuxSession: 'login',
   });
   return { cardId, leadId };
 }
 
-beforeAll(() => {
-  env.github.appSlug = 'factory';
-});
 beforeEach(() => {
   gh = fakeGitHub();
   useGitHub(gh);
-});
-afterAll(async () => {
-  await sqlClient.end();
+  checks = [];
 });
 
 describe('applying routed events', () => {
@@ -102,10 +157,10 @@ describe('applying routed events', () => {
       p.issue.pull_request = { url: 'x' };
     });
     const heard: unknown[] = [];
-    const stop = subscribe(scopeTopic('lead', lead.leadId), (m) => heard.push(m));
+    const stop = await listen(topic('lead', lead.leadId), heard);
     await event('issue_comment', comment);
     await event('issue_comment', comment);
-    stop();
+    await stop();
     const rows = await db.select().from(messages);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
@@ -128,10 +183,10 @@ describe('applying routed events', () => {
   it('a new @agent issue becomes a requested card in the right team', async () => {
     await setup(false);
     const heard: unknown[] = [];
-    const stop = subscribe(scopeTopic('orchestrator', teamId), (m) => heard.push(m));
+    const stop = await listen(topic('orchestrator', teamId), heard);
     await event('issues', fx('issues'));
     await event('issues', fx('issues'));
-    stop();
+    await stop();
     const all = await db.select().from(cards);
     expect(all).toHaveLength(1);
     expect(all[0]).toMatchObject({
@@ -159,14 +214,14 @@ describe('applying routed events', () => {
   it('an outsider’s @agent issue makes a card whose request is held', async () => {
     await setup(false);
     const heard: unknown[] = [];
-    const stop = subscribe(scopeTopic('orchestrator', teamId), (m) => heard.push(m));
+    const stop = await listen(topic('orchestrator', teamId), heard);
     await event(
       'issues',
       fx('issues', (p) => {
         p.issue.author_association = 'NONE';
       }),
     );
-    stop();
+    await stop();
     const [msg] = await db.select().from(messages);
     expect(msg).toMatchObject({ kind: 'new_request', state: 'held' });
     expect(heard).toEqual([]);
@@ -232,7 +287,9 @@ describe('applying routed events', () => {
         p.issue.user = { login: 'some-bot[bot]', id: 9, type: 'Bot' };
       }),
     );
-    await db.update(installations).set({ accountType: 'User' }).where(eq(installations.id, '42'));
+    await inAccount((d) =>
+      d.update(installations).set({ accountType: 'User' }).where(eq(installations.id, '42')),
+    );
     await event(
       'issues',
       fx('issues', (p) => {
@@ -311,7 +368,7 @@ describe('applying routed events', () => {
       }),
     );
     const heard: unknown[] = [];
-    const stop = subscribe(scopeTopic('orchestrator', teamId), (m) => heard.push(m));
+    const stop = await listen(topic('orchestrator', teamId), heard);
     await event(
       'issue_comment',
       fx('issue_comment', (p) => {
@@ -319,7 +376,7 @@ describe('applying routed events', () => {
         p.comment.body = '@agent go ahead';
       }),
     );
-    stop();
+    await stop();
     const all = await db.select().from(cards);
     expect(all).toMatchObject([{ held: false, lane: 'requested' }]);
     const sent = await db.select().from(messages).orderBy(messages.createdAt);
@@ -450,16 +507,19 @@ describe('applying routed events', () => {
 
   it('a synchronize queues a pr_check', async () => {
     await setup();
-    await event(
+    const out = await event(
       'pull_request',
       fx('pull_request', (p) => {
         p.action = 'synchronize';
         p.pull_request.state = 'open';
         p.pull_request.merged = false;
       }),
+      'd-sync',
     );
-    const queued = await db.select().from(jobs).where(eq(jobs.kind, 'pr_check'));
-    expect(queued.map((j) => j.payload)).toEqual([{ repoId: REPO, number: 7 }]);
+    expect(out).toMatch(/pullCheck/);
+    expect(checks.map((c) => c.params)).toEqual([{ teamId, pullId: pullIdOf(REPO, 7) }]);
+    // Started under an id of the delivery's, so a retried step starts no second check.
+    expect(checks.map((c) => c.id)).toEqual(['d-sync-check-0']);
   });
 
   it('pr_check sends conflict once', async () => {
@@ -475,7 +535,7 @@ describe('applying routed events', () => {
       headRef: 'lead/login',
       labels: ['lead:login'],
     });
-    const check = () => runPrCheck(job('pr_check', { repoId: REPO, number: 7 }));
+    const check = () => prCheckSteps(env, { teamId, pullId: pullIdOf(REPO, 7) }, inlineStep);
     await check();
     await check();
     const sent = await db.select().from(messages);
@@ -485,6 +545,10 @@ describe('applying routed events', () => {
       .from(pulls)
       .where(and(eq(pulls.repoId, REPO), eq(pulls.number, 7)));
     expect(pull!.mergeable).toBe(false);
+    const logged = await db.select().from(changes).where(eq(changes.entity, 'message'));
+    expect(logged).toMatchObject([
+      { via: 'system', actorId: null, op: 'github.prCheck', clientName: 'GitHub installation 42' },
+    ]);
   });
 
   it('two pr_checks at once send one conflict', async () => {
@@ -500,26 +564,41 @@ describe('applying routed events', () => {
       headRef: 'lead/login',
       labels: ['lead:login'],
     });
-    const check = () => runPrCheck(job('pr_check', { repoId: REPO, number: 7 }));
+    const check = () => prCheckSteps(env, { teamId, pullId: pullIdOf(REPO, 7) }, inlineStep);
     await Promise.all([check(), check(), check()]);
     expect(await db.select().from(messages)).toMatchObject([{ kind: 'conflict' }]);
   });
 
   it('an unclaimed installation is skipped, but its installation events are kept', async () => {
-    await resetDb();
     expect(await event('installation', fx('installation'))).toMatch(/installation/i);
-    expect(await db.select().from(installations)).toMatchObject([
+    expect(await inAccount((d) => d.select().from(installations))).toMatchObject([
       { id: '42', teamId: null, accountLogin: 'nrvo-ai', accountType: 'Organization' },
     ]);
-    expect(await db.select().from(repos)).toMatchObject([
-      { id: REPO, installationId: '42', fullName: 'nrvo-ai/web' },
-    ]);
+    // Its repos have no team to live in yet: the claim lists them from GitHub.
     expect(await event('issues', fx('issues'))).toBe('skipped: unclaimed installation');
-    expect(await db.select().from(cards)).toHaveLength(0);
+    await event('installation_repositories', fx('installation_repositories'));
+    expect(await inAccount((d) => d.select().from(installations))).toMatchObject([
+      { id: '42', teamId: null },
+    ]);
+  });
+
+  it('installation events of a claimed installation bring its repos to the team', async () => {
+    await setup(false);
     await event('installation_repositories', fx('installation_repositories'));
     expect((await db.select().from(repos)).map((r) => r.fullName).sort()).toEqual([
       'nrvo-ai/api',
       'nrvo-ai/web',
+    ]);
+    const logged = await db.select().from(changes).where(eq(changes.entity, 'installation'));
+    expect(logged).toMatchObject([
+      {
+        via: 'system',
+        actorId: null,
+        op: 'github.event',
+        kind: 'update',
+        entityId: '42',
+        summary: 'GitHub App updated on nrvo-ai',
+      },
     ]);
   });
 
@@ -538,8 +617,8 @@ describe('applying routed events', () => {
 
   it('a failed suite covering two lead PRs tells both leads', async () => {
     const first = (await setup())!;
-    const cardId = newId('card');
-    const leadId = newId('lead');
+    const cardId = idIn(teamId, 'card');
+    const leadId = idIn(teamId, 'lead');
     await db.insert(cards).values({
       id: cardId,
       teamId,
@@ -558,7 +637,7 @@ describe('applying routed events', () => {
       label: 'lead:second',
       branch: 'lead/second',
       prNumber: 8,
-      keyHash: newId('k'),
+      keyHash: idIn(teamId, 'k'),
       host: 'box',
       tmuxSession: 'second',
     });
@@ -579,20 +658,16 @@ describe('applying routed events', () => {
 
   it("the app's own comment is ignored under its configured slug", async () => {
     await setup();
-    env.github.appSlug = 'factory-dev';
-    try {
-      await event(
-        'issue_comment',
-        fx('issue_comment', (p) => {
-          p.issue.number = 7;
-          p.issue.pull_request = { url: 'x' };
-          p.comment.user = { login: 'factory-dev[bot]', type: 'Bot' };
-        }),
-      );
-      expect(await db.select().from(messages)).toEqual([]);
-    } finally {
-      env.github.appSlug = 'factory';
-    }
+    await setTeamSetting('GITHUB_APP_SLUG', 'factory-dev');
+    await event(
+      'issue_comment',
+      fx('issue_comment', (p) => {
+        p.issue.number = 7;
+        p.issue.pull_request = { url: 'x' };
+        p.comment.user = { login: 'factory-dev[bot]', type: 'Bot' };
+      }),
+    );
+    expect(await db.select().from(messages)).toEqual([]);
   });
 
   it('a repo recreated under the same name is processed by webhook', async () => {
@@ -606,34 +681,121 @@ describe('applying routed events', () => {
         }),
       ),
     ).toMatch(/card/);
-    expect(await db.select().from(repos)).toMatchObject([
-      { id: '1009', installationId: '42', fullName: 'nrvo-ai/web' },
+    const rows = await db.select().from(repos);
+    expect(rows).toMatchObject([
+      { githubId: '1009', installationId: '42', fullName: 'nrvo-ai/web' },
     ]);
-    expect(await db.select().from(cards)).toMatchObject([{ repoId: '1009' }]);
+    expect(await db.select().from(cards)).toMatchObject([{ repoId: rows[0]!.id }]);
   });
 
-  it("another team's stale row of the same name is renamed, never deleted", async () => {
+  it("another installation's stale row of the same name is renamed, never deleted", async () => {
     await setup(false);
-    const other = await signUp('other-team@example.com');
-    const [otherTeam] = await call(other, 'teams.list', {});
     await db.delete(repos);
-    await db
-      .insert(installations)
-      .values({ id: '43', teamId: otherTeam.id, accountLogin: 'old', accountType: 'User' });
+    await inAccount((d) =>
+      d
+        .insert(installations)
+        .values({ id: '43', teamId, accountLogin: 'old', accountType: 'User' }),
+    );
     await db.insert(repos).values([
-      { id: '999', installationId: '43', fullName: 'nrvo-ai/web' },
-      { id: '998', installationId: '43', fullName: 'nrvo-ai/api' },
+      { id: idIn(teamId, 'repo'), githubId: '999', installationId: '43', fullName: 'nrvo-ai/web' },
+      { id: idIn(teamId, 'repo'), githubId: '998', installationId: '43', fullName: 'nrvo-ai/api' },
     ]);
     // By an event on the repo.
     await event('issues', fx('issues'));
     // By the installation adding a repo.
     await event('installation_repositories', fx('installation_repositories'));
-    const rows = await db.select().from(repos).orderBy(repos.id);
-    expect(rows.map((r) => [r.id, r.installationId, r.fullName])).toEqual([
+    const rows = await db.select().from(repos).orderBy(repos.githubId);
+    expect(rows.map((r) => [r.githubId, r.installationId, r.fullName])).toEqual([
       ['1001', '42', 'nrvo-ai/web'],
       ['1002', '42', 'nrvo-ai/api'],
       ['998', '43', 'nrvo-ai/api#998'],
       ['999', '43', 'nrvo-ai/web#999'],
     ]);
+  });
+
+  describe('revocation through the webhook path', () => {
+    /** A lead on a claimed card of nrvo-ai/web, and how to ask for its GitHub token. */
+    async function workingLead() {
+      await setup(false);
+      const agent: Actor = { ...person, via: 'mcp', clientName: 'Test Agent' };
+      const orchestrator = await call(person, 'orchestrator.register', { teamId, host: 'box' });
+      const cardId = idIn(teamId, 'card');
+      await db
+        .insert(cards)
+        .values({ id: cardId, teamId, repoId: REPO, title: 't', source: 'web' });
+      await call(person, 'cards.claim', { ...orchestrator, cardId });
+      const lead = await call(person, 'leads.register', {
+        orchestrator,
+        cardId,
+        feature: 'csv',
+        branch: 'feat/csv',
+        host: 'box',
+        tmuxSession: 'lead-1',
+      });
+      return () =>
+        codeOf(
+          call(agent, 'github.token', { lead: { leadId: lead.leadId, key: lead.key } }, 'mcp'),
+        );
+    }
+
+    it('a repo taken out of the installation stops working, and keeps its cards', async () => {
+      const token = await workingLead();
+      expect(await token()).toBe('ok');
+      await event(
+        'installation_repositories',
+        fx('installation_repositories', (p) => {
+          p.action = 'removed';
+          p.repositories_added = [];
+          p.repositories_removed = [{ id: 1001, full_name: 'nrvo-ai/web' }];
+        }),
+      );
+      expect(await token()).toBe('not_found');
+      // Cards keep the repo's history: the row stays, detached from any installation.
+      expect(await db.select().from(repos)).toMatchObject([
+        { id: REPO, githubId: GITHUB_REPO, installationId: '' },
+      ]);
+      expect(await db.select().from(cards)).toHaveLength(1);
+    });
+
+    it('an uninstalled App stops every repo of the installation', async () => {
+      const token = await workingLead();
+      expect(await token()).toBe('ok');
+      await event(
+        'installation',
+        fx('installation', (p) => {
+          p.action = 'deleted';
+        }),
+      );
+      expect(await inAccount((d) => d.select().from(installations))).toMatchObject([
+        { id: '42', teamId, suspended: true },
+      ]);
+      expect(await token()).toBe('not_found');
+      const logged = await db.select().from(changes).where(eq(changes.entity, 'installation'));
+      expect(logged).toMatchObject([
+        { summary: 'GitHub App uninstalled on nrvo-ai', via: 'system' },
+      ]);
+    });
+
+    it('a repo moved to another installation of the team follows it', async () => {
+      const token = await workingLead();
+      await inAccount((d) =>
+        d
+          .insert(installations)
+          .values({ id: '43', teamId, accountLogin: 'nrvo-ai', accountType: 'Organization' }),
+      );
+      await event(
+        'issues',
+        fx('issues', (p) => {
+          p.installation.id = 43;
+        }),
+      );
+      expect(await db.select().from(repos)).toMatchObject([{ id: REPO, installationId: '43' }]);
+      expect(await token()).toBe('ok');
+      // Installation 43 suspended: the repo stops with it.
+      await inAccount((d) =>
+        d.update(installations).set({ suspended: true }).where(eq(installations.id, '43')),
+      );
+      expect(await token()).toBe('not_found');
+    });
   });
 });

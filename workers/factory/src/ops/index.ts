@@ -8,6 +8,7 @@ import './cards.ts';
 import './inbox.ts';
 import './installations.ts';
 import './leads.ts';
+import '../github/apply.ts'; // internal: github.event, github.prCheck
 import { type ChangeRow, type Ctx, conflict, registerChangeEntity } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
 import { cards, installations, leads, messages } from '../schema.ts';

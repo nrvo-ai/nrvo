@@ -12,21 +12,52 @@ import {
   users,
 } from '@nrvo/host';
 import { type Actor, type Db, newId, type Surface } from '@nrvo/kernel';
-import { eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/durable-sqlite/migrator';
 import migrations from '../../drizzle/account/migrations.js';
 import { type Env, hostConfig } from '../env.ts';
 import '../ops/index.ts';
-import { installations, installStates, personalTeams } from '../schema.ts';
+import { NO_CONTEXT, routeEvent } from '../github/route.ts';
+import {
+  claimWaiters,
+  installations,
+  installStates,
+  personalTeams,
+  webhookDeliveries,
+  webhookPayloadChunks,
+} from '../schema.ts';
 import { withCurrentObject } from './current.ts';
 
 export type InstallationRow = typeof installations.$inferSelect;
 export type InstallStateRow = typeof installStates.$inferSelect;
 
-/** What a claim of an installation for a team did (or why it was refused). */
+/**
+ * What a claim of an installation for a team did (or why it was refused). `waiters` are the
+ * GitHubEventFlow instances that were waiting for this claim: the caller wakes them.
+ */
 export type ClaimResult =
-  | { ok: true; before: InstallationRow | null; after: InstallationRow }
+  | { ok: true; before: InstallationRow | null; after: InstallationRow; waiters: string[] }
   | { ok: false; error: 'signin' | 'claimed' };
+
+/** An installation row as plain JSON (dates as ISO text): for a Workflow step's result. */
+export type InstallationJson = Omit<InstallationRow, 'createdAt'> & { createdAt: string };
+
+/** What an installation event did to the account's row (applyInstallationEvent). */
+export interface InstallationChange {
+  installationId: string;
+  /** The team that claimed it (null: unclaimed, nothing more to do). */
+  teamId: string | null;
+  before: InstallationJson | null;
+  after: InstallationJson;
+}
+
+/** Characters per stored payload piece: at most 1.5 MB of UTF-8, under SQLite's 2 MB row. */
+const PAYLOAD_CHUNK = 512 * 1024;
+
+const json = (row: InstallationRow): InstallationJson => ({
+  ...row,
+  createdAt: row.createdAt.toISOString(),
+});
 
 export class AccountObject extends AccountObjectBase<Env> {
   hostConfig(): HostConfig {
@@ -116,7 +147,139 @@ export class AccountObject extends AccountObjectBase<Env> {
         .values({ id: claim.installationId, ...values })
         .onConflictDoUpdate({ target: installations.id, set: values })
         .returning();
-      return { ok: true, before: before ?? null, after: after! };
+      const waiting = await this.db
+        .delete(claimWaiters)
+        .where(eq(claimWaiters.installationId, claim.installationId))
+        .returning({ id: claimWaiters.instanceId });
+      return { ok: true, before: before ?? null, after: after!, waiters: waiting.map((w) => w.id) };
+    });
+  }
+
+  /**
+   * Store webhook delivery `deliveryId` (its event, installation and raw body) for its Workflow.
+   * False when the id was stored already (GitHub redelivered it): nothing is written then.
+   */
+  recordDelivery(
+    deliveryId: string,
+    event: string,
+    payload: string,
+    installationId: string | null,
+  ): Promise<boolean> {
+    return this.host.transaction(async () => {
+      const fresh = await this.db
+        .insert(webhookDeliveries)
+        .values({ id: deliveryId, event, installationId })
+        .onConflictDoNothing()
+        .returning({ id: webhookDeliveries.id });
+      if (!fresh.length) return false;
+      let seq = 0;
+      for (let at = 0; at < payload.length || seq === 0; seq++) {
+        let end = Math.min(at + PAYLOAD_CHUNK, payload.length);
+        // Never between the two halves of a surrogate pair: a lone half is not storable text.
+        if (end < payload.length && /[\uD800-\uDBFF]/.test(payload[end - 1]!)) end--;
+        await this.db
+          .insert(webhookPayloadChunks)
+          .values({ deliveryId, seq, data: payload.slice(at, end) });
+        at = end;
+      }
+      return true;
+    });
+  }
+
+  /** A stored delivery's event and installation (null: unknown delivery). */
+  async deliveryInfo(
+    deliveryId: string,
+  ): Promise<{ event: string; installationId: string | null } | null> {
+    const [row] = await this.db
+      .select({ event: webhookDeliveries.event, installationId: webhookDeliveries.installationId })
+      .from(webhookDeliveries)
+      .where(eq(webhookDeliveries.id, deliveryId));
+    return row ?? null;
+  }
+
+  /** A stored delivery with its raw body (null: unknown, or its body was forgotten). */
+  async delivery(
+    deliveryId: string,
+  ): Promise<{ event: string; installationId: string | null; payload: string } | null> {
+    const info = await this.deliveryInfo(deliveryId);
+    if (!info) return null;
+    const pieces = await this.db
+      .select({ data: webhookPayloadChunks.data })
+      .from(webhookPayloadChunks)
+      .where(eq(webhookPayloadChunks.deliveryId, deliveryId))
+      .orderBy(asc(webhookPayloadChunks.seq));
+    if (!pieces.length) return null;
+    return { ...info, payload: pieces.map((p) => p.data).join('') };
+  }
+
+  /** Drop an applied delivery's body; its id stays, so a redelivery is still recognized. */
+  async forgetDelivery(deliveryId: string): Promise<void> {
+    await this.host.transaction(() =>
+      this.db.delete(webhookPayloadChunks).where(eq(webhookPayloadChunks.deliveryId, deliveryId)),
+    );
+  }
+
+  /** The team that claimed installation `installationId` (null: none yet). */
+  async teamOfInstallation(installationId: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ teamId: installations.teamId })
+      .from(installations)
+      .where(eq(installations.id, installationId));
+    return row?.teamId ?? null;
+  }
+
+  /**
+   * Workflow instance `instanceId` waits for installation `installationId` to be claimed: the
+   * claim returns it among its waiters. When the installation was claimed meanwhile, its team is
+   * returned and nothing is stored.
+   */
+  awaitClaim(installationId: string, instanceId: string): Promise<string | null> {
+    return this.host.transaction(async () => {
+      const teamId = await this.teamOfInstallation(installationId);
+      if (teamId) return teamId;
+      await this.db
+        .insert(claimWaiters)
+        .values({ installationId, instanceId })
+        .onConflictDoNothing();
+      return null;
+    });
+  }
+
+  /**
+   * Apply an `installation` or `installation_repositories` delivery to the installation's row
+   * (created unclaimed when unknown; a claim is never changed here). Null when the delivery is
+   * gone or names no installation. Its team (if any) records the change and its repos.
+   */
+  async applyInstallationEvent(deliveryId: string): Promise<InstallationChange | null> {
+    const d = await this.delivery(deliveryId);
+    if (!d) return null;
+    const action = routeEvent(d.event, JSON.parse(d.payload), null, NO_CONTEXT).find(
+      (a) => a.do === 'installation',
+    );
+    if (action?.do !== 'installation') return null;
+    return this.host.transaction(async () => {
+      const [before] = await this.db
+        .select()
+        .from(installations)
+        .where(eq(installations.id, action.installationId));
+      // GitHub deleting the installation suspends it here: its repos stop working at once.
+      const suspended = action.deleted ? true : action.suspended;
+      const update = {
+        accountLogin: action.accountLogin,
+        accountType: action.accountType,
+        ...(suspended === undefined ? {} : { suspended }),
+      };
+      const [after] = await this.db
+        .insert(installations)
+        .values({ id: action.installationId, teamId: null, ...update })
+        .onConflictDoUpdate({ target: installations.id, set: update })
+        .returning();
+      return {
+        installationId: action.installationId,
+        teamId: after!.teamId,
+        before: before ? json(before) : null,
+        after: json(after!),
+      };
     });
   }
 }

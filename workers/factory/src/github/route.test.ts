@@ -1,7 +1,7 @@
 // The routing table, one test per row, on trimmed real payloads. Pure: no database.
 
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { fx, type Payload } from './fixtures/index.ts';
 import {
   type Action,
   isTrusted,
@@ -18,16 +18,6 @@ const REPO = '1001';
 const FULL = 'nrvo-ai/web';
 const LEAD: LeadRef = { leadId: 'lead_1', cardId: 'card_1', teamId: TEAM, state: 'active' };
 const LABEL = 'lead:login';
-
-// biome-ignore lint/suspicious/noExplicitAny: webhook payloads are untyped JSON
-type Payload = any;
-
-/** A fixture, deep-copied and changed by `edit`. */
-function fx(name: string, edit: (p: Payload) => void = () => {}): Payload {
-  const p = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
-  edit(p);
-  return p;
-}
 
 /** One lead on PR 7 of nrvo-ai/web; issue 20 is linked to it already. */
 function context(over: Partial<RouteContext> & { lead?: LeadRef } = {}): RouteContext {

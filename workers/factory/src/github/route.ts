@@ -1,6 +1,7 @@
 // The routing table (spec, "Message routing"): which GitHub event becomes which card, message,
 // PR mirror row or lane move. Pure: it reads the payload and the lookups in RouteContext (loaded
-// by apply.ts before the call) and returns actions; apply.ts writes them.
+// by apply.ts before the call) and returns actions; apply.ts writes them. A `repoId` is whatever
+// the payload's `repository.id` holds: apply.ts puts the team object's repo id there.
 
 import type { MESSAGE_KINDS } from '../schema.ts';
 import type { PullSnapshot } from './api.ts';
@@ -33,6 +34,17 @@ export interface RouteContext {
 }
 
 export type OpenCard = { cardId: string; held: boolean };
+
+/** Installation events need no lookups. */
+export const NO_CONTEXT: RouteContext = {
+  appBotLogin: '',
+  leadForPr: () => null,
+  leadForIssue: () => null,
+  prForHeadSha: () => null,
+  openLeadPrs: () => [],
+  pullHeadRepo: () => null,
+  openCard: () => null,
+};
 
 export type MessageSource = {
   repoFullName: string;

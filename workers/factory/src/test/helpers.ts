@@ -13,6 +13,7 @@ import {
 } from '@nrvo/host';
 import { type Actor, type Db, newScopedId, type Surface } from '@nrvo/kernel';
 import { count } from 'drizzle-orm';
+import type { Steps } from '../flows/github-event.ts';
 import { routerEnv } from '../index.ts';
 
 export const account = () => env.ACCOUNT.get(env.ACCOUNT.idFromName(ACCOUNT_NAME));
@@ -90,3 +91,13 @@ export const setAccountSetting = (name: 'GITHUB_APP_SLUG', value: string | null)
 /** A session cookie signing `actor` in on the web, as the browser sends it. */
 export const cookieOf = async (actor: Actor) =>
   `factory_session=${await runInDurableObject(account(), (obj) => createAuthSession(obj.db, actor.user.id))}`;
+
+/** A Workflow step that runs each step once, at once; no claim ever arrives. */
+export const inlineStep: Steps = {
+  do: (async (_name: string, a: unknown, b: unknown) =>
+    (typeof a === 'function' ? a : (b as () => unknown))()) as Steps['do'],
+  waitForEvent: (async () => {
+    throw new Error('waitForEvent timed out (inline step)');
+  }) as Steps['waitForEvent'],
+  sleep: async () => {},
+};

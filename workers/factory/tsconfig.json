@@ -8,12 +8,5 @@
   },
   "include": ["src", "drizzle", "cloudflare.config.ts", "vitest.config.ts", "drizzle.config.ts"],
   // Not ported to the Worker yet: PORTING.md says which task ports each.
-  "exclude": [
-    "src/seed.ts",
-    "src/github/apply.ts",
-    "src/github/route.ts",
-    "src/github/webhook.ts",
-    "src/github/*.test.ts",
-    "src/seed.test.ts"
-  ]
+  "exclude": ["src/seed.ts", "src/seed.test.ts"]
 }

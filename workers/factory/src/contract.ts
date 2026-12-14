@@ -141,6 +141,24 @@ export const factoryOpInputs = {
     after: z.record(z.string(), z.unknown()),
   }),
   'github.token': z.object({ lead: z.object({ leadId: Id, key: Key }) }),
+  'github.event': z.object({
+    teamId: Id,
+    /** The X-GitHub-Delivery id; the payload is read from the account object. */
+    deliveryId: Id,
+    /** The installation event's change to the account's row (applyInstallationEvent). */
+    installation: z
+      .object({
+        before: z.record(z.string(), z.unknown()).nullable(),
+        after: z.record(z.string(), z.unknown()),
+      })
+      .nullable()
+      .default(null),
+  }),
+  'github.prCheck': z.object({
+    teamId: Id,
+    /** `<repo id>#<number>` (pullIdOf). */
+    pullId: z.string().min(3).max(200),
+  }),
 };
 
 export type TeamRole = 'owner' | 'admin' | 'member';
@@ -344,6 +362,9 @@ export interface FactoryOpOutputs {
   'repos.list': RepoSummary[];
   'installations.importRepos': { ok: true };
   'github.token': { token: string; expiresAt: string; repoFullName: string };
+  /** `pullChecks`: the pulls (pullIdOf) to check again after a delay (PrCheckFlow). */
+  'github.event': { summary: string; pullChecks: string[] };
+  'github.prCheck': { summary: string };
 }
 export type FactoryCompactOpOutputs = Record<never, never>;
 export type FactoryOpName = keyof typeof factoryOpInputs;

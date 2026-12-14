@@ -1,13 +1,16 @@
-// GitHub's webhook deliveries: verify the signature, queue one job, answer. The worker does the
-// rest (a non-op route, like the stt callback: nothing here interprets the payload).
+// GitHub's webhook deliveries: verify the signature, store the delivery in the account object,
+// start its Workflow (GitHubEventFlow, instance id = the delivery id), answer. The Workflow does
+// the rest (a non-op route: nothing here interprets the payload beyond its installation id).
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { jobs, newId } from '@nrvo/kernel-pg';
-import { db } from '../db.ts';
-import { env } from '../env.ts';
-import { webhookDeliveries } from '../schema.ts';
+import type { Env } from '../env.ts';
+import { settings } from '../env.ts';
+import { accountObject } from '../objects/stubs.ts';
 
 export const GITHUB_WEBHOOK_ROUTE = '/hooks/github';
+
+/** GitHub caps payloads at 25 MB: anything larger is refused before it is read. */
+export const MAX_WEBHOOK_BYTES = 25 * 1024 * 1024;
 
 /** True when `header` is `sha256=<hex>` of the HMAC-SHA256 of `rawBody` under `secret`. */
 export function verifySignature(
@@ -25,36 +28,53 @@ const reply = (status: number, body: Record<string, unknown>) => Response.json(b
 const fail = (status: number, code: string) =>
   reply(status, { ok: false, error: { code, message: code } });
 
-export async function handleGitHubWebhook(req: Request): Promise<Response> {
-  const secret = env.github.webhookSecret;
+/** A delivery id usable as a Workflow instance id (GitHub's are GUIDs). */
+const DELIVERY_ID = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
+
+const alreadyExists = (e: unknown) => /already.?exists/i.test(String((e as Error)?.message ?? e));
+const notFound = (e: unknown) => /not.?found/i.test(String((e as Error)?.message ?? e));
+
+/** Whether the Workflow instance `id` exists. */
+async function instanceExists(flow: Workflow, id: string): Promise<boolean> {
+  try {
+    await flow.get(id);
+    return true;
+  } catch (e) {
+    if (notFound(e)) return false;
+    throw e;
+  }
+}
+
+export async function handleGitHubWebhook(req: Request, env: Env): Promise<Response> {
+  const secret = settings(env).github.webhookSecret;
   if (!secret) return fail(503, 'unavailable');
+  if (Number(req.headers.get('content-length') ?? 0) > MAX_WEBHOOK_BYTES)
+    return fail(413, 'too_large');
   const rawBody = await req.text();
+  if (rawBody.length > MAX_WEBHOOK_BYTES) return fail(413, 'too_large');
   if (!verifySignature(secret, rawBody, req.headers.get('x-hub-signature-256') ?? undefined))
     return fail(401, 'unauthorized');
   const deliveryId = req.headers.get('x-github-delivery');
-  if (!deliveryId) return fail(400, 'bad_request');
-  let body: unknown;
+  if (!deliveryId || !DELIVERY_ID.test(deliveryId)) return fail(400, 'bad_request');
+  let body: { installation?: { id?: unknown } } | null;
   try {
     body = JSON.parse(rawBody);
   } catch {
     return fail(400, 'bad_request');
   }
   const event = req.headers.get('x-github-event') ?? '';
-  const fresh = await db.transaction(async (tx) => {
-    const inserted = await tx
-      .insert(webhookDeliveries)
-      .values({ id: deliveryId })
-      .onConflictDoNothing()
-      .returning({ id: webhookDeliveries.id });
-    if (inserted.length === 0) return false;
-    await tx.insert(jobs).values({
-      id: newId('job'),
-      kind: 'github_event',
-      showId: null,
-      payload: { event, deliveryId, body },
-      actorId: null,
-    });
-    return true;
-  });
-  return reply(202, fresh ? { ok: true } : { ok: true, duplicate: true });
+  const inst = body?.installation?.id;
+  const installationId = inst == null ? null : String(inst);
+  // The payload stays in the account object: Workflow params are too small for 25 MB.
+  const fresh = await accountObject(env).recordDelivery(deliveryId, event, rawBody, installationId);
+  const duplicate = () => reply(200, { ok: true, duplicate: true });
+  // Seen before: its Workflow exists, unless the first attempt stopped before starting it.
+  if (!fresh && (await instanceExists(env.GITHUB_EVENT_FLOW, deliveryId))) return duplicate();
+  try {
+    await env.GITHUB_EVENT_FLOW.create({ id: deliveryId, params: { deliveryId } });
+  } catch (e) {
+    if (alreadyExists(e)) return duplicate();
+    throw e;
+  }
+  return reply(202, { ok: true });
 }

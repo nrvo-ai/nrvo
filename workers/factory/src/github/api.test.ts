@@ -1,23 +1,16 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createGitHubApi, DEFAULT_PERMISSIONS } from './api.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'factory-gh-'));
-const keyPath = join(dir, 'app.pem');
-writeFileSync(
-  keyPath,
-  generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
-    type: 'pkcs8',
-    format: 'pem',
-  }) as string,
-);
+// The App's private key is a secret binding holding the PEM text.
+const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
+  type: 'pkcs8',
+  format: 'pem',
+}) as string;
 
 const cfg = {
   appId: '123',
-  privateKeyPath: keyPath,
+  privateKey,
   webhookSecret: 's',
   clientId: 'cid',
   clientSecret: 'csecret',

@@ -19,6 +19,7 @@ import {
   type ObjectRef,
   type OpName,
   type Surface,
+  systemActor,
   type TeamRole,
 } from '@nrvo/kernel';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
@@ -71,6 +72,25 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
       const { db, bus, queue } = this;
       const env = { db, storage: this.ctx.storage, bus, queue, self, role };
       return executeOp(env, name as OpName, input, actor, surface);
+    });
+  }
+
+  /**
+   * Run internal op `name` here as the system (systemActor, attributed to `clientName`): work no
+   * person asked for, started by server-side code (e.g. a Workflow applying a webhook). There is
+   * no caller, so no role: the op must not need one. Any op that is not internal is not_found.
+   */
+  runSystemOp(
+    self: ObjectRef,
+    name: string,
+    input: unknown,
+    clientName: string,
+  ): Promise<OpOutcome> {
+    return outcome(async () => {
+      await this.#claim(self);
+      const { db, bus, queue } = this;
+      const env = { db, storage: this.ctx.storage, bus, queue, self, role: null };
+      return executeOp(env, name as OpName, input, systemActor(clientName), 'internal');
     });
   }
 

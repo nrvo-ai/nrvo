@@ -78,6 +78,21 @@ export interface Actor {
   device: Device | null;
 }
 
+/**
+ * The actor of writes no person made (a GitHub webhook applied, a scheduled check): `via:
+ * 'system'`, recorded with no actor id and `clientName` as its attribution. Server-side code only:
+ * executeOp runs a system actor on the internal surface alone.
+ */
+export function systemActor(clientName: string): Actor {
+  return {
+    user: { id: '', email: '', name: 'system', isSuperadmin: false, status: 'active' },
+    via: 'system',
+    clientName,
+    tokenId: null,
+    device: null,
+  };
+}
+
 /** What the hosting Durable Object passes to executeOp. */
 export interface OpEnv {
   /** The object's database (Drizzle over its own SQLite storage). */
@@ -269,6 +284,9 @@ export async function executeOp<N extends OpName, I = unknown>(
 ): Promise<OpResult<N, I>> {
   const op = registry.get(name) as OpDef<N, unknown> | undefined;
   if (!op || !opServes(name, surface)) throw new AppError('not_found', `Unknown op ${name}.`);
+  // The system acts only through server-side code (internal ops), never as a client.
+  if (actor.via === 'system' && surface !== 'internal')
+    throw new AppError('not_found', `Unknown op ${name}.`);
   if (actor.user.status === 'disabled') throw forbidden('This account is disabled.');
   if (actor.user.status === 'pending' && !op.allowPending) {
     throw forbidden('This account is waiting for approval by an administrator.');
@@ -454,7 +472,8 @@ async function runInTransaction<N extends OpName>(
         at,
         // The clock does not advance inside a request, so `seq` keeps record order (undo needs it).
         seq: seq++,
-        actorId: actor.user.id,
+        // The system's writes have no actor (systemActor).
+        actorId: actor.via === 'system' ? null : actor.user.id,
         via: actor.via,
         clientName: actor.clientName,
         tokenId: actor.tokenId,

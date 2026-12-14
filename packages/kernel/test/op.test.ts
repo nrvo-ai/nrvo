@@ -15,6 +15,7 @@ import {
   type OpQueue,
   opServes,
   type Surface,
+  systemActor,
   type TeamRole,
 } from '../src/op.ts';
 import { changes } from '../src/schema.ts';
@@ -241,6 +242,33 @@ describe('executeOp', () => {
     expect(await s.run('items.internal', { space: s.id }, { surface: 'internal' })).toEqual({
       internal: true,
     });
+  });
+
+  it('the system actor runs internal ops only and is recorded with no actor id', async () => {
+    const s = space();
+    const system = systemActor('GitHub installation 42');
+    for (const surface of ['web', 'mcp', 'companion'] as const)
+      expect(
+        await err(
+          s.run('items.add', { space: s.id, id: 'x', name: 'X' }, { actor: system, surface }),
+        ),
+      ).toBe('not_found: Unknown op items.add.');
+    expect(
+      await s.run(
+        'items.internalAdd',
+        { space: s.id, id: 'a' },
+        { actor: system, surface: 'internal' },
+      ),
+    ).toEqual({ id: 'a' });
+    expect(await s.rows()).toEqual([{ id: 'a', name: 'a' }]);
+    expect(await s.changes()).toMatchObject([
+      {
+        actorId: null,
+        via: 'system',
+        clientName: 'GitHub installation 42',
+        op: 'items.internalAdd',
+      },
+    ]);
   });
 
   it('defineOp refuses an op that mixes internal with other surfaces', () => {

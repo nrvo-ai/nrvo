@@ -44,6 +44,7 @@ export const inputs = {
   'me.get': z.object({}),
   'me.note': z.object({ text: z.string() }),
   'items.internal': z.object({ space }),
+  'items.internalAdd': z.object({ space, id: z.string() }),
   'bad.home': z.object({ space }),
   'items.edit': z.object({ space, id: z.string(), name: z.string() }),
   'items.remove': z.object({ space, id: z.string() }),
@@ -229,6 +230,26 @@ defineOp({
   home,
   async run() {
     return { internal: true };
+  },
+});
+
+defineOp({
+  name: 'items.internalAdd',
+  description: 'An internal op that writes (as the system).',
+  kind: 'write',
+  surfaces: ['internal'],
+  home,
+  async run(ctx: Ctx, input: z.output<(typeof inputs)['items.internalAdd']>) {
+    await ctx.db.insert(items).values({ id: input.id, name: input.id });
+    await ctx.record({
+      entity: 'item',
+      entityId: input.id,
+      kind: 'create',
+      summary: `Added ${input.id}`,
+      showId: null,
+      teamId: input.space,
+    });
+    return { id: input.id };
   },
 });
 
