@@ -260,9 +260,14 @@ data answers `422 no_market_data` (`permanent: false`).
 - a bar is public on its own date, a split or dividend on its ex-date, whenever the service downloaded it;
   such rows carry no `backfilled` label, unlike the catalog's: that the date itself says when they were public is the
   rule, and masked reads return them;
-- a correction (another price or amount, an action that was taken back, moved to another day, or missing from an
-  earlier download that covered its day) is known on the day the service downloaded
-  it: before that the earlier version is returned;
+- a correction (another price or amount, a dividend that was taken back, an action that moved to another day or was
+  missing from an earlier download that covered its day) is known on the day the service downloaded it: before that
+  the earlier version is returned;
+- an answer of the source that does not continue the stored history is not loaded: its closes differ by a constant
+  ratio, it has no day in common, or a stored split is missing from it. The asset gets no new bars until the source
+  agrees again; `ingest.coverage` by asset and the ingest's `message` give the reason;
+- an asset on a symbol that another one had before does not get that one's bars or actions, where the service has
+  them to compare with;
 - a driver is returned as one whole release (a **vintage**), the latest downloaded by D. Before the first
   download there are no rows: the index is revised, and what was published then is not known;
 - prices are adjusted only for splits and dividends with an ex-date on or before D.

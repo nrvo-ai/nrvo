@@ -627,7 +627,7 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection) -> None:
 
     When a symbol passes to another company, the source may go on giving the old company's bars under it. Of the days
     both have, the first ones then have equal closes, until the new company's own begin (the old one may trade on
-    under another symbol). The cut is where equal days lead the others by most, so a chance match does not move it.
+    under another symbol). The cut is where equal days first lead the others by most: one chance match moves nothing.
     It needs three days, or all there are. Once the asset has bars, only days before its first can be another's, and
     one is enough: the window moves on, and in the end it holds a single old day. Bars before the listing that match
     nobody stay: an asset that comes from another market has them too.
@@ -653,7 +653,7 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection) -> None:
                 count(*) OVER (PARTITION BY entity_id, former_id) AS days
             FROM common
         ), best AS (
-            SELECT entity_id, former_id, arg_max(date, (lead, date)) AS until, max(lead) AS lead,
+            SELECT entity_id, former_id, arg_max(date, (lead, DATE '1970-01-01' - date)) AS until, max(lead) AS lead,
                 any_value(days) AS days, any_value(has_bars) AS has_bars
             FROM leads GROUP BY entity_id, former_id
         )
@@ -719,6 +719,7 @@ def _disagreements(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
     """).fetchall()
     reasons |= {id: "no day in common with the stored bars, so they cannot be compared" for (id,) in apart}
     # Without its split, adjusted closes cannot be told from raw ones. One that moved to another day is still there.
+    # A split the source takes back is refused too, until someone decides (issue 654).
     missing = con.execute(f"""
         WITH old AS ({_OLD_ACTIONS})
         SELECT o.entity_id, min(o.ex_date)
