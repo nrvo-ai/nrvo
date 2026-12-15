@@ -1,0 +1,98 @@
+{
+  "marketplace": {
+    "name": "nrvo",
+    "description": "Claude Code plugins for Nrvo and the apps built on it: connect agents to AutoLogger sessions, run a Study research wiki, and build Nrvo itself.",
+    "owner": {
+      "name": "Nrvo",
+      "url": "https://github.com/nrvo-ai/nrvo"
+    }
+  },
+  "plugins": [
+    {
+      "name": "autologger",
+      "source": "autologger",
+      "marketplace": {
+        "category": "productivity",
+        "tags": ["autologger", "mcp", "production", "transcripts", "knowledge-base", "clips"]
+      }
+    },
+    {
+      "name": "study",
+      "source": "study",
+      "marketplace": {
+        "category": "productivity",
+        "tags": ["study", "research", "wiki", "skills"]
+      }
+    },
+    {
+      "name": "nrvo-dev",
+      "source": "dev",
+      "marketplace": {
+        "category": "development",
+        "tags": ["nrvo", "development", "contributing", "drizzle", "react", "shadcn", "stt"]
+      }
+    }
+  ],
+  "external": [
+    {
+      "name": "react-best-practices",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/vercel-labs/agent-skills.git",
+        "path": "skills/react-best-practices",
+        "sha": "5a37a6329fbad3666c3207392a6a7c0110e92efb"
+      },
+      "description": "Vercel Engineering's React performance rules (waterfalls, bundle size, re-renders, rendering), prioritised by impact. Packages one skill from vercel-labs/agent-skills (MIT), pinned to a commit.",
+      "version": "1.0.0",
+      "category": "development",
+      "tags": ["react", "performance"],
+      "strict": false,
+      "skills": ["./"]
+    },
+    {
+      "name": "composition-patterns",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/vercel-labs/agent-skills.git",
+        "path": "skills/composition-patterns",
+        "sha": "5a37a6329fbad3666c3207392a6a7c0110e92efb"
+      },
+      "description": "Vercel Engineering's React composition patterns: compound components, context providers, avoiding boolean-prop sprawl, React 19 APIs. Packages one skill from vercel-labs/agent-skills (MIT), pinned to a commit.",
+      "version": "1.0.0",
+      "category": "development",
+      "tags": ["react", "components", "architecture"],
+      "strict": false,
+      "skills": ["./"]
+    },
+    {
+      "name": "react-view-transitions",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/vercel-labs/agent-skills.git",
+        "path": "skills/react-view-transitions",
+        "sha": "5a37a6329fbad3666c3207392a6a7c0110e92efb"
+      },
+      "description": "Vercel Engineering's guide to React's View Transition API: route, shared-element, enter/exit and list animations. Packages one skill from vercel-labs/agent-skills (MIT), pinned to a commit.",
+      "version": "1.0.0",
+      "category": "development",
+      "tags": ["react", "animation", "view-transitions"],
+      "strict": false,
+      "skills": ["./"]
+    },
+    {
+      "name": "react-expert",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/jeffallan/claude-skills.git",
+        "path": "skills/react-expert",
+        "sha": "4b94d98605baf742b751bb82832ace5caf942271"
+      },
+      "description": "Jeff Allan's React 18/19 specialist skill: components, hooks, state management, Suspense, forms and performance. Packages one skill from jeffallan/claude-skills (MIT), pinned to a commit.",
+      "version": "1.0.0",
+      "category": "development",
+      "tags": ["react", "hooks", "typescript"],
+      "strict": false,
+      "skills": ["./"]
+    }
+  ]
+}

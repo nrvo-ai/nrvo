@@ -6,6 +6,6 @@
   "scripts": {
     "build": "node builder/cli.mjs build",
     "check": "node builder/cli.mjs check",
-    "test": "node --test builder/"
+    "test": "node builder/cli.mjs check && node --test builder/ \"../../plugins/nrvo-dev/scripts/**/*.test.mjs\""
   }
 }
