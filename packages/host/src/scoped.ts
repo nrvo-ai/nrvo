@@ -86,9 +86,12 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
     transaction: <T>(fn: (txn: DurableObjectTransaction) => Promise<T>): Promise<T> =>
       this.ctx.storage.transaction(async (txn) => {
         const out = await fn(txn);
-        if (this.#hasOutbox && (await this.ctx.storage.getAlarm()) === null) {
+        // Armed unless an alarm comes sooner anyway (an own deadline may be hours away).
+        const guard = Date.now() + OUTBOX_GUARD_MS;
+        const current = this.#hasOutbox ? await this.ctx.storage.getAlarm() : null;
+        if (this.#hasOutbox && (current === null || current > guard)) {
           const waiting = this.ctx.storage.sql.exec('SELECT 1 FROM outbox LIMIT 1').toArray();
-          if (waiting.length) await this.ctx.storage.setAlarm(Date.now() + OUTBOX_GUARD_MS);
+          if (waiting.length) await this.ctx.storage.setAlarm(guard);
         }
         return out;
       }),

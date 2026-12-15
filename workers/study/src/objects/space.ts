@@ -11,6 +11,7 @@ import migrations from '../../drizzle/space/migrations.js';
 import type { JobStart } from '../documents.ts';
 import type { Env } from '../env.ts';
 import { flowInstanceId } from '../flows/steps.ts';
+import { nextJobTimeoutAt } from '../ops/jobs.ts';
 import '../ops/index.ts';
 import type { SpaceRecord } from '../schema/space.ts';
 import { withCurrentObject } from './current.ts';
@@ -129,17 +130,27 @@ export class SpaceObject extends ScopedObjectBase<Env> {
   #feedAlarmRanAt = Date.now();
 
   /**
-   * The space's feeds poll themselves: the object's alarm (beside the outbox's) is kept at the
-   * next feed due, and at least a minute after the feed alarm last ran, so a poll still running
-   * (its feed stays due) never makes it spin. Runs after every op: the answer must not depend on
-   * the clock, or each read would move the alarm.
+   * The space's feeds poll themselves and its stuck jobs fail: the object's alarm (beside the
+   * outbox's) is kept at the oldest unfinished job's timeout and at the next feed due, the latter
+   * at least a minute after the feed alarm last ran, so a poll still running (its feed stays
+   * due) never makes it spin. Runs after every op: the answer must not depend on the clock, or
+   * each read would move the alarm.
    */
   protected override async ownAlarmAt(): Promise<number | null> {
-    const at = await nextPollAt(this.db);
-    return at === null ? null : Math.max(at, this.#feedAlarmRanAt + FEED_ALARM_MIN_MS);
+    const feeds = await nextPollAt(this.db);
+    const feedAt =
+      feeds === null ? null : Math.max(feeds, this.#feedAlarmRanAt + FEED_ALARM_MIN_MS);
+    const stuckAt = await nextJobTimeoutAt(this.db);
+    if (feedAt === null) return stuckAt;
+    return stuckAt === null ? feedAt : Math.min(feedAt, stuckAt);
   }
 
+  /** Fail stuck jobs (jobs.reap), then start the polls of due feeds. */
   protected override async onAlarm(): Promise<void> {
+    const self = this.self ?? spaceRefOfName((this.ctx.id as { name?: string }).name);
+    const stuckAt = await nextJobTimeoutAt(this.db);
+    if (stuckAt !== null && stuckAt <= Date.now())
+      await this.jobStep('jobs.reap', { spaceId: self.id });
     const at = await nextPollAt(this.db);
     if (at === null || at > Date.now()) return;
     this.#feedAlarmRanAt = Date.now();

@@ -3,9 +3,10 @@
 // the host's updateJob publishes { entity: 'job', id } after each commit. Description is
 // Postgres Study's.
 
-import { type Bus, defineOp, type OpWatch, scopeTopic } from '@nrvo/kernel';
+import { type Bus, type Db, defineOp, type OpWatch, scopeTopic } from '@nrvo/kernel';
 import type { JobSummary } from '@nrvo/study-server/contract';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
+import { STUCK_AFTER_MS } from '../documents.ts';
 import { jobs } from '../schema/space.ts';
 import { requireSpace } from '../scopes.ts';
 
@@ -103,4 +104,44 @@ function watchJobs(spaceId: string, bus: Bus, ms: number): OpWatch<JobSummary[]>
       });
     },
   };
+}
+
+defineOp({
+  name: 'jobs.reap',
+  description:
+    "Internal (the space's alarm): fail every queued or running job not updated for 30 minutes (its Workflow was lost or could not reach the space), so it blocks no retry and no waiter.",
+  kind: 'write',
+  surfaces: ['internal'],
+  home: ({ spaceId }) => ({ kind: 'space', id: spaceId }),
+  async run(ctx, input) {
+    const stuck = await ctx.db
+      .update(jobs)
+      .set({
+        status: 'failed',
+        error:
+          'No progress for 30 minutes: the job was stopped. Retry it (documents_refetch, sources_poll).',
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          inArray(jobs.status, ['queued', 'running']),
+          lt(jobs.updatedAt, new Date(Date.now() - STUCK_AFTER_MS)),
+        ),
+      )
+      .returning({ id: jobs.id });
+    for (const { id } of stuck)
+      ctx.publish(scopeTopic('space', input.spaceId), { type: 'invalidate', entity: 'job', id });
+    return { failed: stuck.length };
+  },
+});
+
+/** When the space's oldest unfinished job times out (ms), or null when none is unfinished. */
+export async function nextJobTimeoutAt(db: Db): Promise<number | null> {
+  const [row] = await db
+    .select({ updatedAt: jobs.updatedAt })
+    .from(jobs)
+    .where(inArray(jobs.status, ['queued', 'running']))
+    .orderBy(asc(jobs.updatedAt))
+    .limit(1);
+  return row ? row.updatedAt.getTime() + STUCK_AFTER_MS : null;
 }

@@ -19,7 +19,7 @@ import {
   registerChangeEntity,
   scopeTopic,
 } from '@nrvo/kernel';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gt, inArray } from 'drizzle-orm';
 import { jobs } from './schema/space.ts';
 import { requireSpace } from './scopes.ts';
 
@@ -58,6 +58,13 @@ export async function agentApproval(
   });
   return explicit ? 'approved' : 'proposed';
 }
+
+/**
+ * A queued or running job not updated for this long is stuck (its Workflow was lost, or could
+ * not reach the space): it blocks nothing, and the space's alarm fails it (jobs.reap). Longer
+ * than a fetch's worst case with every retry (about 25 minutes).
+ */
+export const STUCK_AFTER_MS = 30 * 60_000;
 
 configureDocumentsWorkers({
   async requireSpace(ctx, spaceId, need) {
@@ -111,6 +118,7 @@ configureDocumentsWorkers({
         and(
           inArray(jobs.kind, q.kinds),
           inArray(jobs.status, ['queued', 'running']),
+          gt(jobs.updatedAt, new Date(Date.now() - STUCK_AFTER_MS)),
           q.documentId ? eq(jobs.documentId, q.documentId) : undefined,
           q.sourceId ? eq(jobs.sourceId, q.sourceId) : undefined,
         ),

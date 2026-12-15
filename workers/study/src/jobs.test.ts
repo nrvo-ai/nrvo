@@ -231,3 +231,50 @@ describe("a space's own feed alarm", () => {
     expect(await alarmOf(s.spaceId)).toBeNull();
   });
 });
+
+describe('stuck jobs', () => {
+  const alarmOf = (spaceId: string) =>
+    runInDurableObject(spaceObject(spaceId), (_o, state) => state.storage.getAlarm());
+
+  it('a job with no progress for 30 minutes no longer blocks, and the alarm fails it', async () => {
+    const s = await spaceWith([{ kind: 'domain', value: 'example.com', trust: 'primary' }]);
+    const { document } = await call(s.ana, 'documents.propose', {
+      spaceId: s.spaceId,
+      url: 'https://example.com/a',
+    });
+    const [job] = await jobsOf(s.spaceId);
+    // A queued job arms the alarm for its timeout.
+    const armed = await alarmOf(s.spaceId);
+    expect(armed!).toBeGreaterThan(Date.now() + 29 * 60_000);
+    expect(armed!).toBeLessThanOrEqual(job!.updatedAt.getTime() + 30 * 60_000);
+    await expect(call(s.ana, 'documents.refetch', { documentId: document.id })).rejects.toThrow(
+      /already/i,
+    );
+    // Its Workflow was lost: 31 minutes pass with no update.
+    await inSpace(s.spaceId, (db) =>
+      db
+        .update(jobs)
+        .set({ updatedAt: new Date(Date.now() - 31 * 60_000) })
+        .where(eq(jobs.id, job!.id)),
+    );
+    expect(await runDurableObjectAlarm(spaceObject(s.spaceId))).toBe(true);
+    const [stuck] = await jobsOf(s.spaceId);
+    expect(stuck).toMatchObject({ status: 'failed', error: expect.stringMatching(/no progress/i) });
+    // A retry is accepted again.
+    await call(s.ana, 'documents.refetch', { documentId: document.id });
+    expect((await jobsOf(s.spaceId)).map((j) => j.status)).toEqual(['failed', 'queued']);
+  });
+
+  it('a stuck job blocks nothing even before the alarm runs', async () => {
+    const s = await spaceWith([
+      { kind: 'rss', value: 'https://example.com/feed', trust: 'primary' },
+    ]);
+    await call(s.ana, 'sources.poll', { sourceId: s.sources[0]!.id });
+    await inSpace(s.spaceId, (db) =>
+      db.update(jobs).set({ updatedAt: new Date(Date.now() - 31 * 60_000) }),
+    );
+    await inSpace(s.spaceId, (db) => db.update(docSources).set({ lastPolledAt: null }));
+    await call(s.ana, 'sources.poll', { sourceId: s.sources[0]!.id });
+    expect((await jobsOf(s.spaceId)).filter((j) => j.kind === 'feed_poll')).toHaveLength(2);
+  });
+});

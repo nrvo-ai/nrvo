@@ -406,6 +406,17 @@ describe('reading', () => {
   const find = (c: Cast, query: string, more: object = {}) =>
     call(c.agent, 'documents.find', { spaceId: c.spaceId, query, ...more }, 'mcp');
 
+  it('find: a long question (60 distinct words) answers, never internal', async () => {
+    const { c } = await library();
+    const filler = Array.from(
+      { length: 58 },
+      (_, i) => `word${String.fromCharCode(97 + (i % 26))}${i}`,
+    );
+    // Few sections hold half of so many words: it may find nothing, but it answers.
+    const out = await find(c, ['prompt', 'pricing', ...filler].join(' '));
+    expect(out).toMatchObject({ hits: expect.any(Array), byMeaning: false });
+  });
+
   it('find: a "Pricing" section of a prompt caching page ranks first for "prompt caching pricing"', async () => {
     const { c, caching } = await library();
     const out = await find(c, 'prompt caching pricing');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { relaxedFtsQuery, toFtsQuery } from './fts.ts';
+import { MAX_RELAXED_WORDS, relaxedFtsQuery, toFtsQuery } from './fts.ts';
 
 const SAFE = /^(\(?"[^"]+"\)?( (AND|OR|NOT) \(?"[^"]+"\)?)*)$/;
 
@@ -30,5 +30,14 @@ describe('relaxedFtsQuery', () => {
     });
     expect(relaxedFtsQuery('pricing')).toBeNull();
     expect(relaxedFtsQuery('cache pricing -beta')?.match).toBe('("cache" OR "pricing") NOT "beta"');
+  });
+});
+
+describe('relaxedFtsQuery word cap', () => {
+  it('counts at most MAX_RELAXED_WORDS distinct words, the first ones', () => {
+    const q = Array.from({ length: 40 }, (_, i) => `w${i}x`).join(' ');
+    const r = relaxedFtsQuery(q)!;
+    expect(r.words).toHaveLength(MAX_RELAXED_WORDS);
+    expect(r.words[0]).toBe('w0x');
   });
 });

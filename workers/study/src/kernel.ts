@@ -29,6 +29,7 @@ export const workerOpInputs = {
   ...documentOpInputs,
   ...documentJobOpInputs,
   'spaces.init': spacesInit,
+  'jobs.reap': z.object({ spaceId: z.string().min(1).max(64) }),
 };
 
 export type ChangeEntity =
@@ -49,7 +50,7 @@ declare module '@nrvo/kernel' {
     inputs: typeof workerOpInputs;
     outputs: StudyOwnOpOutputs &
       DocumentOpOutputs &
-      DocumentJobOpOutputs & { 'spaces.init': SpaceRecord };
+      DocumentJobOpOutputs & { 'spaces.init': SpaceRecord; 'jobs.reap': { failed: number } };
     compactOutputs: Record<never, never>;
     busMessage: StudyBusMessage;
     device: { id: string };

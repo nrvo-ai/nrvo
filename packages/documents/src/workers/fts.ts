@@ -85,8 +85,14 @@ export function toFtsQuery(websearch: string): string | null {
 }
 
 /**
- * The relaxed query: every searched word, ORed, for sections that hold only some of them (the
- * excluded terms still excluded).
+ * The most words the relaxed pass counts: each is bound twice in its query (counting and
+ * ordering), under SQLite's 100 bound parameters on Durable Objects.
+ */
+export const MAX_RELAXED_WORDS = 16;
+
+/**
+ * The relaxed query: the searched words (the first MAX_RELAXED_WORDS distinct ones), ORed, for
+ * sections that hold only some of them (the excluded terms still excluded).
  * Null when the query has fewer than two distinct words to relax.
  */
 export function relaxedFtsQuery(websearch: string): { match: string; words: string[] } | null {
@@ -94,7 +100,9 @@ export function relaxedFtsQuery(websearch: string): { match: string; words: stri
   const words: string[] = [];
   for (const g of groups)
     for (const t of g)
-      for (const w of t.words) if (!STOP_WORDS.has(w) && !words.includes(w)) words.push(w);
+      for (const w of t.words)
+        if (!STOP_WORDS.has(w) && !words.includes(w) && words.length < MAX_RELAXED_WORDS)
+          words.push(w);
   if (words.length < 2) return null;
   const any = words.map((w) => `"${w}"`).join(' OR ');
   // Excluded terms stay excluded.
