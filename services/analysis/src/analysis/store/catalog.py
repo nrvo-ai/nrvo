@@ -2,8 +2,11 @@
 
 Ids are the service's own (``e_`` + 16 base32 chars), permanent and never a ticker. Rows of
 ``entities`` are never deleted, so an id is never reused; a merged entity is marked through
-``aliases`` instead. Attributes are bitemporal: ``valid_from``/``valid_to`` (``valid_to`` exclusive,
-NULL = open) say when a value held, ``known_at`` when the catalog learned it.
+``aliases`` instead. Attributes are bitemporal and append-only: ``valid_from``/``valid_to`` (``valid_to``
+exclusive, NULL = open) say when a value held, ``known_at`` when it was public, and ``known_basis`` how we know:
+``published`` (the source gives the date), ``observed`` (we saw it then) or ``backfilled`` (history filled in
+later, no date: ``known_at`` is NULL). ``recorded_at`` is when the row was written. A row without a value says
+the attribute ended. The tables themselves are in ``migrations.py``.
 
 One read-write DuckDB connection per file per process: ATTACH of an already-open file from another
 connection fails. Later tasks (the runs table, a READ_ONLY ``cat`` attach in a run file) therefore get
@@ -14,76 +17,84 @@ serialized behind a lock.
 import re
 import secrets
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 import duckdb
 
+from .migrations import open_catalog
+
+# The CHECKs of the tables say the same (migrations.py): a new kind or attribute needs a migration.
 KINDS = ("asset", "company", "sector", "driver", "filing")
 ATTRS = ("ticker", "name", "sic", "exchange", "listed", "delisted", "delist_reason")
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 _ID = re.compile(r"e_[a-z2-7]{16}")
 
-CATALOG_DDL = f"""
-CREATE TABLE IF NOT EXISTS entities (
-    id VARCHAR PRIMARY KEY,
-    kind VARCHAR NOT NULL CHECK (kind IN ({", ".join(repr(k) for k in KINDS)})),
-    created_at TIMESTAMP NOT NULL
-);
-CREATE TABLE IF NOT EXISTS entity_attrs (
-    entity_id VARCHAR NOT NULL,
-    attr VARCHAR NOT NULL CHECK (attr IN ({", ".join(repr(a) for a in ATTRS)})),
-    value VARCHAR NOT NULL,
-    valid_from DATE NOT NULL,
-    valid_to DATE,
-    known_at TIMESTAMP NOT NULL
-);
-CREATE TABLE IF NOT EXISTS aliases (
-    old_id VARCHAR PRIMARY KEY,
-    new_id VARCHAR NOT NULL,
-    "at" TIMESTAMP NOT NULL
-);
-"""
-_SCHEMA = (
-    CATALOG_DDL
-    + """
-CREATE SEQUENCE IF NOT EXISTS runs_seq;
-CREATE TABLE IF NOT EXISTS runs (
-    n BIGINT NOT NULL DEFAULT nextval('runs_seq'),
-    run_id VARCHAR PRIMARY KEY,
-    key VARCHAR NOT NULL UNIQUE,
-    owner VARCHAR NOT NULL,
-    scope VARCHAR NOT NULL,
-    base_run_id VARCHAR,
-    snapshot_seq BIGINT NOT NULL,
-    snapshot_at VARCHAR NOT NULL,
-    status VARCHAR NOT NULL,
-    started_at VARCHAR NOT NULL,
-    finished_at VARCHAR,
-    error VARCHAR,
-    orphans JSON NOT NULL DEFAULT '[]'
-);
-"""
-)
 
+def visible_attrs_sql(day: date, masked: bool = False, table: str = "entity_attrs") -> str:
+    """SQL for the attributes visible as of ``day``: ``entity_id, attr, value, known_at, known_basis``.
 
-def valid_attrs_sql(schema: str | None = None) -> str:
-    """SQL for the value of each attr valid on the day ``$1``: the latest valid_from, then the latest known_at.
+    The one rule for the live catalog and the frozen ones (``table`` ``cat.entity_attrs``). ``day`` means the end
+    of that UTC day: a fact with a ``known_at`` counts only once it was known by then. A backfilled fact (nobody
+    knows when it was public) counts by valid time, and its ``known_basis`` says so; ``masked`` leaves it out.
 
-    ``schema`` prefixes ``entity_attrs`` (``cat`` reads a run's frozen copy), so the live catalog and a
-    frozen one answer the same way.
+    One fact per entity and attribute wins: valid on the day, then the latest ``valid_from``, then the latest
+    ``known_at``, then the last recorded. When that fact has no value the attribute has ended: no row.
     """
-    table = f"{schema}.entity_attrs" if schema else "entity_attrs"
+    known = f"CAST(known_at AS DATE) <= DATE '{day.isoformat()}'"
+    if not masked:
+        known = f"(known_basis = 'backfilled' OR {known})"
     return f"""
-    SELECT entity_id, attr, arg_max(value, (valid_from, known_at)) AS value
-    FROM {table}
-    WHERE valid_from <= $1 AND (valid_to IS NULL OR $1 < valid_to)
-    GROUP BY entity_id, attr
+    SELECT entity_id, attr, value, known_at, known_basis FROM (
+        SELECT * FROM {table}
+        WHERE valid_from <= DATE '{day.isoformat()}' AND (valid_to IS NULL OR DATE '{day.isoformat()}' < valid_to)
+            AND {known}
+        QUALIFY row_number() OVER (
+            PARTITION BY entity_id, attr
+            ORDER BY valid_from DESC, known_at DESC NULLS LAST, recorded_at DESC, src_seq DESC NULLS LAST
+        ) = 1
+    ) WHERE value IS NOT NULL
 """
 
 
-_VALID = valid_attrs_sql()
+@dataclass(frozen=True)
+class AttrFact:
+    """One row of ``entity_attrs``. ``value`` None: no value from ``valid_from`` on. ``known_at`` is None exactly
+    when ``known_basis`` is ``backfilled``; ``src_seq`` is the archive item it came from."""
+
+    entity_id: str
+    attr: str
+    value: str | None
+    valid_from: date
+    valid_to: date | None = None
+    known_at: datetime | None = None
+    known_basis: str = "backfilled"
+    src_seq: int | None = None
+
+
+def insert_attrs(con: duckdb.DuckDBPyConnection, facts: Sequence[AttrFact], recorded_at: datetime) -> None:
+    """Append ``facts`` in one statement. The caller holds ``Catalog.lock`` and the transaction."""
+    con.execute(
+        """
+        INSERT INTO entity_attrs (entity_id, attr, value, valid_from, valid_to, known_at, known_basis, src_seq,
+            recorded_at)
+        SELECT unnest(?::VARCHAR[]), unnest(?::VARCHAR[]), unnest(?::VARCHAR[]), unnest(?::DATE[]),
+            unnest(?::DATE[]), unnest(?::TIMESTAMP[]), unnest(?::VARCHAR[]), unnest(?::BIGINT[]), ?
+        """,
+        [
+            [f.entity_id for f in facts],
+            [f.attr for f in facts],
+            [f.value for f in facts],
+            [f.valid_from for f in facts],
+            [f.valid_to for f in facts],
+            [_naive_utc(f.known_at) if f.known_at else None for f in facts],
+            [f.known_basis for f in facts],
+            [f.src_seq for f in facts],
+            recorded_at,
+        ],
+    )
 
 
 @dataclass(frozen=True)
@@ -93,10 +104,21 @@ class EntityHit:
     ticker: str | None
     name: str | None
     score: int
+    # The ticker or the name shown is a backfilled fact: valid on the day, not known to have been public by it.
+    backfilled: bool
+
+
+def _naive_utc(t: datetime) -> datetime:
+    """``t`` as the catalog's TIMESTAMPs hold it; a naive time already is UTC."""
+    return t.astimezone(UTC).replace(tzinfo=None) if t.tzinfo else t
 
 
 def _now() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+    return _naive_utc(datetime.now(UTC))
+
+
+def _today() -> date:
+    return datetime.now(UTC).date()
 
 
 def _draw_id() -> str:
@@ -107,25 +129,25 @@ def _day(d: date | str) -> date:
     return d if isinstance(d, date) else date.fromisoformat(d)
 
 
+def _seed_fact(entity_id: str, a: dict) -> AttrFact:
+    value, to, known = a["value"], a.get("valid_to"), a.get("known_at")
+    return AttrFact(
+        entity_id,
+        a["attr"],
+        None if value is None else str(value),
+        _day(a["valid_from"]),
+        _day(to) if to else None,
+        datetime.fromisoformat(known) if known else None,
+        "published" if known else "backfilled",
+    )
+
+
 class Catalog:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._con = duckdb.connect(str(self.path))
+        self._con = open_catalog(self.path)
         self._lock = threading.Lock()
-        self._con.execute(_SCHEMA)
-        # No migrations before a deployment: a catalog made before runs had owners is refused, not patched.
-        cols = {
-            r[0]
-            for r in self._con.execute(
-                "SELECT column_name FROM information_schema.columns WHERE table_name = 'runs'"
-            ).fetchall()
-        }
-        if not {"owner", "snapshot_at"} <= cols:
-            self._con.close()
-            raise RuntimeError(
-                f"{self.path} predates run owners: start the service on an empty ANALYSIS_DATA_DIR (no migration)."
-            )
 
     def cursor(self) -> duckdb.DuckDBPyConnection:
         """A cursor on the open connection, for reads and for later tables (never reattach the file)."""
@@ -151,8 +173,9 @@ class Catalog:
                 return candidate
 
     def add_entity(self, kind: str, attrs: list[dict], id: str | None = None) -> str:
-        """Create an entity with dated attrs ``{attr, value, valid_from, valid_to?}``; returns its id.
+        """Create an entity with dated attrs ``{attr, value, valid_from, valid_to?, known_at?}``; returns its id.
 
+        ``known_at`` (an ISO time or day, UTC) is when the fact was public; without it the fact is backfilled.
         ``id`` (fixtures only) must have the id format and be unused; by default a fresh one is drawn.
         """
         if id is not None and not _ID.fullmatch(id):
@@ -162,7 +185,7 @@ class Catalog:
         for a in attrs:
             if a["attr"] not in ATTRS:
                 raise ValueError(f"unknown attr {a['attr']!r}; expected one of {ATTRS}")
-        known_at = _now()
+        now = _now()
         with self._lock:
             self._con.begin()
             try:
@@ -171,18 +194,13 @@ class Catalog:
                     # ON CONFLICT keeps the transaction alive on a primary-key collision; draw again.
                     inserted = self._con.execute(
                         "INSERT INTO entities VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
-                        [eid, kind, known_at],
+                        [eid, kind, now],
                     ).fetchone()
                     if inserted:
                         break
                     if id is not None:
                         raise ValueError(f"entity id {id!r} is already used")
-                for a in attrs:
-                    to = a.get("valid_to")
-                    self._con.execute(
-                        "INSERT INTO entity_attrs VALUES (?, ?, ?, ?, ?, ?)",
-                        [eid, a["attr"], str(a["value"]), _day(a["valid_from"]), _day(to) if to else None, known_at],
-                    )
+                insert_attrs(self._con, [_seed_fact(eid, a) for a in attrs], now)
                 self._con.commit()
             except BaseException:
                 self._con.rollback()
@@ -206,14 +224,18 @@ class Catalog:
             id = row[0]
         return None  # alias cycle
 
+    def _visible(self, id: str, day: date) -> dict[str, tuple[str, bool]]:
+        """``{attr: (value, backfilled)}`` of one entity."""
+        rows = self.cursor().execute(
+            f"SELECT attr, value, known_basis = 'backfilled' FROM ({visible_attrs_sql(day)}) WHERE entity_id = ?", [id]
+        )
+        return {attr: (value, backfilled) for attr, value, backfilled in rows.fetchall()}
+
     def attrs_as_of(self, id: str, as_of: date | None) -> dict[str, str]:
-        day = as_of or datetime.now(UTC).date()
-        rows = self.cursor().execute(f"SELECT attr, value FROM ({_VALID}) WHERE entity_id = $2", [day, id]).fetchall()
-        return dict(rows)
+        return {attr: value for attr, (value, _) in self._visible(id, as_of or _today()).items()}
 
     def search(self, text: str, as_of: date | None, limit: int = 10) -> list[EntityHit]:
-        """Ticker (exact, 3), name prefix (2), name contains (1); values valid on ``as_of`` (today if None)."""
-        day = as_of or datetime.now(UTC).date()
+        """Ticker (exact, 3), name prefix (2), name contains (1); values visible as of ``as_of`` (today if None)."""
         q = text.strip().lower()
         if not q:
             return []
@@ -222,23 +244,24 @@ class Catalog:
             self.cursor()
             .execute(
                 f"""
-            WITH v AS ({_VALID}),
-            t AS (SELECT entity_id, value FROM v WHERE attr = 'ticker'),
-            n AS (SELECT entity_id, value FROM v WHERE attr = 'name')
+            WITH v AS ({visible_attrs_sql(as_of or _today())}),
+            t AS (SELECT entity_id, value, known_basis FROM v WHERE attr = 'ticker'),
+            n AS (SELECT entity_id, value, known_basis FROM v WHERE attr = 'name')
             SELECT * FROM (
                 SELECT e.id, e.kind, t.value AS ticker, n.value AS name,
-                    CASE WHEN lower(t.value) = $2 THEN 3
-                         WHEN lower(n.value) LIKE $3 || '%' ESCAPE '\\' THEN 2
-                         WHEN lower(n.value) LIKE '%' || $3 || '%' ESCAPE '\\' THEN 1
-                         ELSE 0 END AS score
+                    CASE WHEN lower(t.value) = $1 THEN 3
+                         WHEN lower(n.value) LIKE $2 || '%' ESCAPE '\\' THEN 2
+                         WHEN lower(n.value) LIKE '%' || $2 || '%' ESCAPE '\\' THEN 1
+                         ELSE 0 END AS score,
+                    'backfilled' IN (coalesce(t.known_basis, ''), coalesce(n.known_basis, '')) AS backfilled
                 FROM entities e
                 LEFT JOIN t ON t.entity_id = e.id
                 LEFT JOIN n ON n.entity_id = e.id
             ) WHERE score > 0
             ORDER BY score DESC, name, id
-            LIMIT $4
+            LIMIT $3
             """,
-                [day, q, like, limit],
+                [q, like, limit],
             )
             .fetchall()
         )
@@ -247,31 +270,31 @@ class Catalog:
     def lookup(self, ids: list[str], as_of: date | None) -> list[EntityHit]:
         """One hit per known id, in the given order, aliases followed (the hit carries the live id); score 0.
 
-        Unknown ids are left out. Ticker and name are the values valid on ``as_of`` (today if None).
+        Unknown ids are left out. Ticker and name are the values visible as of ``as_of`` (today if None).
         """
-        day = as_of or datetime.now(UTC).date()
+        day = as_of or _today()
         hits = []
         for requested in ids:
             eid = self.resolve(requested)
             if eid is None:
                 continue
             kind = self.cursor().execute("SELECT kind FROM entities WHERE id = ?", [eid]).fetchone()[0]
-            attrs = self.attrs_as_of(eid, day)
-            hits.append(EntityHit(eid, kind, attrs.get("ticker"), attrs.get("name"), 0))
+            attrs = self._visible(eid, day)
+            ticker, name = (attrs.get(a, (None, False)) for a in ("ticker", "name"))
+            hits.append(EntityHit(eid, kind, ticker[0], name[0], 0, ticker[1] or name[1]))
         return hits
 
     def listed_as_of(self, day: date) -> list[str]:
-        """Entities with a ``listed`` date <= day and no ``delisted`` date <= day (dates are attr values)."""
+        """Entities whose attributes visible as of ``day`` say listed by then and not delisted by then (the dates
+        are attr values; a delisting that was taken back is an ended ``delisted``)."""
         rows = (
             self.cursor()
             .execute(
-                """
-            SELECT entity_id FROM entity_attrs
-            WHERE attr IN ('listed', 'delisted')
+                f"""
+            SELECT entity_id FROM ({visible_attrs_sql(day)})
+            WHERE attr IN ('listed', 'delisted') AND CAST(value AS DATE) <= $1
             GROUP BY entity_id
-            HAVING min(CASE WHEN attr = 'listed' THEN CAST(value AS DATE) END) <= $1
-               AND (min(CASE WHEN attr = 'delisted' THEN CAST(value AS DATE) END) IS NULL
-                    OR $1 < min(CASE WHEN attr = 'delisted' THEN CAST(value AS DATE) END))
+            HAVING bool_or(attr = 'listed') AND NOT bool_or(attr = 'delisted')
             ORDER BY entity_id
             """,
                 [day],

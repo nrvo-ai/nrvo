@@ -33,7 +33,8 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from .config import Settings
 from .contract import Id, ReadRequest, ReadResult, Run
 from .runs import RunManager
-from .store.catalog import valid_attrs_sql
+from .store.catalog import visible_attrs_sql
+from .store.migrations import known_time_sql
 from .store.tables import REGISTRY, as_of_clause, cat_file, run_file
 
 log = logging.getLogger("analysis.reads")
@@ -128,17 +129,30 @@ class _AttrsParams(BaseModel):
 
 @named_read("entity.attrs", (), ("entityId",))
 def entity_attrs(ctx: ReadCtx, params: dict) -> list[dict]:
-    """Attributes valid on ``asOf`` (today when absent) of ``params.ids``, from the run's frozen catalog."""
+    """Attributes of ``params.ids`` visible as of ``asOf`` (today when absent), from the run's frozen catalog.
+
+    A masked read never returns a backfilled fact: nothing says it was public by ``asOf``.
+    """
     ids = _AttrsParams.model_validate(params).ids
     day = ctx.as_of or datetime.now(UTC).date()
+    visible = visible_attrs_sql(day, masked=ctx.mask is not None, table="cat.entity_attrs")
     rows = ctx.con.execute(
-        f"SELECT entity_id, attr, value FROM ({valid_attrs_sql('cat')}) "
-        "WHERE entity_id IN (SELECT unnest($2)) ORDER BY entity_id, attr",
-        [day, ids],
+        f"SELECT entity_id, attr, value, known_at, known_basis FROM ({visible}) "
+        "WHERE entity_id IN (SELECT unnest(?)) ORDER BY entity_id, attr",
+        [ids],
     ).fetchall()
     if ctx.mask:
         rows = [r for r in rows if r[1] in MASKED_ATTRS]
-    return [{"entityId": e, "attr": a, "value": v} for e, a, v in rows]
+    return [
+        {
+            "entityId": e,
+            "attr": a,
+            "value": v,
+            "knownAt": known_at.isoformat(timespec="milliseconds") + "Z" if known_at else None,
+            "knownBasis": basis,
+        }
+        for e, a, v, known_at, basis in rows
+    ]
 
 
 # -- execution ---------------------------------------------------------------------------------
@@ -200,6 +214,26 @@ def attach(con: duckdb.DuckDBPyConnection, alias: str, path) -> None:
         raise ReadError("read_failed", "The run could not be read.", permanent=False, status=503) from None
 
 
+def attach_catalog(con: duckdb.DuckDBPyConnection, path) -> None:
+    """Attach a run's frozen catalog as ``cat``, always with today's columns.
+
+    One frozen before known time stays as it is on disk: it is attached as ``cat_file`` and ``cat`` is views
+    over it, so reads and ad-hoc SQL see every run the same way.
+    """
+    attach(con, "cat", path)
+    columns = con.execute(
+        "SELECT column_name FROM duckdb_columns() WHERE database_name = 'cat' AND table_name = 'entity_attrs'"
+    ).fetchall()
+    if ("known_basis",) in columns:
+        return
+    con.execute("DETACH cat")
+    attach(con, "cat_file", path)
+    con.execute("ATTACH ':memory:' AS cat")
+    con.execute("CREATE VIEW cat.entities AS SELECT * FROM cat_file.entities")
+    con.execute("CREATE VIEW cat.aliases AS SELECT * FROM cat_file.aliases")
+    con.execute(f"CREATE VIEW cat.entity_attrs AS {known_time_sql('cat_file.entity_attrs')}")
+
+
 @contextlib.contextmanager
 def open_run_view(
     settings: Settings, runs: RunManager, owner: str, run_id: str | None
@@ -209,7 +243,7 @@ def open_run_view(
     con = duckdb.connect(":memory:")
     try:
         attach(con, "run", run_file(settings.data_dir, run.run_id))
-        attach(con, "cat", cat_file(settings.data_dir, run.run_id))
+        attach_catalog(con, cat_file(settings.data_dir, run.run_id))
         yield run, con
     finally:
         con.close()

@@ -118,7 +118,9 @@ describe('market reads', () => {
     );
     expect(spies.entities).not.toHaveBeenCalled();
     const hits = await call(me, 'market.entities', { deskId, q: 'ZIM', limit: 50 }, 'mcp');
-    expect(hits[0]).toMatchObject({ id: ZIM, ticker: 'ZIM' });
+    expect(hits[0]).toMatchObject({ id: ZIM, ticker: 'ZIM', backfilled: false });
+    const [walmart] = await call(me, 'market.entities', { deskId, q: 'WMT' }, 'mcp');
+    expect(walmart).toMatchObject({ ticker: 'WMT', backfilled: true });
     expect(spies.entities).toHaveBeenCalledWith({ q: 'ZIM', limit: 50 });
     // ids pass through (aliases followed by the service); exactly one of q and ids.
     const byId = await call(

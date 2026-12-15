@@ -1,7 +1,8 @@
 """``python -m analysis.seed <file.json> [catalog.duckdb]``: load entities for dev and tests.
 
-The file is ``[{id?, kind, attrs: [{attr, value, valid_from, valid_to?}]}]`` (see
-``contract-fixtures/entities.json``).
+The file is ``[{id?, kind, attrs: [{attr, value, valid_from, valid_to?, known_at?}]}]`` (see
+``contract-fixtures/entities.json``). ``known_at`` is when the fact was public (an ISO time or day, UTC); a fact
+without it is backfilled: scored reads never see it.
 """
 
 import json

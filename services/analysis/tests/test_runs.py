@@ -358,11 +358,3 @@ def test_worker_survives_a_failing_fail(manager, monkeypatch, caplog):
     assert any("marking run" in r.getMessage() for r in caplog.records)
     monkeypatch.undo()
     assert finish(manager, request("next", snapshot_json())).status == "done"
-
-
-def test_old_catalog_is_refused(tmp_path):
-    con = duckdb.connect(str(tmp_path / "catalog.duckdb"))
-    con.execute("CREATE TABLE runs (n BIGINT, run_id VARCHAR, key VARCHAR)")
-    con.close()
-    with pytest.raises(RuntimeError, match="empty ANALYSIS_DATA_DIR"):
-        Catalog(tmp_path / "catalog.duckdb")

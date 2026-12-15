@@ -153,6 +153,8 @@ class EntityHit(Wire):
     ticker: str | None
     name: str | None
     score: int
+    # The ticker or name shown is valid on asOf, but nothing says it was public by then.
+    backfilled: bool
 
 
 class SchemaColumn(Wire):

@@ -405,8 +405,10 @@ can't be improved by rewriting history.
 - Schedules, caps, timeouts, retention.
 - How the desk's bounded graph reads are shaped.
 - Project 2's exact estimators (within the methods named above).
-- Whether catalog attributes filter by `known_at` (backfilled history needs a source publication
-  date) is decided in project 2's ingest design. Until then, catalog `asOf` is valid time only.
+- Decided in project 2's ingest work: catalog attributes filter by `known_at`. A fact says when it
+  was public and how we know (`published`, `observed`), or that nobody knows (`backfilled`): plain
+  reads return those labelled, masked (scored) reads never. The rules are under "Known time" in
+  `docs/developers/market-analysis-v1.md`.
 
 ## Calls made during design (not asked of the user)
 

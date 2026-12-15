@@ -3,9 +3,24 @@
     "id": "e_zimkfjw3qhd7a2bn",
     "kind": "asset",
     "attrs": [
-      { "attr": "ticker", "value": "ZIM", "valid_from": "2021-01-28" },
-      { "attr": "name", "value": "ZIM Integrated Shipping Services", "valid_from": "2021-01-28" },
-      { "attr": "listed", "value": "2021-01-28", "valid_from": "2021-01-28" }
+      {
+        "attr": "ticker",
+        "value": "ZIM",
+        "valid_from": "2021-01-28",
+        "known_at": "2021-01-28T14:30:00.000Z"
+      },
+      {
+        "attr": "name",
+        "value": "ZIM Integrated Shipping Services",
+        "valid_from": "2021-01-28",
+        "known_at": "2021-01-28T14:30:00.000Z"
+      },
+      {
+        "attr": "listed",
+        "value": "2021-01-28",
+        "valid_from": "2021-01-28",
+        "known_at": "2021-01-28T14:30:00.000Z"
+      }
     ]
   },
   {

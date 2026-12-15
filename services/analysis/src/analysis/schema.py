@@ -10,7 +10,7 @@ import json
 import duckdb
 
 from .contract import SchemaResult, SchemaTable
-from .store.catalog import CATALOG_DDL
+from .store.migrations import migrate
 from .store.tables import REGISTRY, RUN_INFO_DDL, SNAPSHOT_DDL, create_tables
 
 
@@ -33,8 +33,8 @@ def describe_schema() -> SchemaResult:
         run_con.execute(SNAPSHOT_DDL)
         run = [(s.name, s.kind) for s in specs] + [("run_info", "metadata"), ("snapshot", "metadata")]
         tables = [SchemaTable(name=f"run.{n}", schema="run", kind=k, columns=_columns(run_con, n)) for n, k in run]
-        # The catalog's DDL also holds the live-only runs bookkeeping; a run's frozen copy has these three.
-        cat_con.execute(CATALOG_DDL)
+        # The live catalog also holds bookkeeping (runs, ingests); a run's frozen copy has these three.
+        migrate(cat_con)
         for n in ("aliases", "entities", "entity_attrs"):
             tables.append(SchemaTable(name=f"cat.{n}", schema="cat", kind="catalog", columns=_columns(cat_con, n)))
         return SchemaResult(tables=tables)

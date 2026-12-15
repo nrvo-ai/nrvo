@@ -147,6 +147,8 @@ export const EntityHit = z.strictObject({
   ticker: z.string().nullable(),
   name: z.string().nullable(),
   score: z.number().int(),
+  /** The ticker or name shown is valid on asOf, but nothing says it was public by then. */
+  backfilled: z.boolean(),
 });
 
 export const SchemaTable = z.strictObject({

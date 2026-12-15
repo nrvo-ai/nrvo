@@ -104,6 +104,18 @@
         {
           "name": "known_at",
           "type": "TIMESTAMP"
+        },
+        {
+          "name": "known_basis",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "recorded_at",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "src_seq",
+          "type": "BIGINT"
         }
       ]
     }

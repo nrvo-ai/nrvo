@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
@@ -13,7 +13,8 @@ from analysis.contract import AUTHORED_ID, ReadRequest, RunRequest
 from analysis.reads import READS, ReadCtx, mask_id, named_read, read_registry_scope
 from analysis.seed import seed
 from analysis.sign import sign_request
-from analysis.store.tables import TableSpec, register, registry_scope
+from analysis.store.catalog import AttrFact, Catalog, insert_attrs, visible_attrs_sql
+from analysis.store.tables import TableSpec, cat_file, register, registry_scope
 
 FIXTURES = Path(__file__).parent.parent / "contract-fixtures"
 SECRET = "test-secret"
@@ -280,7 +281,8 @@ def test_scan_applies_as_of_to_registered_tables():
 def test_entities_search(app, client):
     res = signed(client, "GET", "/entities", query="?q=meta&asOf=2023-01-03")
     assert res.status_code == 200
-    assert res.json()[0] == {"id": META, "kind": "company", "ticker": "META", "name": "Meta Platforms", "score": 3}
+    meta = {"id": META, "kind": "company", "ticker": "META", "name": "Meta Platforms"}
+    assert res.json()[0] == {**meta, "score": 3, "backfilled": True}
     old = signed(client, "GET", "/entities", query="?q=fb&asOf=2022-01-03").json()
     assert [h["id"] for h in old] == [META]
     assert len(signed(client, "GET", "/entities", query="?q=a&limit=2").json()) <= 2
@@ -308,8 +310,10 @@ def test_entities_by_ids(app, client):
     res = signed(client, "GET", "/entities", query=f"?ids={META},{UNKNOWN},{old}&asOf=2023-01-03")
     assert res.status_code == 200
     assert res.json() == [
-        {"id": META, "kind": "company", "ticker": "META", "name": "Meta Platforms", "score": 0},
-        {"id": zim, "kind": "asset", "ticker": "ZIM", "name": "ZIM Integrated Shipping Services", "score": 0},
+        {"id": META, "kind": "company", "ticker": "META", "name": "Meta Platforms"} | {"score": 0, "backfilled": True},
+        # The fixture says when ZIM's facts were public.
+        {"id": zim, "kind": "asset", "ticker": "ZIM", "name": "ZIM Integrated Shipping Services"}
+        | {"score": 0, "backfilled": False},
     ]
     assert signed(client, "GET", "/entities", query=f"?ids={UNKNOWN}").json() == []
 
@@ -362,3 +366,215 @@ def test_masked_read_refuses_hindsight(app, client, as_of):
     # The snapshot's own day, or later, is allowed; unmasked reads are not refused.
     assert read(client, name="run.orphans", mask="w1", asOf="2026-12-15").status_code == 200
     assert read(client, name="run.orphans", asOf="2026-12-14").status_code == 200
+
+
+# -- known time ----------------------------------------------------------------------------------
+
+LATE = "e_lateaaaaaaaaaaaa"
+GONE = "e_goneaaaaaaaaaaaa"
+
+
+def fact(entity, attr, value, valid_from, known=None, basis="published", valid_to=None):
+    """A fact valid from a day; ``known`` is a UTC time, None for a backfilled one."""
+    return AttrFact(
+        entity,
+        attr,
+        value,
+        date.fromisoformat(valid_from),
+        date.fromisoformat(valid_to) if valid_to else None,
+        datetime.fromisoformat(known) if known else None,
+        basis if known else "backfilled",
+    )
+
+
+FACTS = [
+    fact(LATE, "listed", "2022-01-03", "2022-01-03", "2022-01-03T21:00:00"),
+    # Announced before it begins, changed after the fact, and the old name filled in with no date.
+    fact(LATE, "ticker", "OLD", "2022-01-03", "2022-01-03T21:00:00"),
+    fact(LATE, "ticker", "NEW", "2022-01-12", "2022-01-07T13:00:00"),
+    fact(LATE, "name", "Before Inc", "2022-01-01"),
+    fact(LATE, "name", "After Inc", "2022-01-10", "2022-01-14T23:59:59.999", "observed"),
+    # A classification corrected twice for the same day, over a backfilled one.
+    fact(LATE, "sic", "1000", "2021-06-01"),
+    fact(LATE, "sic", "2000", "2022-01-05", "2022-01-06T00:00:00"),
+    fact(LATE, "sic", "3000", "2022-01-05", "2022-01-09T08:00:00", "observed"),
+    fact(LATE, "sic", "4000", "2022-01-05"),
+    fact(LATE, "exchange", "N", "2022-01-04", "2022-01-04T21:00:00", valid_to="2022-01-11"),
+    # A delisting learned late, then taken back.
+    fact(GONE, "listed", "2022-01-01", "2022-01-01"),
+    fact(GONE, "ticker", "GONE", "2022-01-01"),
+    fact(GONE, "ticker", None, "2022-01-06", "2022-01-08T21:00:00", "observed"),
+    fact(GONE, "delisted", "2022-01-06", "2022-01-06", "2022-01-08T21:00:00", "observed"),
+    fact(GONE, "delisted", None, "2022-01-06", "2022-01-13T21:00:00", "observed"),
+    fact(GONE, "ticker", "GONE", "2022-01-13", "2022-01-13T21:00:00", "observed"),
+]
+GRID = [date(2021, 12, 30) + timedelta(days=i) for i in range(20)]
+NOW = datetime(2026, 12, 15)
+
+
+def add_facts(catalog, facts):
+    for e in {f.entity_id for f in facts}:
+        catalog.cursor().execute("INSERT INTO entities VALUES (?, 'asset', ?) ON CONFLICT DO NOTHING", [e, NOW])
+    insert_attrs(catalog.cursor(), facts, NOW)
+
+
+def answers(catalog, day, masked=False):
+    rows = catalog.cursor().execute(f"SELECT * FROM ({visible_attrs_sql(day, masked)}) ORDER BY ALL").fetchall()
+    if masked:
+        return rows
+    hits = [catalog.search(q, day) for q in ("old", "new", "gone", "inc")]
+    return rows, hits, catalog.lookup([LATE, GONE], day), catalog.listed_as_of(day)
+
+
+def test_no_as_of_day_sees_a_fact_known_later(app, client, tmp_path):
+    """Each day's answer is that of a catalog which was only ever told what was known by then."""
+    add_facts(app.state.catalog, FACTS)
+    start(app, at="2021-12-30T00:00:00.000Z")
+    told = Catalog(tmp_path / "told" / "c.duckdb")  # backfilled facts, then each fact on the day it was known
+    scored = Catalog(tmp_path / "scored" / "c.duckdb")  # the same without the backfilled ones
+    full = Catalog(tmp_path / "full" / "c.duckdb")
+    add_facts(full, FACTS)
+    add_facts(told, [f for f in FACTS if f.known_at is None])
+    cur = scored.cursor()
+    cur.execute("INSERT INTO entities VALUES (?, 'asset', ?), (?, 'asset', ?)", [LATE, NOW, GONE, NOW])
+    seen = set()
+    for day in GRID:
+        news = [f for f in FACTS if f.known_at and f.known_at.date() == day]
+        if news:
+            add_facts(told, news)
+            add_facts(scored, news)
+        assert answers(full, day) == answers(told, day), day
+        assert answers(full, day, masked=True) == answers(scored, day, masked=True), day
+
+        # And over HTTP, from the run's frozen catalog.
+        for mask in (None, "w1"):
+            body = {"name": "entity.attrs", "params": {"ids": [LATE, GONE]}, "asOf": day.isoformat(), "mask": mask}
+            rows = read(client, **body).json()["rows"]
+            expected = [
+                (a, v, known.isoformat(timespec="milliseconds") + "Z" if known else None, basis)
+                for _, a, v, known, basis in answers(told if mask is None else scored, day, masked=mask is not None)[
+                    0 if mask is None else slice(None)
+                ]
+                if mask is None or a == "sic"
+            ]
+            assert sorted((r["attr"], r["value"], r["knownAt"], r["knownBasis"]) for r in rows) == sorted(
+                expected, key=lambda r: r[:2]
+            ), (day, mask)
+            for r in rows:
+                assert (r["knownAt"] is None) == (r["knownBasis"] == "backfilled")
+                assert r["knownAt"] is None or r["knownAt"][:10] <= day.isoformat()
+                assert mask is None or r["knownBasis"] != "backfilled"
+                seen.add((mask, r["attr"], r["value"], r["knownBasis"]))
+    # The grid did cross the interesting days.
+    assert {(None, "sic", v) for v in ("1000", "2000", "3000")} <= {s[:3] for s in seen}
+    assert {s[2] for s in seen if s[0] == "w1"} == {"2000", "3000"}
+    for c in (told, scored, full):
+        c.close()
+
+
+def test_known_time_day_by_day(app):
+    catalog = app.state.catalog
+    add_facts(catalog, FACTS)
+    on = lambda e, d: catalog.attrs_as_of(e, date(2022, 1, d))  # noqa: E731
+    assert on(LATE, 2) == {"name": "Before Inc", "sic": "1000"}
+    assert [on(LATE, d)["ticker"] for d in (3, 11, 12)] == ["OLD", "OLD", "NEW"]
+    # Valid from the 10th, seen at the last moment of the 14th: the day's end counts.
+    assert [on(LATE, d)["name"] for d in (10, 13, 14)] == ["Before Inc", "Before Inc", "After Inc"]
+    assert "exchange" in on(LATE, 10) and "exchange" not in on(LATE, 11)
+    # A dated fact wins over a backfilled one of the same day; the later correction wins over both.
+    assert [on(LATE, d)["sic"] for d in (5, 6, 8, 9)] == ["4000", "2000", "2000", "3000"]
+    # The delisting counts from the day it was known until the day it was taken back.
+    listed = [d for d in range(1, 16) if GONE in catalog.listed_as_of(date(2022, 1, d))]
+    assert listed == [1, 2, 3, 4, 5, 6, 7, 13, 14, 15]
+    assert [d for d in range(1, 16) if "ticker" not in on(GONE, d)] == [8, 9, 10, 11, 12]
+
+
+def test_entity_hits_label_backfilled_names(app, client):
+    add_facts(app.state.catalog, FACTS)
+    hit = lambda e, day: signed(client, "GET", "/entities", query=f"?ids={e}&asOf={day}").json()[0]  # noqa: E731
+    assert hit(LATE, "2022-01-13")["backfilled"] is True  # the name is
+    late = hit(LATE, "2022-01-14")
+    assert (late["ticker"], late["name"], late["backfilled"]) == ("NEW", "After Inc", False)
+    # Nothing shown, nothing backfilled shown.
+    assert hit(GONE, "2022-01-08") == {
+        "id": GONE, "kind": "asset", "ticker": None, "name": None, "score": 0, "backfilled": False,
+    }  # fmt: skip
+    found = signed(client, "GET", "/entities", query="?q=new&asOf=2022-01-14").json()
+    assert [(h["id"], h["backfilled"]) for h in found] == [(LATE, False)]
+
+
+def foundation_freeze(app, run_id, rows):
+    """Put a catalog frozen by the foundation's code in place of the run's."""
+    path = cat_file(app.state.settings.data_dir, run_id)
+    path.unlink()
+    con = duckdb.connect(str(path))
+    con.execute(
+        "CREATE TABLE entities (id VARCHAR, kind VARCHAR, created_at TIMESTAMP);"
+        "CREATE TABLE entity_attrs (entity_id VARCHAR, attr VARCHAR, value VARCHAR, valid_from DATE, valid_to DATE, "
+        "known_at TIMESTAMP);"
+        'CREATE TABLE aliases (old_id VARCHAR, new_id VARCHAR, "at" TIMESTAMP)'
+    )
+    con.execute("INSERT INTO entities VALUES (?, 'asset', ?)", [LATE, NOW])
+    con.executemany("INSERT INTO entity_attrs VALUES (?, ?, ?, ?, NULL, ?)", rows)
+    con.close()
+    path.chmod(0o444)
+
+
+def test_a_foundation_run_reads_with_the_same_classification(app, client):
+    run = start(app, at=EARLY)
+    known = datetime(2022, 1, 5, 9)
+    foundation_freeze(
+        app,
+        run.run_id,
+        [
+            [LATE, "ticker", "OLD", date(2020, 1, 1), known],  # filled in later: backfilled
+            [LATE, "name", "Late Inc", date(2020, 1, 1), known],
+            [LATE, "sic", "1000", date(2020, 1, 1), known],
+            [LATE, "sic", "2000", date(2022, 1, 5), known],  # written the day it began: observed
+        ],
+    )
+
+    def attrs(day, **more):
+        res = read(client, name="entity.attrs", params={"ids": [LATE]}, asOf=day, **more)
+        assert res.status_code == 200, res.text
+        return [(r["attr"], r["value"], r["knownAt"], r["knownBasis"]) for r in res.json()["rows"]]
+
+    names = [("name", "Late Inc", None, "backfilled"), ("ticker", "OLD", None, "backfilled")]
+    observed = ("sic", "2000", "2022-01-05T09:00:00.000Z", "observed")
+    assert attrs("2022-01-04") == [names[0], ("sic", "1000", None, "backfilled"), names[1]]
+    assert attrs("2022-01-05") == [names[0], observed, names[1]]
+    assert attrs("2022-01-04", mask="w1") == []
+    assert attrs("2022-01-05", mask="w1") == [observed]
+
+    # Ad-hoc SQL sees the same columns.
+    sql = "SELECT a.value, a.known_basis FROM cat.entity_attrs a JOIN cat.entities e ON e.id = a.entity_id ORDER BY ALL"
+    res = signed(client, "POST", "/query", json.dumps({"sql": sql, "owner": OWNER}).encode())
+    assert res.status_code == 200, res.text
+    assert res.json()["rows"] == [
+        ["1000", "backfilled"],
+        ["2000", "observed"],
+        ["Late Inc", "backfilled"],
+        ["OLD", "backfilled"],
+    ]
+
+
+def test_seeds_are_backfilled_unless_they_say_when(app, tmp_path):
+    file = tmp_path / "seeds.json"
+    attrs = [
+        {"attr": "ticker", "value": "SEED", "valid_from": "2020-01-01"},
+        {"attr": "name", "value": "Seed Inc", "valid_from": "2020-01-01", "known_at": "2020-01-03T01:30:00+02:00"},
+        {"attr": "sic", "value": "1234", "valid_from": "2020-01-01", "known_at": "2020-01-04"},
+    ]
+    file.write_text(json.dumps([{"kind": "asset", "attrs": attrs}]))
+    (eid,) = seed(app.state.catalog, file)
+    rows = app.state.catalog.cursor().execute(
+        "SELECT attr, known_at, known_basis, recorded_at IS NOT NULL FROM entity_attrs "
+        "WHERE entity_id = ? ORDER BY ALL",
+        [eid],
+    )
+    assert rows.fetchall() == [
+        ("name", datetime(2020, 1, 2, 23, 30), "published", True),
+        ("sic", datetime(2020, 1, 4), "published", True),
+        ("ticker", None, "backfilled", True),
+    ]
+    assert app.state.catalog.attrs_as_of(eid, date(2020, 1, 2)) == {"ticker": "SEED", "name": "Seed Inc"}

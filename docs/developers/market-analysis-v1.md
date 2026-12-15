@@ -7,8 +7,13 @@ covers signing, `/healthz`, the error shape, `/runs`, `/read`, `/entities`, `/qu
 
 **Owners.** Every run belongs to an `owner`: the desk that asked for it (its team id, `team_<14>`, an
 `Id`). Runs, reads and queries carry it, and an owner only ever sees its own runs: another owner's run
-id answers exactly as an id never issued. The service has no migrations before its first deployment:
-a catalog made before owners existed is refused at start (start on an empty data directory).
+id answers exactly as an id never issued. Runs from before owners existed belong to `unowned`, which is no
+desk's id, so no desk reads them.
+
+**Upgrades.** The service upgrades its catalog in place at start, after copying the closed file to `backups/` in
+its data directory. A catalog newer than the service's code is refused at start. The raw archive is never
+touched, and a run's frozen files are never rewritten: those from before known time (below) are read with the
+rule the upgrade uses.
 
 ## Signing
 
@@ -111,27 +116,48 @@ ReadResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: strin
   owner's `done` run of any scope that finished last. With no `done` run of the owner: `422 no_run`,
   `permanent: false` (retry after a run finishes). `runId`, `baseRunId`, `snapshotSeq` and `snapshotAt`
   in the result name the run that produced the rows.
-- **`asOf`:** a day; **valid time only**. It filters by when data was valid or computed: rows of
-  computed tables are those whose `data_through` is on or before it (`causal`), or the latest `pit_date`
-  snapshot at or before it with `data_through` on or before it (`windowed`); attributes are those valid
-  on that day. An `asOf` before any data gives no rows, not an error; without `asOf` reads are
-  unfiltered, and attributes are those valid today. Entity attributes come from the catalog frozen when
+- **`asOf`:** a day D, meaning the **end of UTC day D**. Rows of computed tables are those whose
+  `data_through` is on or before it (`causal`), or the latest `pit_date` snapshot at or before it with
+  `data_through` on or before it (`windowed`); entity attributes are those valid on D and known by the end
+  of D (see Known time). An `asOf` before any data gives no rows, not an error; without `asOf` computed
+  tables are unfiltered, and attributes are as of today. Entity attributes come from the catalog frozen when
   the run executed, never the live one. `asOf` does not filter the authored snapshot by when it was
-  written, nor catalog attributes by when they were learned (`known_at`; decided in project 2's ingest
-  design): a result whose `snapshotAt` is later than `asOf` may contain hindsight and must not be used to
+  written: a result whose `snapshotAt` is later than `asOf` may contain hindsight and must not be used to
   score a past window.
+- **Known time.** Every entity attribute has a valid time (`valid_from`, and `valid_to`, exclusive) and says
+  when it was public and how we know, its **basis**:
+  - `published`: the source or the market gives the time the fact was public; that is `known_at`;
+  - `observed`: no such time is given, but the service saw the fact at `known_at`;
+  - `backfilled`: history filled in later, with nothing to say when it was public; `known_at` is null.
+
+  For `asOf` D:
+  - a `published` or `observed` fact counts only when the UTC day of its `known_at` is D or earlier, so no
+    read returns a fact dated as known later;
+  - an **unmasked** read counts a `backfilled` fact by valid time alone and labels it (`knownAt: null`,
+    `knownBasis: "backfilled"`; `backfilled: true` on an entity hit). It is right for the day, but may not
+    have been public by then;
+  - a **masked** (scored) read leaves `backfilled` facts out before choosing, always, so an older dated fact
+    is returned in place of a newer backfilled one, or nothing.
+
+  Of the facts of one entity and attribute that count, one is chosen: the latest `valid_from`, then the latest
+  `known_at` (a backfilled fact last), then the last recorded. Facts are only ever added: a correction is a new
+  fact with a later `known_at`, and a fact without a value says the attribute ended on its `valid_from` (a
+  delisted asset's ticker, a delisting that was taken back), which gives no row. Facts from before known time
+  existed are `backfilled` when they were recorded on a day after their `valid_from`, else `observed` at the time
+  they were recorded. Seeded facts (`analysis.seed`) are `published` when the seed has `known_at`, else
+  `backfilled`.
 - **Reads (project 1):**
   - `run.orphans`: rows `{source, id, entityId}`, the run's orphans.
-  - `entity.attrs`: `params.ids` (`[string]`, required); rows `{entityId, attr, value}`, the attributes
-    valid on `asOf` (`ticker`, `name`, `sic`, `exchange`, `listed`, `delisted`, `delist_reason`).
-    Unknown ids give no rows.
+  - `entity.attrs`: `params.ids` (`[string]`, required); rows `{entityId, attr, value,
+    knownAt, knownBasis}`, the attributes valid on `asOf` and known by then, as under Known time (`ticker`, `name`, `sic`, `exchange`, `listed`, `delisted`, `delist_reason`).
+    `knownAt` is an ISO time, null exactly when `knownBasis` is `backfilled`. Unknown ids give no rows.
 - **Caps:** at most `limit` rows and 256 KiB of compact JSON; rows are cut from the end and
   `truncated` is `true`. A `limit` above 2000 or below 1 is `422 invalid_request`. Rows are JSON-safe
   (dates are `YYYY-MM-DD` strings).
 - **`mask`** (replay windows): every value in a read's entity columns (`entityId` above) is replaced by
   `"x_" + hex(hmac_sha256(MASK_KEY, windowId + "|" + entityId))[:12]`, the same entity giving the same
   value in one window and a different one in another; `entity.attrs` returns only an allowlist of attributes (today `sic`); `ticker`, `name`, `exchange`,
-  `listed`, `delisted` and `delist_reason` are dropped, and a new attribute is hidden until it is added.
+  `listed`, `delisted` and `delist_reason` are dropped, and a new attribute is hidden until it is added. Backfilled facts are never returned.
   `run.orphans` masks the orphan `id` as well as `entityId`. As a last guard, a masked result containing
   anything shaped like a real entity id is refused with `500 mask_leak` (`permanent: true`).
   Request `params` still carry **real** ids (they are matched before masking), so a replaying caller
@@ -146,11 +172,16 @@ ReadResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: strin
 
 Two forms, exactly one of `q` and `ids` (both, or neither, is `422 invalid_request`). The body is empty
 and the signature covers the path `/entities` without the query string. Both answer `200` with a list of
-hits from the live catalog, with the ticker and name valid on `asOf` (today when absent):
+hits from the live catalog, with the ticker and name valid on `asOf` and known by then (today when absent;
+see Known time):
 
 ```
-[ { id, kind: asset|company|sector|driver|filing, ticker: string|null, name: string|null, score: int } ]
+[ { id, kind: asset|company|sector|driver|filing, ticker: string|null, name: string|null, score: int,
+    backfilled: boolean } ]
 ```
+
+`backfilled` is true when the `ticker` or the `name` shown is a backfilled fact. A hit shows null for one that has
+no value on that day.
 
 - **Search:** `GET /entities?q=<text>&asOf=<YYYY-MM-DD>&limit=<n>`: `q` non-empty, `asOf` optional,
   `limit` default 10, max 50 (else `422 invalid_request`). Ordered by score, then name. `score` is 3 for
@@ -182,7 +213,10 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
   `snapshot_seq`, `snapshot_at`: the snapshot's `at` as a UTC `TIMESTAMP`) and `run.snapshot` (one JSON column holding the authored snapshot the run
   was built from). `cat.*` is the catalog frozen when the run executed: `cat.entities`,
   `cat.entity_attrs` and `cat.aliases`. The live catalog is not visible. Unlike `/read`, `asOf` is not
-  applied: the SQL filters `data_through` and dates itself.
+  applied: the SQL filters `data_through` and dates itself. `cat.entity_attrs` holds every fact, with `known_at`
+  (a UTC `TIMESTAMP`), `known_basis`, `recorded_at` (when the row was written) and `src_seq` (the raw archive item
+  it came from, null for a seed): SQL that wants a day's answer applies the rules of Known time. A run frozen
+  before those columns existed shows them too.
 - **Guards:**
   - exactly one statement, and it must be a `SELECT` (so no `INSERT`, `CREATE`, `SET`, `ATTACH`,
     `INSTALL`, `LOAD`, `PRAGMA`, `COPY` or `EXPORT`);
@@ -223,7 +257,7 @@ column order:
   columns followed by `run_id`, `data_through` (and `pit_date` when windowed);
 - `run.run_info` and `run.snapshot`, `kind` `metadata`;
 - `cat.entities`, `cat.entity_attrs` and `cat.aliases`, `kind` `catalog` (the frozen catalog; the live
-  catalog's `runs` bookkeeping is not visible).
+  catalog's bookkeeping, such as `runs`, is not visible).
 
 The Worker commits this answer as `workers/markets/src/analysis/schema.json` for `market.query`'s
 description (ops are static; the service is not called at build time). A service test fails when the

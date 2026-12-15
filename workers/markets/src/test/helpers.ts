@@ -84,9 +84,11 @@ export const FIXTURE_IDS: Record<string, string> = Object.fromEntries(
   entities.map((e) => [e.attrs[0]!.value, e.id]),
 );
 
-/** Today's value of `attr` of fixture entity `e` (the one without valid_to). */
+/** Today's fact for `attr` of fixture entity `e` (the one without valid_to). */
+const fact = (e: (typeof entities)[number], attr: string) =>
+  e.attrs.find((a) => a.attr === attr && !('valid_to' in a));
 const current = (e: (typeof entities)[number], attr: string): string | null =>
-  e.attrs.find((a) => a.attr === attr && !('valid_to' in a))?.value ?? null;
+  fact(e, attr)?.value ?? null;
 
 const hitOf = (e: (typeof entities)[number], score: number): EntityHit => ({
   id: e.id,
@@ -94,6 +96,8 @@ const hitOf = (e: (typeof entities)[number], score: number): EntityHit => ({
   ticker: current(e, 'ticker'),
   name: current(e, 'name'),
   score,
+  // As the service seeds them: a fact without known_at is backfilled.
+  backfilled: [fact(e, 'ticker'), fact(e, 'name')].some((a) => a && !('known_at' in a)),
 });
 
 /**
