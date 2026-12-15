@@ -2,7 +2,9 @@
 // name). Pure (no database, no network).
 //
 // - HTML: Readability (the Firefox reader view's algorithm) picks the article out of the page
-//   chrome; its headings (h1–h6) start sections, numbered by level ("2", "2.1").
+//   chrome; its headings (h1–h6) start sections, numbered by level ("2", "2.1"). When it keeps
+//   too little of the page (reference pages of many sibling sections, where it picks one), the
+//   page's explicit content root (or the body), with its chrome removed, is walked instead.
 // - PDF: unpdf (pdf.js) gives each page's text. Headings come from the PDF's outline (bookmarks)
 //   when its titles are found as lines, else from numbered heading lines ("3.2 Method"); without
 //   either, each page is a section ("p3").
@@ -137,7 +139,7 @@ export interface Extracted {
   extractor: string;
 }
 
-export const EXTRACTOR_VERSION = 'documents/2';
+export const EXTRACTOR_VERSION = 'documents/3';
 
 /**
  * A section longer than this (characters) is split into parts at paragraph, then sentence, then
@@ -313,6 +315,58 @@ export function extractHtml(
   }
 }
 
+/** Explicit content roots, first match wins (`article` only when the page has exactly one). */
+const CONTENT_ROOTS = ['#docContent', 'main', '[role="main"]'];
+/** Page chrome removed from the content root before it is measured or walked. */
+const CHROME = [
+  'nav',
+  'header',
+  'footer',
+  'aside',
+  '[role="navigation"]',
+  '[role="banner"]',
+  '[role="contentinfo"]',
+  '[role="complementary"]',
+  '[aria-hidden="true"]',
+  '[hidden]',
+  // DocBook's Prev/Up/Next tables (PostgreSQL's manual and many others).
+  '.navheader',
+  '.navfooter',
+  ...SKIP,
+].join(', ');
+/**
+ * Readability's text under this share of the cleaned content root's (link text not counted)
+ * means it kept one block of a many-section page: the root is walked instead.
+ */
+export const MIN_READABILITY_COVERAGE = 0.7;
+
+/** Squashed text length of `el` without the text of its links (menus, tables of contents). */
+function proseLength(el: El): number {
+  let n = squash(el.textContent ?? '').length;
+  for (const a of el.querySelectorAll('a')) n -= squash(a.textContent ?? '').length;
+  return n;
+}
+
+/** The page's content root (or its body), with page chrome removed. */
+function contentRoot(html: string): El {
+  const { document } = parseHTML(html);
+  let root: El = null;
+  for (const sel of CONTENT_ROOTS) {
+    root = document.querySelector(sel);
+    if (root) break;
+  }
+  if (!root) {
+    const articles = document.querySelectorAll('article');
+    if (articles.length === 1) root = articles[0];
+  }
+  // A form around the whole page (ASP.NET) is an ancestor of the root, never inside it; with no
+  // root, the body may be such a form's only parent, so forms stay.
+  const chrome = root ? `${CHROME}, form` : CHROME;
+  root ??= document.body;
+  for (const el of [...root.querySelectorAll(chrome)]) el.remove();
+  return root;
+}
+
 function parseArticle(html: string, url: string): Extracted {
   const { document } = parseHTML(html);
   const licenceEl =
@@ -331,6 +385,7 @@ function parseArticle(html: string, url: string): Extracted {
   const pageTitle = squash(document.querySelector('title')?.textContent ?? '') || null;
   let article: { title?: string | null; content?: string | null } | null = null;
   try {
+    // Readability mutates the document it reads: the content root comes from its own parse.
     article = new Readability(document as unknown as ConstructorParameters<typeof Readability>[0], {
       keepClasses: false,
     }).parse();
@@ -338,13 +393,16 @@ function parseArticle(html: string, url: string): Extracted {
     article = null;
   }
   const title = squash(article?.title ?? '') || pageTitle;
-  const body = article?.content
+  const readable = article?.content
     ? parseHTML(`<!doctype html><html><body>${article.content}</body></html>`).document.body
-    : parseHTML(html).document.body;
+    : null;
+  const root = contentRoot(html);
+  const useRoot = !readable || proseLength(readable) < MIN_READABILITY_COVERAGE * proseLength(root);
   const builder = new SectionBuilder(title);
-  walk(body, builder);
+  walk(useRoot ? root : readable, builder);
   const { text, sections } = builder.finish();
-  return { title, text, sections, licence, extractor: `${EXTRACTOR_VERSION}/html-readability` };
+  const kind = useRoot ? 'html-root' : 'html-readability';
+  return { title, text, sections, licence, extractor: `${EXTRACTOR_VERSION}/${kind}` };
 }
 
 const NUMBERED_HEADING = /^((?:\d+|[A-Z])(?:\.\d+){0,3})\.?\s+(\p{Lu}[^\n]{1,90})$/u;

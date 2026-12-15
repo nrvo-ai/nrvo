@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_EXTRACT_LIMITS,
+  EXTRACTOR_VERSION,
   extractDocument,
   extractHtml,
   extractPdf,
@@ -24,6 +25,7 @@ describe('extractHtml', () => {
     expect(r.text).not.toContain('Subscribe to our newsletter');
     expect(r.text).not.toContain('window.track');
     expect(r.licence).toBe('https://docs.test/license');
+    expect(r.extractor).toBe(`${EXTRACTOR_VERSION}/html-readability`);
   });
 
   it('cuts sections at headings, numbered by level', () => {
@@ -48,6 +50,57 @@ describe('extractHtml', () => {
       'https://x.test',
     );
     expect(plain?.sections.map((s) => s.heading)).toEqual(['Title']);
+  });
+});
+
+describe('extractHtml content-root fallback', () => {
+  it('walks the content root of a page of sibling sections Readability cuts to one', () => {
+    const r = extractHtml(
+      fixture('docs-sections.html').toString('utf8'),
+      'https://docs.test/manual/resources',
+    );
+    expect(EXTRACTOR_VERSION).toBe('documents/3');
+    expect(r.extractor).toBe('documents/3/html-root');
+    expect(r.sections.map((s) => [s.path, s.heading])).toEqual([
+      ['1', 'A.3. Resource Settings'],
+      ['1.1', 'A.3.1. Buffer Pools'],
+      ['1.2', 'A.3.2. Spill Files'],
+      ['1.3', 'A.3.3. Worker Threads'],
+      ['1.4', 'A.3.4. Batch Writer'],
+      ['1.5', 'A.3.5. Timer Wheel'],
+      ['1.6', 'A.3.6. Async Readers'],
+    ]);
+    for (const s of r.sections)
+      expect(r.text.slice(s.start, s.end).startsWith(s.heading)).toBe(true);
+    expect(r.text).toContain('reader_option_1');
+    for (const chrome of ['Prev', 'Next', 'Home', 'Site Menu', 'Submit correction', 'Copyright'])
+      expect(r.text).not.toContain(chrome);
+  });
+
+  it('keeps a page wrapped in one form (ASP.NET), with or without a content root', () => {
+    const page = fixture('docs-sections.html')
+      .toString('utf8')
+      .replace('<body>', '<body><form id="aspnetForm">')
+      .replace('</body>', '</form></body>');
+    for (const html of [page, page.replace('id="docContent"', 'id="content"')]) {
+      const r = extractHtml(html, 'https://docs.test/manual/resources');
+      expect(r.extractor).toBe(`${EXTRACTOR_VERSION}/html-root`);
+      expect(r.sections.map((s) => s.heading)).toContain('A.3.6. Async Readers');
+      expect(r.text).toContain('reader_option_1');
+      expect(r.text).not.toContain('Prev');
+    }
+  });
+
+  it('stays on Readability for an article beside a large link sidebar', () => {
+    const links = Array.from(
+      { length: 80 },
+      (_, i) => `<li><a href="/topic/${i}">Related topic number ${i} of the archive</a></li>`,
+    ).join('');
+    const html = `<html><head><title>Short post</title></head><body><div class="sidebar"><ul>${links}</ul></div><div class="post"><h1>Short post</h1><p>This short post has a few sentences of real prose, about one thing, written plainly.</p><p>A second paragraph adds detail, so that a reader view has something to keep.</p><p>A third paragraph closes it, with a sentence or two, and nothing more.</p></div></body></html>`;
+    const r = extractHtml(html, 'https://docs.test/post');
+    expect(r.extractor).toBe(`${EXTRACTOR_VERSION}/html-readability`);
+    expect(r.text).toContain('A third paragraph closes it');
+    expect(r.text).not.toContain('Related topic number');
   });
 });
 

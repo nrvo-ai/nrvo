@@ -70,8 +70,9 @@ src/net.ts      guardedFetch: SSRF guard, redirects, limits, conditional request
 src/robots.ts   robots.txt (RFC 9309), cached per origin
 src/urls.ts     URL/domain normalization, `domain` entries (domain, *.domain, domain/path) and
                 how a URL matches them (entryScope), arXiv URL shapes
-src/extract.ts  HTML (Readability + linkedom), PDF (unpdf), plain text → text + sections,
-                with input/output caps (ExtractLimits, preflightHtml)
+src/extract.ts  HTML (Readability + linkedom; the page's content root when Readability keeps
+                too little), PDF (unpdf), plain text → text + sections, with input/output caps
+                (ExtractLimits, preflightHtml)
 src/extractRun.ts extractIsolated: extraction in a worker thread (extractWorker.ts) with a
                 timeout and a heap cap
 src/rateLimit.ts waitForHostSlot: per-host request spacing across processes (the arXiv API)
