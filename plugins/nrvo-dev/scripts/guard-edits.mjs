@@ -4,6 +4,8 @@
 //     (apps/autologger/server/drizzle, apps/study/server/drizzle, packages/documents/drizzle, …) — change
 //     the schema and regenerate. A hand-written custom migration (`generate --custom`) is allowed.
 //   - real env files (.env, .env.*, except .env.example) — they hold secrets
+//   - generated plugins: plugins/<name>/ when it holds a GENERATED.md, and
+//     .claude-plugin/marketplace.json — edit packages/skills/ and run npm run build -w @nrvo/skills
 //   - edits by the code-editing agents (nrvo-dev's react-expert, ui-designer) while the
 //     checkout is on its default branch — they must `git switch -c <branch>` first
 // Only acts inside a Nrvo checkout (a dir with apps/autologger/server/src/db/schema.ts above
@@ -100,6 +102,32 @@ if (migrations && !isCustomMigration(migrations.outDir)) {
       `(${where}/drizzle.config.*) and run \`npx drizzle-kit generate --name <change>\` in ${where} ` +
       'instead (see docs/developers/recipes/schema-change.md). For a data migration, `generate --custom` creates a ' +
       'file you may edit.',
+  );
+  process.exit(2);
+}
+
+// Plugins and the marketplace file are generated from packages/skills (@nrvo/skills).
+const generated = rel.match(/^plugins\/([^/]+)\/(.+)$/);
+const note = generated && join(root, 'plugins', generated[1], 'GENERATED.md');
+if (note && existsSync(note)) {
+  const [, pluginDir, inner] = generated;
+  let source = 'packages/skills/<source>/';
+  try {
+    source = readFileSync(note, 'utf8').match(/packages\/skills\/[^/\s]+\//)?.[0] ?? source;
+  } catch {}
+  const shared = `packages/skills/shared/${inner}`;
+  const from = existsSync(join(root, shared)) ? shared : `${source}${inner}`;
+  console.error(
+    `${rel} is generated (plugins/${pluginDir}/GENERATED.md). Edit ${from} instead, then run ` +
+      '`npm run build -w @nrvo/skills` and commit both.',
+  );
+  process.exit(2);
+}
+if (rel === '.claude-plugin/marketplace.json') {
+  console.error(
+    '.claude-plugin/marketplace.json is generated: versions and descriptions come from each ' +
+      "plugin's packages/skills/<source>/.claude-plugin/plugin.json, the rest from " +
+      'packages/skills/plugins.json. Edit those, then run `npm run build -w @nrvo/skills`.',
   );
   process.exit(2);
 }

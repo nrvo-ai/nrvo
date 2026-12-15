@@ -2,7 +2,8 @@
 
 Date: 2026-12-14. Revised 2026-12-15: Neo4j, Vectorize, Queues, Cron and the skill server are
 out; the target is self-hosted open-compute only (see "Revision 2026-12-15" at the end). Status:
-plans 1 and 2a-1 to 2a-3 built; the rest is the roadmap.
+plans 1, 2a-1 to 2a-4a and 5 built (agent-factory moved into this repo during plan 5); the rest
+is the roadmap.
 
 ## Intent and why
 

@@ -87,7 +87,10 @@ services/fetch/       the guarded document fetcher, extractor and feed reader St
                       over signed HTTP (Node, Docker; services/fetch/CLAUDE.md)
 apps/stt/             speech-to-text service (Python, GPU; own image and CI job); contract in
                       docs/developers/transcripts-v2.md
-plugins/              Claude Code plugins: autologger, study, nrvo-dev (docs/developers/plugins.md)
+packages/skills/      the source of the Claude Code plugins (@nrvo/skills) and the builder that
+                      generates plugins/ and the catalogue (packages/skills/CLAUDE.md)
+plugins/              generated Claude Code plugins: autologger, study, nrvo-dev, agent-factory
+                      (docs/developers/plugins.md)
 ```
 
 Dependencies point one way: apps → modules → kernel. On Workers: Worker → `@nrvo/host` → `@nrvo/kernel`;

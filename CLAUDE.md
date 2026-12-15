@@ -3,7 +3,8 @@
 Nrvo is a kernel for building agent-native apps; this monorepo holds the platform and the apps
 built on it. Read ARCHITECTURE.md first. Shared code is in `packages/` (`@nrvo/*`: `kernel` and `host` for Workers on open-compute,
 `kernel-pg` and `host-node` (the Postgres platform AutoLogger and Study run on until they move),
-ui and the knowledge, transcripts, media and documents modules). Each app lives in one folder
+ui, the knowledge, transcripts, media and documents modules, and `skills`, the source of the
+Claude Code plugins in `plugins/`, which are generated from it). Each app lives in one folder
 with its own `CLAUDE.md`: AutoLogger in `apps/autologger/`, Study in `apps/study/` (moving to
 `workers/study/`, which runs its ported parts on Workers), Factory in `workers/factory/`, Markets in `workers/markets/` (with the Python analysis service in `services/analysis/`), the stt service in `apps/stt/`. Read the `CLAUDE.md` of the app or package you change. The rules that keep
 this codebase clean:
@@ -78,6 +79,7 @@ Recipes and skills:
 
 - New op: [docs/developers/recipes/add-op.md](docs/developers/recipes/add-op.md).
 - New table, column or backfill: [docs/developers/recipes/schema-change.md](docs/developers/recipes/schema-change.md).
-- Plugins, evals and releases: [plugins/CLAUDE.md](plugins/CLAUDE.md); a new app: [docs/developers/new-app.md](docs/developers/new-app.md).
+- Plugins, evals and releases: [packages/skills/CLAUDE.md](packages/skills/CLAUDE.md) (edit
+  `packages/skills/`, then `npm run build -w @nrvo/skills`; never `plugins/` by hand); a new app: [docs/developers/new-app.md](docs/developers/new-app.md).
 - The `nrvo-dev:task` skill plans, builds and reviews a change through parallel feature leads that end in draft PRs.
 - The `nrvo-dev:stack` skill starts a worktree's own dev stack on fixture data (or your main one).

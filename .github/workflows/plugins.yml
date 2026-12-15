@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - "plugins/**"
+      - "packages/skills/**"
       - ".claude-plugin/**"
       - ".github/workflows/plugins.yml"
   pull_request:
     paths:
       - "plugins/**"
+      - "packages/skills/**"
       - ".claude-plugin/**"
       - ".github/workflows/plugins.yml"
 
@@ -28,6 +30,8 @@ jobs:
           node-version: 24
       - name: Install Claude Code CLI
         run: npm install -g @anthropic-ai/claude-code
+      - name: Check the generated plugins match packages/skills
+        run: npm run check -w @nrvo/skills
       - name: Validate the catalogue and each plugin
         run: |
           claude plugin validate --strict .
@@ -43,8 +47,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Test the plugin scripts
-        run: node --test "plugins/nrvo-dev/scripts/**/*.test.mjs"
+      - name: Test the builder and the plugin scripts
+        run: npm test -w @nrvo/skills
       - name: Test the migration and env guard
         run: |
           guard=plugins/nrvo-dev/scripts/guard-edits.mjs
@@ -109,10 +113,11 @@ jobs:
           hook=plugins/nrvo-dev/scripts/check-follow-ups.mjs
           repo=$(mktemp -d)
           git -C "$repo" init -q
-          git -C "$repo" remote add origin https://github.com/nrvo-ai/nrvo.git
+          mkdir "$repo/.claude"
+          printf -- '---\nfollow_ups: issues\n---\n' > "$repo/.claude/agent-factory.md"
           other=$(mktemp -d)
           git -C "$other" init -q
-          git -C "$other" remote add origin https://github.com/example/other.git
+          git -C "$other" remote add origin https://github.com/nrvo-ai/nrvo.git
           expect() {
             code=0
             printf '%s' "$3" > "$2/body.md"
@@ -120,8 +125,10 @@ jobs:
             if [ "$code" != "$1" ]; then echo "expected exit $1 for body: $3, got $code"; exit 1; fi
           }
           expect 2 "$repo" $'## What\nx\n\n## Follow-ups\n- tidy the dialog later\n'
+          mkdir "$repo/sub"
+          expect 2 "$repo/sub" $'## Follow-ups\n- tidy from a subfolder later\n'
           expect 0 "$repo" $'## Follow-ups\n- #12 tidy the dialog\n'
           expect 0 "$repo" $'## Follow-ups\nNone\n'
           expect 0 "$repo" $'## What\nno follow-ups section\n'
-          expect 0 "$other" $'## Follow-ups\n- untracked but not the Nrvo repo\n'
+          expect 0 "$other" $'## Follow-ups\n- untracked in a repo that does not opt in\n'
           echo "follow-ups hook ok"
