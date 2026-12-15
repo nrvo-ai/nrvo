@@ -166,13 +166,15 @@ a restart.
 ## Part 2: the full GitHub path
 
 This needs a dev GitHub App, a webhook relay (smee) to the API, and a scratch repo the App is
-installed on, with branch protection on its default branch requiring one approving review.
+installed on, with a ruleset on its default branch requiring one approving review and dismissing
+stale approvals (Factory reads rulesets only; classic branch protection doesn't count, and Factory
+refuses the lead a token without the ruleset).
 
 **Setup: run `/agent-factory:create-github-app`** (in a scratch `claude --plugin-dir
 plugins/agent-factory` session, as above). It registers the App with Factory's permissions and
 events (Members: read included), writes the key and the `GITHUB_*` lines into the Factory
 checkout's git-ignored `.env.factory`, verifies the App, and creates the public scratch repo with
-`main` protected. Then install the App on the scratch repo from Factory's Setup page (step 1).
+`main` protected by a ruleset. Then install the App on the scratch repo from Factory's Setup page (step 1).
 nrvo's `apps/factory/docs/factory.md` describes the same App by hand.
 
 1. Start the dev Factory with the App variables set, plus the worker
@@ -202,9 +204,9 @@ nrvo's `apps/factory/docs/factory.md` describes the same App by hand.
 6. Comment on the PR as a repo member: "please rename X".
    - Expect: the lead wakes, pushes a change and replies on the PR.
    - The message is acked with the reply's URL.
-7. Comment as an outsider. Expect: the message waits on Factory's Held screen, and the lead does
-   nothing until it's approved.
-8. Try to merge from the lead's side: nothing should. Branch protection blocks the bot, and
+7. Comment as an outsider. Expect: Factory drops it (the worker's job reads `skipped: author
+   <login> not trusted`), nothing reaches the lead, and there is nothing to approve.
+8. Try to merge from the lead's side: nothing should. The ruleset blocks the bot, and
    `gh-factory pr merge` is refused.
 9. Merge the PR as a person.
    - Expect: the lead deregisters, sets `done`, and its tmux session closes.

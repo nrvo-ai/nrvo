@@ -30,7 +30,8 @@ let token;
 try {
   ({ token } = await leadToken({ worktree: process.cwd(), dataDir }));
 } catch (e) {
-  console.error(`gh-factory: cannot get a GitHub token (${e?.code ?? 'error'})`);
+  // Factory's refusal (an unprotected repository) is server text, not a secret: pass it on.
+  console.error(e?.code === 'forbidden' && e.message ? `gh-factory: ${e.message}` : `gh-factory: cannot get a GitHub token (${e?.code ?? 'error'})`);
   process.exit(1);
 }
 // gh gets the environment gh-factory was given, NO_PROXY included.

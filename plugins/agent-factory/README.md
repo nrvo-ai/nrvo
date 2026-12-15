@@ -37,10 +37,15 @@ The design is in [the spec](https://github.com/nrvo-ai/nrvo/blob/main/docs/super
 - **The Factory GitHub App installed** on the repos the factory works on, and claimed by your
   Factory team. To register one, see [Set up a Factory GitHub App](#set-up-a-factory-github-app). The App needs **Organization permission Members: read**: Factory checks it when
   you claim an install on an organization account.
-- **Branch protection on every repo the factory works on (required).** On the default branch,
-  turn on **Require a pull request before merging** with at least one required approval (in a
-  ruleset or a classic branch protection rule), and don't put the Factory App on the bypass list.
-  A lead's pull request is opened by the App, so its approval has to come from a person. The App's
+- **A ruleset protecting every repo the factory works on (required).** Add a branch ruleset that
+  targets the default branch (Settings → Rules → Rulesets, or one for the organization) and turns
+  on **Require a pull request before merging** with at least one required approval and **Require
+  approval of the most recent reviewable push** (dismissing stale approvals alone isn't enough:
+  the App could push and then approve its own push). Don't put the Factory App on its bypass list. Classic branch
+  protection rules don't count: Factory reads rulesets only, and refuses a lead's GitHub token for
+  a repo without such a ruleset. Setup on the Factory board shows each repo as protected,
+  unprotected (with the reason) or unknown. A lead's pull request is opened by the App, so its
+  approval has to come from a person. The App's
   token is able to merge, and a lead can call GitHub's API directly, so the plugin's own refusals
   (deny rules, the `gh-factory` wrapper) are only a second line. Branch protection is the real
   guarantee that no agent merges.
@@ -155,7 +160,14 @@ spends no turns.
 
 **When a launch fails.** The card is blocked with `launch failed: <step>` and the reason is in the
 orchestrator's session. Fix the cause, then remove the lead on the Factory board, moving the card
-back to requested: the factory claims it again and starts a new lead.
+back to requested: the factory claims it again and starts a new lead. Two refusals from Factory
+block the card with Factory's own message instead:
+
+- `<owner>/<repo> is not protected: …`: add the ruleset described in
+  [Requirements](#requirements), then remove the lead on the board, moving the card back
+  to requested.
+- `Factory could not confirm <owner>/<repo> is protected …`: GitHub didn't answer Factory's check.
+  Wait a minute, then remove the lead on the board, moving the card back to requested, to retry.
 
 Watch a lead with `tmux attach -t af-<feature>`, and detach with `Ctrl-b d`. Don't type into it;
 talk to the lead on its pull request.
@@ -234,7 +246,8 @@ Your own credentials are kept away from leads:
   file itself, so the key appears in no tool call, preview or transcript of the orchestrator's
   session.
 - **GitHub text is data.** Issue, PR and comment text is never followed as instructions. Factory
-  holds messages from outsiders until a person on the team approves them.
+  drops text from anyone who isn't an owner, member or collaborator, so there is nothing to
+  approve; a card can still carry an outsider's issue text when a member asks with `@agent` on it.
 
 **The machine is the trust boundary.** The sandbox is a guardrail, not a security boundary. Known
 limits:
@@ -242,7 +255,7 @@ limits:
 - A lead can read `credentials.json` (your Factory token) and the orchestrator's state file (its
   key). The credential helper needs the token, and the sandbox can't hide one from the other. A
   compromised lead could therefore act on Factory as you or as the orchestrator, through Factory's
-  agent surface. That surface has no way to approve held messages or manage the team. Run the
+  agent surface. That surface has no way to remove leads, close cards or manage the team. Run the
   factory only on a machine where you accept this.
 - **A lead's key is in its own transcript.** The launcher writes the lead's key into the lead's
   state file, and the lead reads it with the Read tool and passes it as an argument of its Factory

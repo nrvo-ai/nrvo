@@ -28,8 +28,8 @@ lead does all the work on GitHub; you never do.
   hand. Only the plugin's scripts change them.
 - **Idle is free.** After each step, end your turn. The `factory-inbox` monitor wakes you. Never
   poll, loop or sleep waiting for work.
-- **Never approve held messages, close cards, remove leads, merge, or mark a PR ready.** People do
-  that on the board and on GitHub.
+- **Never close cards, remove leads, merge, or mark a PR ready.** People do that on the board and
+  on GitHub. Factory drops outsiders' text itself; there is nothing to approve.
 
 ## Names used below
 
@@ -236,6 +236,12 @@ A person asked for work: the message's `cardId` is a card in Requested.
        starts the lead.
      - `launch failed: …`: once the cause is fixed, remove the lead on the board, moving its card
        back to requested; the factory then claims it again.
+     - `<owner>/<repo> is not protected: …`: Factory refused a GitHub token. Add a ruleset on the
+       repo's default branch as the message says, then remove the lead on the board, moving its
+       card back to requested.
+     - `Factory could not confirm <owner>/<repo> is protected …`: GitHub didn't answer Factory's
+       check. Wait a minute, then remove the lead on the board, moving its card back to
+       requested, to retry.
    - Otherwise no lead was registered and the card sits in starting: move it yourself,
      `ORC-CALL cards_move '{"cardId":"<cardId>","lane":"blocked","reason":"launch failed: <the message>"}'`,
      and tell the person.

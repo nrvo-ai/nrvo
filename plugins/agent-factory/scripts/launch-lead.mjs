@@ -564,9 +564,16 @@ export async function launchLead({
   try {
     // 4. The factory's cache, fetched as the new lead.
     step = 'getting a GitHub token';
-    const { token } = await rpcImpl(creds, 'github.token', {
-      lead: { leadId: lead.leadId, key: lead.key },
-    });
+    let token;
+    try {
+      ({ token } = await rpcImpl(creds, 'github.token', {
+        lead: { leadId: lead.leadId, key: lead.key },
+      }));
+    } catch (e) {
+      // Factory refuses a repository it can't trust (not protected): its message says what to fix.
+      if (e instanceof FactoryError && e.code === 'forbidden') throw blocking(e.message);
+      throw e;
+    }
     step = "finding the App's bot account";
     const bot = await appBotIdentity({ factoryUrl, token, githubApiUrl, fetchImpl });
     step = 'preparing the cache';

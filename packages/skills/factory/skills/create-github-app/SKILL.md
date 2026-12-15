@@ -98,30 +98,48 @@ own. The person clicks once on GitHub; the plugin's script does the rest on this
    `<slug> (<id>): pass` or `fail (n missing)`. Show the table. On a fail, send them to the App's
    settings page (`<html_url>` → App settings → Permissions & events) to fix it, then run it again.
 6. **Scratch repo (optional).** Ask whether they want one for smoke tests. If yes, ask its name
-   (default `factory-smoke`), and tell them it will be **public**: on a free personal plan, branch
-   protection only works on public repos. Only with their yes:
+   (default `factory-smoke`), and tell them it will be **public**: on a free personal plan,
+   rulesets only work on public repos. Only with their yes:
 
    ```bash
    gh repo create <owner>/<repo> --public --add-readme --description "Factory smoke tests"
    ```
 
-   Then protect `main` (one approving review, no force-push, no deletion). Write this JSON to a
-   file in a scratch folder with the Write tool:
+   Then protect `main` with a ruleset (Factory reads rulesets only; classic branch protection
+   doesn't count): one approving review, approval of the most recent push, stale approvals
+   dismissed, no force-push, no deletion, and only repo admins may bypass, through a pull request.
+   Write this JSON to a file in a scratch folder with the Write tool:
 
    ```json
    {
-     "required_status_checks": null,
-     "enforce_admins": false,
-     "required_pull_request_reviews": { "required_approving_review_count": 1 },
-     "restrictions": null,
-     "allow_force_pushes": false,
-     "allow_deletions": false
+     "name": "default-branch",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+     "rules": [
+       { "type": "deletion" },
+       { "type": "non_fast_forward" },
+       {
+         "type": "pull_request",
+         "parameters": {
+           "required_approving_review_count": 1,
+           "dismiss_stale_reviews_on_push": true,
+           "require_code_owner_review": false,
+           "require_last_push_approval": true,
+           "required_review_thread_resolution": false
+         }
+       }
+     ],
+     "bypass_actors": [
+       { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request" }
+     ]
    }
    ```
 
-   and run `gh api -X PUT repos/<owner>/<repo>/branches/main/protection --input <file>`. Check it
-   with `gh api repos/<owner>/<repo>/branches/main/protection --jq '.required_pull_request_reviews.required_approving_review_count'`
-   (expect `1`). Delete the JSON file afterwards.
+   and run `gh api -X POST repos/<owner>/<repo>/rulesets --input <file>`. Check it with
+   `gh api repos/<owner>/<repo>/rules/branches/main --jq '.[] | select(.type == "pull_request") | .parameters'`
+   (expect `required_approving_review_count` 1 and `require_last_push_approval` true). Delete
+   the JSON file afterwards.
 7. **Next steps.** Tell them, briefly:
    - Start the dev Factory with this env file, as Factory's own docs say (nrvo
      `workers/factory/README.md`, "Register a GitHub App"), and the relay:

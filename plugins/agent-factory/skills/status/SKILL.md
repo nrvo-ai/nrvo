@@ -18,7 +18,7 @@ description: Lists the agent factory's leads on this machine - each lead's featu
 
    Each line is `<feature>  <lane>  lead:<state>  tmux:<alive|gone>  seen:<age>  <lead folder>`, or
    `No leads.` `lead:` is the lead's own state: `active`, `parked` (its PR was closed), `retired` (a
-   person removed it, or it left after its merge) or `?`. A lane of `?(<code>)` means Factory couldn't say (`not_found`: the card is gone or held;
+   person removed it, or it left after its merge) or `?`. A lane of `?(<code>)` means Factory couldn't say (`not_found`: the card is gone;
    `unavailable`: Factory can't be reached; `unauthenticated`: the plugin's token is missing or
    wrong).
 3. Show the lines as a short table, then at most three lines of what needs attention:

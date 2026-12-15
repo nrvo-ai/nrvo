@@ -171,6 +171,43 @@ test('the credential helper prints nothing on not_found', async () => {
   }
 });
 
+const REFUSAL =
+  'o/r is not protected: no ruleset on main. Add a ruleset on its default branch that requires at least one approving review, dismisses stale approvals (or requires approval of the last push), and that the Factory App cannot bypass.';
+
+test("the credential helper prints Factory's message when the token is forbidden, and still exits 0", async () => {
+  const f = await startFakeFactory({
+    'github.token': () => ({ error: { code: 'forbidden', message: REFUSAL } }),
+  });
+  try {
+    const { worktree, dataDir } = setup(f.url);
+    const r = await runHelper(worktree, dataDir, 'get', 'protocol=https\nhost=github.com\n\n');
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, '');
+    assert.equal(r.stderr.trim(), `git-credential-factory: ${REFUSAL}`);
+  } finally {
+    await f.close();
+  }
+});
+
+test("gh-factory prints Factory's message for a forbidden token and exits non-zero; other codes keep the code-only text", async () => {
+  for (const [code, expected] of [
+    ['forbidden', `gh-factory: ${REFUSAL}`],
+    ['unavailable', 'gh-factory: cannot get a GitHub token (unavailable)'],
+  ]) {
+    const f = await startFakeFactory({
+      'github.token': () => ({ error: { code, message: REFUSAL } }),
+    });
+    try {
+      const { worktree, dataDir } = setup(f.url);
+      const r = await run([GH, dataDir, '--', 'pr', 'list'], { cwd: worktree });
+      assert.equal(r.status, 1);
+      assert.equal(r.stderr.trim(), expected);
+    } finally {
+      await f.close();
+    }
+  }
+});
+
 test('gh-factory passes GH_TOKEN in the environment, not argv', async () => {
   const state = { expires: Date.now() + 3600_000 };
   const f = await startFakeFactory({ 'github.token': tokenHandler(state) });

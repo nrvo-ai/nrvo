@@ -1167,6 +1167,31 @@ for (const [name, handlers] of [
   });
 }
 
+test("launch blocks the card with Factory's reason when github.token is forbidden", async () => {
+  const s = await setup();
+  const message =
+    'o/r is not protected: no ruleset on main. Add a ruleset on its default branch that requires at least one approving review, dismisses stale approvals (or requires approval of the last push), and that the Factory App cannot bypass.';
+  s.f.setHandler('github.token', () => ({ error: { code: 'forbidden', message } }));
+  try {
+    await assert.rejects(
+      launch(s),
+      (e) =>
+        e.message.includes(message) &&
+        /blocked/.test(e.message) &&
+        !/launch failed/.test(e.message),
+    );
+    const move = s.moves.at(-1);
+    assert.equal(move.lane, 'blocked');
+    assert.equal(move.reason, message);
+    assert.equal(
+      s.calls.some((c) => c.cmd === 'tmux' && c.args[0] === 'new-session'),
+      false,
+    );
+  } finally {
+    await s.f.close();
+  }
+});
+
 test('a failure to block the card is reported, not thrown over the original error', async () => {
   const s = await setup();
   s.f.setHandler('cards.move', () => ({ error: { code: 'bad_request', message: 'nope' } }));
