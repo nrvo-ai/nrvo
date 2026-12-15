@@ -1,5 +1,10 @@
 # agent-factory smoke test
 
+> A record from `nrvo-ai/agent-factory`, moved here with the plugin in plan 5. Its Factory steps
+> start the Node Factory (`apps/factory`) that has since been ported to Workers: start
+> `workers/factory` as its README says instead. The plugin steps (`claude --plugin-dir
+> plugins/agent-factory` with scratch settings) still hold.
+
 This is the end-to-end check run by hand. Part 1 runs on one machine against a dev Factory with
 no GitHub App. It was run on 2026-12-13, and its results are below. Part 2 is the full GitHub
 path. It needs a dev GitHub App and a scratch repo. Its main path (steps 1 to 6, 8 and 9 below) was

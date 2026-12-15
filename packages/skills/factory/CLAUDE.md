@@ -28,14 +28,19 @@ and its "Changes during the build" section.
 ## Rules
 
 - **No dependencies.** Scripts are Node ES modules using only Node's standard library, for Node
-  `^22.21.0 || >=24.5.0` (the helpers need `--use-env-proxy`; see `package.json`). Don't add a
-  `dependencies` field, a lockfile or a build step.
-- **Tests: `node --test`** from this folder. Run the file you're changing while you work, and the
-  whole suite before you commit. Tests use temp folders, a temp HOME, real git, a fake Factory and
+  `^22.21.0 || >=24.5.0` (the helpers need `--use-env-proxy`). Don't add a `package.json`,
+  dependencies or a build step of its own.
+- **Where it lives.** This folder is the plugin's source in `@nrvo/skills`; `npm run build -w
+  @nrvo/skills` generates `plugins/agent-factory/` from it (read `../CLAUDE.md`).
+  `scripts/check-follow-ups.mjs`, its test and `scripts/lib/repo-file.mjs` are shared with
+  `nrvo-dev` and live in `../shared/scripts/`.
+- **Tests: `npm test -w @nrvo/skills`** checks the build and runs them on the generated copy
+  (`node --test plugins/agent-factory/test/<file>` for one file, after a build). Run the file
+  you're changing while you work, and the whole suite before you commit. Tests use temp folders, a temp HOME, real git, a fake Factory and
   a fake tmux, and they must leave nothing behind and print nothing but test lines.
 - **No Claude Code config.** Never touch the person's own Claude Code config, or install the
   plugin, to try a change. Use `claude --plugin-dir plugins/agent-factory --settings <scratch json>`
-  in a scratch folder, and stop every process you start. `docs/smoke-test.md` shows how.
+  in a scratch folder, and stop every process you start. `docs/superpowers/2026-12-13-agent-factory-smoke-test.md` shows how.
 - **Exact strings are contracts.** The monitor's lines, the tmux names (`af-<feature>`), the label
   (`lead:<feature>`), the state-file field names and the block reasons are read by the skills, the
   tests and people. Change them in every place at once.

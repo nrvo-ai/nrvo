@@ -124,7 +124,7 @@ own. The person clicks once on GitHub; the plugin's script does the rest on this
    (expect `1`). Delete the JSON file afterwards.
 7. **Next steps.** Tell them, briefly:
    - Start the dev Factory with this env file, as Factory's own docs say (nrvo
-     `apps/factory/docs/factory.md`), and the relay:
+     `workers/factory/README.md`, "Register a GitHub App"), and the relay:
      `npx smee-client --url <smee URL> --target http://localhost:8791/hooks/github`.
    - Install the App from Factory's **Setup** page (Setup → Install the GitHub App → pick the
      scratch repo), signed in to Factory. Installing from GitHub directly would leave the install

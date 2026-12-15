@@ -3,7 +3,7 @@
 A Claude Code plugin that turns sessions on one machine into the workers of an agent factory. You
 start one long-running `claude` session, the **orchestrator**. It takes cards from the
 Factory board (the board service in
-[nrvo-ai/nrvo](https://github.com/nrvo-ai/nrvo), `apps/factory`) and starts one **lead**
+[nrvo-ai/nrvo](https://github.com/nrvo-ai/nrvo), `workers/factory`) and starts one **lead**
 per card: its own `claude` process in tmux, in its own clone of the repo. A lead opens a draft
 pull request, plans, builds, tests, reviews its own work, publishes a report, and then answers
 comments, reviews, CI failures and conflicts until a person merges the PR. It acts on GitHub as
@@ -12,8 +12,8 @@ the Factory GitHub App's bot, never as you.
 Idle sessions cost nothing: a plugin monitor long-polls Factory and wakes a session only when
 there is something for it.
 
-The design is in [the spec](../../docs/superpowers/specs/2026-12-13-agent-factory-plugin-design.md)
-(see its "Changes during the build" section) and [the plan](../../docs/superpowers/plans/2026-12-13-agent-factory-plugin.md).
+The design is in [the spec](https://github.com/nrvo-ai/nrvo/blob/main/docs/superpowers/specs/2026-12-13-agent-factory-plugin-design.md)
+(see its "Changes during the build" section) and [the plan](https://github.com/nrvo-ai/nrvo/blob/main/docs/superpowers/plans/2026-12-13-agent-factory-plugin.md).
 
 ## Requirements
 
@@ -315,4 +315,6 @@ a scratch repo) covers them. Check them before you rely on the factory:
 
 ## Developing the plugin
 
-See [CLAUDE.md](CLAUDE.md). Tests: `cd plugins/agent-factory && node --test`.
+The source is `packages/skills/factory/` in [nrvo-ai/nrvo](https://github.com/nrvo-ai/nrvo); read
+[its CLAUDE.md](https://github.com/nrvo-ai/nrvo/blob/main/packages/skills/factory/CLAUDE.md).
+Tests: `npm test -w @nrvo/skills`.

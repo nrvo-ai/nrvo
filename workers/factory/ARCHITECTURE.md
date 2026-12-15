@@ -69,8 +69,8 @@ GitHub ── POST /hooks/github ──► verify, store in the account object, 
 
 ## Deliberately left out of the first version
 
-- The orchestrator plugin and lead lifecycles (project 2, `agent-factory`), and slimming `nrvo-dev`
-  (project 3).
+- Slimming `nrvo-dev` (project 3). The orchestrator plugin and lead lifecycles (project 2) are the
+  `agent-factory` plugin, now in this repo at `packages/skills/factory/`.
 - A public GitHub App and open sign-up. The deployment is one open-compute instance (README.md).
 - A live socket: the board polls every 5 seconds.
 - GitHub Enterprise Server, GitLab and other forges; billing and quotas.

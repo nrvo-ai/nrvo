@@ -71,13 +71,15 @@ the module tests use it too, and Study's and Factory's create a sibling `<name>_
 
 ## Claude Code plugins
 
-This repository is a plugin marketplace ([`plugins/`](plugins/)):
+This repository is a plugin marketplace ([`plugins/`](plugins/), generated from
+[`packages/skills/`](packages/skills/)):
 
 ```bash
 claude plugin marketplace add nrvo-ai/nrvo
 claude plugin install autologger@nrvo   # use AutoLogger from Claude: imports, transcripts, topics, wiki, clips
 claude plugin install study@nrvo        # run a Study research wiki
 claude plugin install nrvo-dev@nrvo     # build Nrvo and its apps (optional: add pbakaus/impeccable too, for the UI agents)
+claude plugin install agent-factory@nrvo   # run Factory's orchestrator and lead agents
 ```
 
 Details: [docs/developers/plugins.md](docs/developers/plugins.md).
@@ -100,7 +102,7 @@ checks in CI.
 | `apps/study/`        | Study: server, web and its docs                                                         |
 | `workers/factory/`   | Factory: the Worker, its web app, docs and open-compute deploy                          |
 | `apps/stt/`          | The speech-to-text service (Python; not an npm workspace)                               |
-| `plugins/`           | Claude Code plugins; `.claude-plugin/marketplace.json` is the catalogue                 |
+| `plugins/`           | Claude Code plugins and their catalogue, generated from `packages/skills/`              |
 | `docs/developers/`   | Repo-wide developer docs: contributing, plugins, the platform and transcripts designs   |
 | `deploy/postgres/`   | The Postgres 17 + pgvector image every app's compose uses                               |
 | `compose.dev.yaml`   | Local dev dependencies (Postgres, S3, optional worker and stt)                          |
