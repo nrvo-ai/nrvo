@@ -1,0 +1,29 @@
+[
+  {"kind": "asset", "attrs": [
+    {"attr": "ticker", "value": "ZIM", "valid_from": "2021-01-28"},
+    {"attr": "name", "value": "ZIM Integrated Shipping Services", "valid_from": "2021-01-28"},
+    {"attr": "listed", "value": "2021-01-28", "valid_from": "2021-01-28"}
+  ]},
+  {"kind": "asset", "attrs": [
+    {"attr": "ticker", "value": "WMT", "valid_from": "1972-08-25"},
+    {"attr": "name", "value": "Walmart", "valid_from": "1972-08-25"},
+    {"attr": "listed", "value": "1972-08-25", "valid_from": "1972-08-25"}
+  ]},
+  {"kind": "driver", "attrs": [
+    {"attr": "name", "value": "Freight PPI", "valid_from": "1900-01-01"}
+  ]},
+  {"kind": "company", "attrs": [
+    {"attr": "ticker", "value": "FB", "valid_from": "2012-05-18", "valid_to": "2022-06-08"},
+    {"attr": "ticker", "value": "META", "valid_from": "2022-06-08"},
+    {"attr": "name", "value": "Facebook", "valid_from": "2012-05-18", "valid_to": "2021-10-28"},
+    {"attr": "name", "value": "Meta Platforms", "valid_from": "2021-10-28"},
+    {"attr": "listed", "value": "2012-05-18", "valid_from": "2012-05-18"}
+  ]},
+  {"kind": "company", "attrs": [
+    {"attr": "ticker", "value": "BBBY", "valid_from": "1992-06-01"},
+    {"attr": "name", "value": "Bed Bath & Beyond", "valid_from": "1992-06-01"},
+    {"attr": "listed", "value": "1992-06-01", "valid_from": "1992-06-01"},
+    {"attr": "delisted", "value": "2023-05-03", "valid_from": "2023-05-03"},
+    {"attr": "delist_reason", "value": "performance", "valid_from": "2023-05-03"}
+  ]}
+]
