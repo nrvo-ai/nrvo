@@ -12,6 +12,7 @@ other waiting ingest go first.
 import logging
 import secrets
 import threading
+import zlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
@@ -23,7 +24,7 @@ from ..config import Settings
 from ..contract import Ingest, IngestRequest
 from ..store.archive import Archive, Item
 from ..store.catalog import Catalog
-from ..store.market import MarketStore
+from ..store.market import ATTACHED, MarketStore, doubted_actions_sql
 from . import BadAnswer, gscpi, nasdaq, yahoo
 from .fetch import Answer, Fetcher, FetchFailed, SourceRefused, Stopped
 from .load import Loaded, Loader, adoptions, handovers
@@ -34,16 +35,22 @@ SOURCES = ("listings", "drivers", "bars")  # in the order they run: bars need th
 CLOSE = time(21)  # UTC: the US close in winter, an hour after it in summer
 PUBLISH_EVERY = 1000  # symbols archived before they are loaded: each load copies the whole market store
 UNREACHABLE = 3  # symbols in a row that could not be fetched (each tried several times) before the source is given up
+NO_CHART = 5  # answers in a row that are no chart, nor say that the symbol is unknown, before the source is given up
+USABLE = 0.1  # a source of which less than this share could be used has failed
+FINISH_S = (1.0, 5.0, 30.0)  # waits before the end of an ingest is written again
 NAMED = 5  # failed symbols named in a message
 
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 # The shortest window that overlaps the stored bars by a week or more, by the age in days of the last one. Fewer
 # common days would not tell a correction from a split.
 _WINDOWS: tuple[tuple[int, yahoo.Window], ...] = ((20, "1mo"), (75, "3mo"), (340, "1y"))
+# Each asset gets a window of a year once in so many days, each on another night: it shows the splits and dividends of
+# that year that the source has changed or taken back since.
+WIDE_DAYS = 28
 
 
 class _SourceFailed(Exception):
-    """The source answered, but nothing could be made of it."""
+    """The source did not refuse, but what it gave is of no use."""
 
 
 @dataclass(frozen=True)
@@ -76,6 +83,17 @@ class _Bars:
     unloaded: list[Item] = field(default_factory=list)
     rows: int = 0
     unreachable: int = 0
+    no_chart: int = 0  # in a row
+    bad: int = 0  # symbols without an answer, or with one that is no chart
+
+    def useless(self) -> str | None:
+        """Why the source has failed as a whole, when (almost) nothing it gave could be used. Symbols it does not know
+        count only when there are many: then it has moved, not they."""
+        good = sum(why is None for why in self.outcomes.values())
+        asked = len(self.outcomes)
+        if good >= USABLE * (good + self.bad) and (asked < yahoo.PACK or good >= USABLE * asked):
+            return None
+        return f"Only {good} of {asked} symbols gave bars. {self.progress().message}"
 
     def progress(self) -> _Progress:
         failed = self.unresolved | {self.targets[id]: why for id, why in self.outcomes.items() if why is not None}
@@ -125,6 +143,11 @@ def _window(today: date, last_bar: date | None) -> yahoo.Window:
     return "full"
 
 
+def _is_wide_due(id: str, today: date, last: datetime | None) -> bool:
+    phase = zlib.crc32(id.encode()) % WIDE_DAYS
+    return last is None or (today.toordinal() + phase) // WIDE_DAYS > (last.toordinal() + phase) // WIDE_DAYS
+
+
 class IngestManager:
     """``on_finished`` is called with the key of each ingest once its final status is written.
 
@@ -142,6 +165,7 @@ class IngestManager:
     ):
         self._catalog = catalog
         self._archive = Archive(settings.data_dir)
+        self._archive.clean()
         self._market = MarketStore(settings.data_dir)
         self._loader = Loader(self._archive, catalog, self._market)
         self._on_finished = on_finished
@@ -293,17 +317,26 @@ class IngestManager:
             raise
         except Exception:
             log.exception("ingest %s failed", job.id)
-            try:
-                self._finish(job, "failed")
-            except Exception:  # the next ingests still execute; this one is taken up again at the next start
-                log.exception("marking ingest %s failed failed", job.id)
+            self._finish(job, "failed")
 
     def _finish(self, job: _Job, status: str) -> None:
-        self._write(
-            "UPDATE ingests SET status = ?, finished_at = ? WHERE ingest_id = ?",
-            [status, _iso(self._clock()), job.id],
-        )
-        self._on_finished(job.key)
+        """Write the final status and let the runs go that wait for it: also when it cannot be written. Then the
+        ingest is taken up again at the next start, and the runs take the market data as it is."""
+        for wait in (*FINISH_S, None):
+            try:
+                self._write(
+                    "UPDATE ingests SET status = ?, finished_at = ? WHERE ingest_id = ?",
+                    [status, _iso(self._clock()), job.id],
+                )
+                break
+            except Exception:
+                log.exception("writing the end of ingest %s failed", job.id)
+            if wait is not None:
+                self._sleep(wait)
+        try:
+            self._on_finished(job.key)
+        except Exception:
+            log.exception("telling the runs that ingest %s has finished failed", job.id)
 
     def _execute_source(self, job: _Job, source: str, resumed: bool) -> None:
         self._check_stop()
@@ -363,7 +396,10 @@ class IngestManager:
         current = self._market.current()
         if current is None:
             return []
-        with duckdb.connect(str(current.path), read_only=True) as con:
+        with duckdb.connect(":memory:") as con:
+            quoted = str(current.path).replace("'", "''")
+            con.execute(f"ATTACH '{quoted}' AS {ATTACHED} (READ_ONLY)")
+            con.execute(f"USE {ATTACHED}")
             return con.execute(sql, params).fetchall()
 
     # -- listings and drivers: whole files ---------------------------------------------------
@@ -438,8 +474,25 @@ class IngestManager:
 
     # -- bars: one answer per symbol ---------------------------------------------------------
 
+    def _listed_on(self) -> date | None:
+        """The day of the newest listings files loaded: until then we know whose each symbol is."""
+        return self._catalog.cursor().execute("SELECT max(last_day) FROM listing_state").fetchone()[0]
+
+    def _check_listings(self, job: _Job) -> None:
+        """Without the files of the last session its bars could only go to whoever had the symbol before. They are not
+        lost: the next window reaches back further. Files this ingest has just had are the newest there are."""
+        listed, session = self._listed_on(), _last_close(self._clock()).date()
+        own = any(s.source == "listings" and s.status == "done" for s in self.get(job.id).sources)
+        if listed is None:
+            raise _SourceFailed("No listings have been loaded, and they say whose a symbol's bars are.")
+        if listed < session and not own:
+            raise _SourceFailed(
+                f"The newest listings are of {listed}, which do not say whose the bars of {session} are: they wait."
+            )
+
     def _bars(self, job: _Job, resumed: bool) -> None:
         self._load()
+        self._check_listings(job)
         b = self._targets(job.request)
         if resumed:
             self._take_up(job, b)
@@ -456,9 +509,13 @@ class IngestManager:
                 problem = e
             if sum(len(i.meta["members"]) for i in b.unloaded) >= PUBLISH_EVERY:
                 self._settle(job, b)
+                if b.useless():
+                    break
         self._settle(job, b)
         if problem:
             raise problem
+        if why := b.useless():
+            raise _SourceFailed(why)
 
     def _targets(self, req: IngestRequest) -> _Bars:
         rows = (
@@ -531,6 +588,7 @@ class IngestManager:
                 except FetchFailed as e:
                     failed.append((id, symbol, str(e)))
                     b.unreachable += 1
+                    b.bad += 1
                     if b.unreachable >= UNREACHABLE:
                         raise _SourceFailed(f"Gave up after {UNREACHABLE} symbols in a row: {e}") from e
                     continue
@@ -539,15 +597,26 @@ class IngestManager:
                     answers.append((symbol, id, answer))
                 else:
                     failed.append((id, symbol, f"status {answer.status}"))
+                if yahoo.judge(answer) != "other":
+                    b.no_chart = 0
+                    continue
+                b.no_chart += 1
+                b.bad += 1
+                if b.no_chart >= NO_CHART:
+                    raise _SourceFailed(
+                        f"Gave up after {NO_CHART} symbols in a row without a chart answer (the last had status "
+                        f"{answer.status}): the source may be refusing us, or have moved"
+                    )
         finally:
             if answers:
                 passed = handovers(self._catalog, [id for _, id, _ in answers], self._clock().date())
-                meta = {"ingest": job.id, "handovers": passed}
+                # The load takes no bar after that day.
+                meta = {"ingest": job.id, "handovers": passed, "listedOn": self._listed_on().isoformat()}
                 b.unloaded.append(yahoo.archive_bars(self._archive, answers, meta))
                 b.outcomes.update({id: None for _, id, _ in answers})
             b.outcomes.update({id: why for id, _, why in failed})
             now = self._clock()
-            self._note(job, [(id, symbol, why, now) for id, symbol, why in failed])
+            self._note(job, [(id, symbol, why, now, None, None) for id, symbol, why in failed])
             self._report(job, "bars", b.progress())
 
     def _plan(self, b: _Bars, pack: list[str]) -> list[tuple[str, str, yahoo.Window]]:
@@ -564,23 +633,35 @@ class IngestManager:
             ).fetchall()
         )
         since = _naive(_last_close(self._clock()))
-        fresh = {
-            id
-            for (id,) in cur.execute(
-                f"SELECT entity_id FROM fetch_state WHERE last_ok_at >= ? AND entity_id {one}", [since, pack]
+        fetched = {
+            id: (good is not None and good >= since, wide)
+            for id, good, wide in cur.execute(
+                f"SELECT entity_id, last_ok_at, last_wide_at FROM fetch_state WHERE entity_id {one}", [pack]
             ).fetchall()
         }
         last = dict(
             self._market_rows(f"SELECT entity_id, max(date) FROM bars WHERE entity_id {one} GROUP BY entity_id", [pack])
         )
+        # An action that the last answer over its day did not list: only another one over that day can settle it.
+        today, current = self._clock().date(), self._market.current()
+        doubted = doubted_actions_sql(current.seq if current else 0, today)
+        doubts = dict(
+            self._market_rows(
+                f"SELECT entity_id, min(ex_date) FROM ({doubted}) WHERE entity_id {one} GROUP BY entity_id", [pack]
+            )
+        )
         plan = []
         for id in pack:
+            fresh, wide = fetched.get(id, (False, None))
             if id not in listed:
                 b.outcomes[id] = "no longer listed"
-            elif id in fresh:
+            elif fresh:
                 b.outcomes[id] = None
             else:
-                plan.append((id, listed[id], _window(self._clock().date(), last.get(id))))
+                window = _window(today, min(last[id], doubts.get(id, last[id])) if id in last else None)
+                if window in ("1mo", "3mo") and _is_wide_due(id, today, wide):
+                    window = "1y"
+                plan.append((id, listed[id], window))
         return plan
 
     def _settle(self, job: _Job, b: _Bars) -> None:
@@ -598,30 +679,37 @@ class IngestManager:
         for item in items:
             result = self._loaded[item.seq]
             rejected = {r.entity_id: r.reason for r in result.rejected}
+            # An answer is as good as one of the day of its listings: what it has after that was not taken.
+            until = datetime.combine(date.fromisoformat(item.meta["listedOn"]), time.max, UTC)
             # A pack that failed as a whole names no symbol.
             every = result.error if result.status == "failed" and not rejected else None
             for m in item.meta["members"]:
                 id, why = m["entityId"], rejected.get(m["entityId"], every)
-                notes.append((id, m["symbol"], why, datetime.fromisoformat(m["fetchedAt"])))
+                at = datetime.fromisoformat(m["fetchedAt"])
+                good = min(at, until) if why is None else None
+                notes.append((id, m["symbol"], why, at, good, good if yahoo.is_wide(m["url"]) else None))
                 if id in b.targets:
                     b.outcomes[id] = why
         self._note(job, notes)
 
-    def _note(self, job: _Job, notes: list[tuple[str, str, str | None, datetime]]) -> None:
-        """``fetch_state``: the last attempt at each symbol, ``(entity id, symbol, why it failed, when)``."""
+    def _note(
+        self, job: _Job, notes: list[tuple[str, str, str | None, datetime, datetime | None, datetime | None]]
+    ) -> None:
+        """``fetch_state``: the last attempt at each symbol, ``(entity id, symbol, why it failed, when, until when its
+        bars are there, the same when it covered a year)``, the last two None when it failed."""
         if not notes:
             return
-        ids, symbols, errors, times = (list(column) for column in zip(*notes, strict=True))
-        times = [_naive(t) for t in times]
+        ids, symbols, errors, times, good, wide = (list(column) for column in zip(*notes, strict=True))
         self._write(
             """
             INSERT INTO fetch_state (entity_id, symbol, last_ingest, last_status, last_error, last_attempt_at,
-                last_ok_at)
+                last_ok_at, last_wide_at)
             SELECT unnest(?::VARCHAR[]), unnest(?::VARCHAR[]), ?, unnest(?::VARCHAR[]), unnest(?::VARCHAR[]),
-                unnest(?::TIMESTAMP[]), unnest(?::TIMESTAMP[])
+                unnest(?::TIMESTAMP[]), unnest(?::TIMESTAMP[]), unnest(?::TIMESTAMP[])
             ON CONFLICT (entity_id) DO UPDATE SET symbol = excluded.symbol, last_ingest = excluded.last_ingest,
                 last_status = excluded.last_status, last_error = excluded.last_error,
-                last_attempt_at = excluded.last_attempt_at, last_ok_at = coalesce(excluded.last_ok_at, last_ok_at)
+                last_attempt_at = excluded.last_attempt_at, last_ok_at = coalesce(excluded.last_ok_at, last_ok_at),
+                last_wide_at = coalesce(excluded.last_wide_at, last_wide_at)
             """,
             [
                 ids,
@@ -629,7 +717,8 @@ class IngestManager:
                 job.id,
                 ["ok" if why is None else "failed" for why in errors],
                 errors,
-                times,
-                [t if why is None else None for t, why in zip(times, errors, strict=True)],
+                [_naive(t) for t in times],
+                [t and _naive(t) for t in good],
+                [t and _naive(t) for t in wide],
             ],
         )

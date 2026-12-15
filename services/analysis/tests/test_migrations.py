@@ -145,6 +145,7 @@ def test_old_catalogs_upgrade_in_place(tmp_path, raw, ddl):
         (1, "owners"),
         (2, "known time"),
         (3, "ingest"),
+        (4, "wide windows"),
     ]
     assert {
         r[0] for r in cur.execute("SELECT table_name FROM duckdb_tables() WHERE NOT temporary").fetchall()

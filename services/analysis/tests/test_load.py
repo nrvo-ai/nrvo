@@ -380,7 +380,7 @@ def test_first_bars(w):
     ]
     assert w.mkt("SELECT count(*) FROM bar_revisions") == [(0,)]
     assert actions(w) == [("2026-01-07", "dividend", 0.5, False, "2026-01-07")]
-    assert w.mkt("SELECT * FROM series") == [(E1, "AAA", "AAA", "USD", date(2000, 1, 3), 1)]
+    assert w.mkt("SELECT * FROM series") == [(E1, "AAA", "AAA", "USD", date(2000, 1, 3), date(2026, 1, 9), 1)]
 
 
 def test_first_trade_date_is_a_backfilled_listing_for_assets_without_one(w):
@@ -527,20 +527,66 @@ def test_actions_outside_the_stored_days_are_known_on_their_ex_date(w):
     ]
 
 
-def test_an_answer_without_events_takes_nothing_back(w):
-    put(w, "2026-01-09", WEEK, dividends=[("2026-01-07", 0.5)])
-    assert put(w, "2026-01-12", WEEK).status == "loaded"
+def doubts(w):
+    return [(str(d), m, str(o)) for d, m, o in w.mkt("SELECT ex_date, missing, known_on FROM action_doubts")]
+
+
+@pytest.mark.parametrize("event", [{"dividends": [("2026-01-07", 0.5)]}, {"splits": [("2026-01-07", 5, 4)]}])
+def test_a_missing_action_is_in_doubt_until_a_later_answer_settles_it(w, event):
+    """The source leaves events out now and then: one answer takes nothing back, a second one a week later does."""
+    put(w, "2026-01-09", WEEK, **event)
+    for day in ("2026-01-12", "2026-01-18"):
+        assert put(w, day, WEEK).status == "loaded"
+    assert len(actions(w)) == 1 and doubts(w) == [("2026-01-07", True, "2026-01-12")]
+    put(w, "2026-01-19", WEEK)
+    assert [a[3:] for a in actions(w)] == [(False, "2026-01-07"), (True, "2026-01-19")]
+    put(w, "2026-01-30", WEEK)
+    assert len(actions(w)) == 2 and len(doubts(w)) == 1
+
+
+@pytest.mark.parametrize("event", [{"dividends": [("2026-01-07", 0.5)]}, {"splits": [("2026-01-07", 5, 4)]}])
+def test_an_action_that_is_back_is_in_doubt_no_more(w, event):
+    put(w, "2026-01-09", WEEK, **event)
+    put(w, "2026-01-12", WEEK)
+    put(w, "2026-01-19", WEEK, **event)
+    put(w, "2026-01-20", WEEK)
     assert len(actions(w)) == 1
+    assert [d[1:] for d in doubts(w)] == [(True, "2026-01-12"), (False, "2026-01-19"), (True, "2026-01-20")]
 
 
-@pytest.mark.parametrize("adjusted", [False, True])
-def test_an_answer_without_a_stored_split_is_refused(w, adjusted):
+def test_an_answer_that_does_not_cover_the_day_settles_nothing(w):
+    put(w, "2026-01-09", WEEK, dividends=[("2026-01-06", 0.5)])
+    put(w, "2026-01-12", WEEK)
+    put(w, "2026-01-30", WEEK[2:])
+    assert len(actions(w)) == 1 and len(doubts(w)) == 1
+
+
+def test_an_answer_that_applies_a_split_it_does_not_list_is_refused(w):
     bars = [(d, 100.0 if d < "2026-01-07" else 80.0, 1000) for d, _, _ in WEEK]
     put(w, "2026-01-09", bars, splits=[("2026-01-07", 5, 4)])
-    bars = [(d, 80.0, 1000) for d, _, _ in WEEK] if adjusted else bars
-    result = put(w, "2026-01-12", bars)
+    result = put(w, "2026-01-12", [(d, 80.0, 1000) for d, _, _ in WEEK])
     assert (result.status, "split of 2026-01-07 is missing" in result.error) == ("failed", True)
-    assert len(actions(w)) == 1 and w.mkt("SELECT * FROM bar_revisions") == []
+    assert len(actions(w)) == 1 and w.mkt("SELECT * FROM bar_revisions") == [] and doubts(w) == []
+
+
+@pytest.mark.parametrize("late", ["volume", "dividends"])
+def test_a_split_that_is_only_applied_to_the_closes_waits(w, late):
+    """On the day of a split the source can adjust the prices first. Taken as it is, every volume before it would load
+    as a correction, and every dividend."""
+    bars = [(d, 400.0 if d < "2026-01-08" else 100.0, 1000 + i) for i, (d, _, _) in enumerate(WEEK)]
+    put(w, "2026-01-08", bars[:3], dividends=[("2026-01-06", 1.0)])
+    split = {"splits": [("2026-01-08", 4, 1)], "dividends": [("2026-01-06", 1.0)]}
+    answer = json.loads(chart("AAA", bars, **split))
+    result = answer["chart"]["result"][0]
+    if late == "volume":
+        result["indicators"]["quote"][0]["volume"] = [v for _, _, v in bars]
+    else:
+        result["events"]["dividends"]["2026-01-06"]["amount"] = 1.0
+    w.put_bars("2026-01-09", ("AAA", E1, json.dumps(answer).encode()))
+    (refused,) = w.load()
+    assert refused.status == "failed" and "split of 2026-01-08" in refused.error and late in refused.error
+    assert put(w, "2026-01-12", bars, **split).status == "loaded"
+    assert w.mkt("SELECT * FROM bar_revisions") == [] and len(actions(w)) == 2
 
 
 def sessions(n, start="2026-03-02"):
@@ -1034,7 +1080,7 @@ def test_a_rebuild_that_fails_changes_nothing(w, monkeypatch):
     assert w.dump() == before
     w.loader.rebuild()
     assert w.dump() == before
-    assert sorted(p.name for p in w.root.iterdir()) == ["catalog.duckdb", "market", "raw"]
+    assert not (w.root / ".rebuild").exists()
     assert len(list((w.root / "market").iterdir())) == 1
 
 

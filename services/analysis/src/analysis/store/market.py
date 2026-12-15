@@ -44,6 +44,11 @@ MARKET_DDL: dict[str, str] = {
         ratio DOUBLE, amount DOUBLE, voided BOOLEAN NOT NULL,
         known_on DATE NOT NULL, src_seq BIGINT NOT NULL)""",
     # Whole vintages: the rows of one src_seq are one release.
+    # Stored actions that an answer over their day did not list (missing), and that were listed again (not missing).
+    # A new row when that changes, the latest src_seq holds. Reads take a missing one as valid until it is voided.
+    "action_doubts": """CREATE TABLE action_doubts (
+        entity_id VARCHAR NOT NULL, ex_date DATE NOT NULL, kind VARCHAR NOT NULL, missing BOOLEAN NOT NULL,
+        known_on DATE NOT NULL, src_seq BIGINT NOT NULL)""",
     "driver_values": """CREATE TABLE driver_values (
         entity_id VARCHAR NOT NULL, date DATE NOT NULL, value DOUBLE NOT NULL,
         known_on DATE NOT NULL, known_basis VARCHAR NOT NULL, src_seq BIGINT NOT NULL)""",
@@ -237,3 +242,13 @@ def known_drivers_sql(seq: int, day: date, masked: bool = False) -> str:
 
 def _until(column: str, day: date | None) -> str:
     return "" if day is None else f" AND {column} <= DATE '{day.isoformat()}'"
+def doubted_actions_sql(seq: int, day: date) -> str:
+    """Of ``known_actions_sql``, those that the last answer over their day did not list."""
+    return f"""
+        SELECT a.* FROM ({known_actions_sql(seq, day)}) a SEMI JOIN (
+            SELECT * FROM {ATTACHED}.action_doubts WHERE src_seq <= {int(seq)}{_until("known_on", day)}
+            QUALIFY row_number() OVER (PARTITION BY entity_id, ex_date, kind ORDER BY src_seq DESC) = 1 AND missing
+        ) d ON d.entity_id = a.entity_id AND d.ex_date = a.ex_date AND d.kind = a.kind
+    """
+
+

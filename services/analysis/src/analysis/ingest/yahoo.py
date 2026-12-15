@@ -110,6 +110,27 @@ def archive_bars(archive: Archive, answers: Sequence[tuple[str, str, Answer]], m
     members = [Member(f"{id}.json", a.body, a.url, a.fetched_at, symbol, id) for symbol, id, a in answers]
     day, name = at.astimezone(UTC).date(), item_name(at, "bars.zip")
     return archive.put_pack(SOURCE, day, name, members, kind=KIND, fetched_at=at, meta=meta)
+def is_wide(url: str | None) -> bool:
+    """Whether the answer to ``url`` covers a year or more."""
+    return bool(url) and ("range=1y" in url or "period1=" in url)
+
+
+def judge(answer: Answer) -> Literal["chart", "unknown", "other"]:
+    """What kind of answer it is, before anything is made of it: a chart, the source's word that it does not know the
+    symbol, or something else (a consent page, an error). Only the last says that the source may be refusing us."""
+    try:
+        chart = json.loads(answer.body)["chart"]
+        if answer.status == 200 and chart.get("result"):
+            return "chart"
+        return "unknown" if _not_found(chart.get("error")) else "other"
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return "other"
+
+
+def _not_found(error: Any) -> bool:
+    return isinstance(error, dict) and error.get("code") == "Not Found"
+
+
 
 
 def parse_chart(body: bytes, fetched_at: datetime) -> Chart:

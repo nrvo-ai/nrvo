@@ -1,13 +1,14 @@
 import json
 import shutil
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
+import duckdb
 import httpx
 import pytest
 from fake_sources import GSCPI, OTHER, Gate, Service, bars, not_found
 from fastapi.testclient import TestClient
-from market_items import chart
+from market_items import chart, listing_files
 
 from analysis.app import create_app
 from analysis.config import Settings
@@ -73,7 +74,7 @@ def test_an_app_without_a_transport_downloads_nothing(tmp_path):
         started = ingests.start(IngestRequest(key="k"))
         assert ingests.wait_idle(10)
         done = ingests.get(started.ingest_id)
-        assert done.status == "partial"  # no asset is tracked, so bars had nothing to ask for
+        assert done.status == "failed"  # without listings the bars are not asked for
         assert "this app has no network access" in done.sources[0].message
     assert not (tmp_path / "raw").exists()
 
@@ -181,10 +182,10 @@ def test_which_symbols(s):
     assert by["bars"].message == "1 symbol failed: NOPE (unknown symbol)."
     assert s.asked() == ["ZIM", "AAPL"]
     s.now += timedelta(days=1)
-    _, by = s.ingest("tracked", ["bars"])
+    _, by = s.ingest("tracked", ["listings", "bars"])
     assert counts(by["bars"]) == (2, 2, 0) and s.asked()[2:] == ["AAPL", "ZIM"]
     s.now += timedelta(days=1)
-    _, by = s.ingest("all", ["bars"], all=True)
+    _, by = s.ingest("all", ["listings", "bars"], all=True)
     assert counts(by["bars"]) == (11, 11, 0) and "ABR-PD" in s.asked()
 
 
@@ -228,33 +229,109 @@ def test_a_new_listing_without_bars_yet_stays_tracked(s):
 def test_a_delisted_asset_is_not_fetched(s):
     s.ingest("k", ["listings", "bars"], symbols=["AAPL", "ZIM"])
     s.cat("UPDATE listing_state SET gone = true WHERE symbol = 'ZIM'")
+    s.listed = [r for r in OTHER if r[0] != "ZIM"]
     s.now += timedelta(days=1)
-    s.ingest("tracked", ["bars"])
+    s.ingest("tracked", ["listings", "bars"])
     _, by = s.ingest("asked", ["bars"], symbols=["ZIM"])
     assert s.asked() == ["AAPL", "ZIM", "AAPL"]
     assert by["bars"].message == "1 symbol failed: ZIM (no longer listed)."
 
 
-def test_window_and_one_fetch_per_close(s):
+def test_window_and_one_fetch_per_close(s, monkeypatch):
+    monkeypatch.setattr(manager, "_is_wide_due", lambda *_: False)
     s.ingest("first", ["listings", "bars"], symbols=["AAPL"])
     s.now += timedelta(hours=19)
     _, by = s.ingest("soon", ["bars"])
     assert len(s.asked()) == 1 and counts(by["bars"]) == (1, 1, 0)
     s.now += timedelta(hours=5)  # 22:30 the next day: that day's session has closed since
-    s.ingest("nightly", ["bars"])
+    s.ingest("nightly", ["listings", "bars"])
     assert len(s.asked()) == 2
     s.now += timedelta(days=3)  # Saturday night: nothing has traded since Friday's close, after the last fetch
-    s.ingest("weekend", ["bars"])
+    s.ingest("weekend", ["listings", "bars"])
     assert len(s.asked()) == 3
     s.now += timedelta(days=1)
-    s.ingest("sunday", ["bars"])
+    s.ingest("sunday", ["listings", "bars"])
     assert len(s.asked()) == 3
     for i, (days, window) in enumerate([(2, "1mo"), (30, "3mo"), (100, "1y"), (400, "full")]):
         s.now += timedelta(days=days)
         # Enough history that the answer overlaps the stored bars.
         s.instead["AAPL"] = httpx.Response(200, content=bars("AAPL", s.now.date(), 350))
-        _, by = s.ingest(f"k{i}", ["bars"])
+        _, by = s.ingest(f"k{i}", ["listings", "bars"])
         assert (s.ranges()["AAPL"], by["bars"].message) == (window, None)
+
+
+DAYS_BACK = {"1mo": 30, "3mo": 91, "1y": 365, "full": 99_999}
+
+
+def sourced(s, symbol, events):
+    """The source gives ``symbol`` the window asked for, with the events that ``events(day of the download)`` says."""
+    days = [str(date(2025, 6, 2) + timedelta(days=i)) for i in range(500)]
+    days = [(d, 50.0 + i % 7, 1000 + i) for i, d in enumerate(days) if date.fromisoformat(d).weekday() < 5]
+
+    def answer():
+        today = s.now.date()
+        window = DAYS_BACK[s.requests[-1].params.get("range", "full")]
+        rows = [b for b in days if str(today - timedelta(days=window)) <= b[0] <= str(today)]
+        now = {kind: [e for e in es if rows[0][0] <= e[0] <= rows[-1][0]] for kind, es in events(str(today)).items()}
+        return httpx.Response(200, content=chart(symbol, rows, **now))
+
+    s.instead[symbol] = answer
+
+
+def nightlies(s, until):
+    """Every Monday and Thursday; returns the windows asked for ZIM."""
+    windows = []
+    while str(s.now.date()) < until:
+        s.now += timedelta(days=1)
+        if s.now.weekday() in (0, 3):
+            _, by = s.ingest(f"n{s.now:%Y%m%d}", ["listings", "bars"])
+            assert (by["bars"].status, by["bars"].message) == ("done", None), s.now
+            windows.append(s.ranges()["ZIM"])
+    return windows
+
+
+def weekdays_between(day, last):
+    return sum((last - timedelta(days=i)).weekday() < 5 for i in range((last - date.fromisoformat(day)).days))
+
+
+def valid_actions(s):
+    """{ex-date: value}"""
+    rows = s.mkt(
+        "SELECT ex_date, coalesce(ratio, amount), voided FROM corporate_actions "
+        "QUALIFY row_number() OVER (PARTITION BY ex_date, kind ORDER BY src_seq DESC) = 1 ORDER BY 1"
+    )
+    return {str(d): v for d, v, voided in rows if not voided}
+
+
+# On the last day that the monthly window shows it, and when it no longer does.
+@pytest.mark.parametrize("withdrawn", ["2026-04-06", "2026-04-13"])
+@pytest.mark.parametrize("event", [{"splits": [("2026-03-10", 4, 1)]}, {"dividends": [("2026-03-10", 2.0)]}])
+def test_an_action_the_source_takes_back_is_noticed(s, withdrawn, event):
+    sourced(s, "ZIM", lambda day: event if "2026-03-10" <= day < withdrawn else {})
+    s.ingest("k", symbols=["ZIM"])
+    nightlies(s, withdrawn)
+    assert list(valid_actions(s)) == ["2026-03-10"]
+    # A yearly window within four weeks, and a second look a week later.
+    nightlies(s, str(date.fromisoformat(withdrawn) + timedelta(days=28 + 8 + 3)))
+    assert valid_actions(s) == {}
+    ((n, last),) = s.mkt("SELECT count(*), max(date) FROM bars WHERE date > '2026-03-03'")
+    assert n == weekdays_between("2026-03-03", last) and str(last) > withdrawn
+
+
+def test_a_postponed_dividend_is_not_paid_twice(s):
+    before, after = {"dividends": [("2026-03-10", 2.0)]}, {"dividends": [("2026-04-21", 2.0)]}
+    sourced(s, "ZIM", lambda day: before if day < "2026-03-16" else after)
+    s.ingest("k", symbols=["ZIM"])
+    nightlies(s, "2026-04-24")
+    assert valid_actions(s) == {"2026-04-21": 2.0}
+
+
+def test_windows_stay_short_without_doubt_and_reach_back_now_and_then(s):
+    sourced(s, "ZIM", lambda day: {"dividends": [("2026-03-10", 2.0)]})
+    s.ingest("k", symbols=["ZIM"])
+    windows = nightlies(s, "2026-05-29")
+    assert set(windows) == {"1mo", "1y"} and windows.count("1y") == 3
+    assert valid_actions(s) == {"2026-03-10": 2.0}
 
 
 def test_failed_symbols_do_not_fail_the_source(s):
@@ -303,6 +380,105 @@ def test_an_unreachable_source_is_given_up(s):
     assert s.stored() == {"SC": 30}
 
 
+def last_bars(s):
+    """{symbol or id: last day}"""
+    symbols = dict(s.cat("SELECT entity_id, symbol FROM listing_state WHERE symbol <> ''"))
+    return {symbols.get(id, id): str(d) for id, d in s.mkt("SELECT entity_id, max(date) FROM bars GROUP BY ALL")}
+
+
+def test_a_symbol_that_passes_on_while_the_listings_are_away(s):
+    """The new company's bars must not go to the old one because nothing said that the symbol had changed hands."""
+    s.ingest("k", symbols=["ZIM"])
+    (old,) = s.mkt("SELECT DISTINCT entity_id FROM bars")[0]
+    s.listed = [("ZIM", "Beta Corp") if r[0] == "ZIM" else r for r in OTHER]
+    s.instead["otherlisted.txt"] = httpx.Response(404)
+    for day in range(2):
+        s.now += timedelta(days=1)
+        _, by = s.ingest(f"n{day}")
+        assert by["bars"].status == "failed" and "listings are of 2026-03-03" in by["bars"].message
+    assert s.asked() == ["ZIM"]  # nothing new could be taken, so nothing was asked for
+    s.instead.clear()
+    s.now += timedelta(days=1)
+    s.ingest("n9")
+    assert last_bars(s) == {old: "2026-03-03"}
+
+
+def test_bars_alone_need_listings_of_the_last_session(s):
+    _, by = s.ingest("none", ["bars"], symbols=["ZIM"])
+    assert by["bars"].status == "failed" and "No listings" in by["bars"].message
+    s.ingest("k", ["listings"])
+    assert s.ingest("now", ["bars"], symbols=["ZIM"])[1]["bars"].status == "done"
+    s.now += timedelta(days=1)
+    _, by = s.ingest("later", ["bars"])
+    assert by["bars"].status == "failed" and len(s.asked()) == 1
+
+
+def test_bars_after_the_day_of_the_listings_wait(s):
+    """The files are downloaded but still those of the day before: their day's bars are taken, and only those. They
+    are asked for again once newer files are there, also on the same evening."""
+    s.ingest("k", symbols=["ZIM"])
+    old, s.now = s.now, s.now + timedelta(days=1)
+    files = listing_files(str(old.date()), OTHER, at="12:00")
+    s.instead["nasdaqlisted.txt"], s.instead["otherlisted.txt"] = (httpx.Response(200, content=f) for f in files[:2])
+    assert s.ingest("early")[1]["bars"].status == "done"
+    assert last_bars(s) == {"ZIM": "2026-03-03"}
+    s.instead.clear()
+    s.now += timedelta(hours=1)
+    s.ingest("late")
+    assert last_bars(s) == {"ZIM": "2026-03-04"}
+
+
+def html(status=200, **more):
+    return httpx.Response(status, content=b"<html>consent</html>", **more)
+
+
+def bad_request():
+    return httpx.Response(400, json={"chart": {"result": None, "error": {"code": "Bad Request"}}})
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        html(),
+        html(404),
+        html(302, headers={"location": "https://consent.example/"}),
+        httpx.Response(400),
+        bad_request(),
+        httpx.Response(200, content=b'{"finance":{"result":null}}'),
+    ],
+)
+def test_a_source_that_stops_giving_charts_is_given_up(s, answer):
+    """A consent page or a new address is not the symbols' fault: asking for the other 13,000 would be rude."""
+    s.listed = OTHER + MANY
+    s.instead |= {YAHOO: answer, "SA": None}
+    s.instead["SA"] = httpx.Response(200, content=bars("SA", s.now.date()))
+    _, by = s.ingest("k", ["listings", "bars"], symbols=[m[0] for m in MANY])
+    assert by["bars"].status == "failed" and "5 symbols in a row" in by["bars"].message
+    assert s.asked() == ["SA", "SB", "SC", "SD", "SE", "SF"]
+    assert s.stored() == {"SA": 30}
+
+
+def test_symbols_the_source_does_not_know_do_not_end_the_source(s):
+    s.listed = OTHER + MANY
+    s.instead[YAHOO] = not_found()
+    _, by = s.ingest("k", ["listings", "bars"], symbols=[m[0] for m in MANY])
+    assert by["bars"].status == "done" and counts(by["bars"]) == (8, 0, 8)
+
+
+def test_a_source_that_gave_almost_nothing_has_failed(s, packs_of_two):
+    s.listed = OTHER + MANY
+    wanted = [m[0] for m in MANY]
+    # Never enough in a row to stop, and nothing usable.
+    s.instead |= {YAHOO: html(), "SD": not_found(), "SH": not_found()}
+    _, by = s.ingest("k", ["listings", "bars"], symbols=wanted)
+    assert by["bars"].status == "failed" and counts(by["bars"]) == (8, 0, 8)
+    assert "0 of 8" in by["bars"].message and "not a chart answer" in by["bars"].message
+    # Every symbol unknown, over more than a pack of them: the source has moved, not the companies.
+    s.instead = {YAHOO: not_found()}
+    _, by = s.ingest("k2", ["bars"], symbols=wanted)
+    assert by["bars"].status == "failed" and "0 of 8" in by["bars"].message
+
+
 def test_a_long_backfill_publishes_now_and_then(s, packs_of_two, monkeypatch):
     s.listed = OTHER + MANY
     s.ingest("l", ["listings"])
@@ -318,6 +494,42 @@ def test_a_long_backfill_publishes_now_and_then(s, packs_of_two, monkeypatch):
 # -- order -----------------------------------------------------------------------------------
 
 
+def waits_for(s, key):
+    """A run that waits for the ingest ``key``."""
+    request = json.loads((FIXTURES / "run-request.json").read_text()) | {"key": "r", "afterIngest": key}
+    return s.http("POST", "/runs", request).json()["runId"]
+
+
+def test_a_finished_ingest_stays_done_when_telling_the_runs_fails(s, monkeypatch):
+    def broken(key):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(s.ingests, "_on_finished", broken)
+    assert s.ingest("k", ["drivers"])[0].status == "done"
+
+
+@pytest.mark.parametrize("times", [2, 99])
+def test_a_run_goes_on_when_the_end_of_its_ingest_cannot_be_written(s, monkeypatch, times):
+    gate, write, failed = Gate(), s.ingests._write, []
+
+    def full(sql, params):
+        if "SET status = ?, finished_at = ? WHERE ingest_id" in sql and "ingest_sources" not in sql:
+            failed.append(1)
+            if len(failed) <= times:
+                raise duckdb.IOException("disk full")
+        write(sql, params)
+
+    s.instead[NYFED] = gate
+    started = s.post("k", ["drivers"])
+    run = waits_for(s, "k")
+    monkeypatch.setattr(s.ingests, "_write", full)
+    gate.opened.set()
+    assert s.app.state.runs.wait_idle(10)
+    assert s.app.state.runs.get(run).status == "done"
+    assert s.ingests.wait_idle(10)
+    assert s.get(started).status == ("done" if times == 2 else "running")
+
+
 def test_a_nightly_overtakes_a_backfill(s, packs_of_two):
     s.listed = OTHER + MANY
     s.ingest("first", ["listings", "bars"], symbols=["AAPL"])
@@ -330,7 +542,7 @@ def test_a_nightly_overtakes_a_backfill(s, packs_of_two):
             started["b"] = s.ingests.start(IngestRequest(key="other", sources=["bars"], symbols=["QQQ"]))
 
     s.instead["SA"] = nightly
-    backfill, by = s.ingest("back", ["bars"], symbols=["SA", "SB", "SC", "SD"])
+    backfill, by = s.ingest("back", ["listings", "bars"], symbols=["SA", "SB", "SC", "SD"])
     # The pack that was under way, then the nightly (which keeps AAPL up to date), the other one, and the rest.
     assert s.asked() == ["AAPL", "SA", "SB", "AAPL", "QQQ", "SC", "SD"]
     nightly, other = s.get(started["n"]), s.get(started["b"])
@@ -360,7 +572,7 @@ def test_ticker_changes_while_a_backfill_stands_aside(s, packs_of_two):
         s.ingests.start(IngestRequest(key="night", sources=["listings"]))
 
     s.instead["SA"] = rename
-    _, by = s.ingest("back", ["bars"], symbols=["SA", "SB", "SC"])
+    _, by = s.ingest("back", ["listings", "bars"], symbols=["SA", "SB", "SC"])
     assert s.asked() == ["SA", "SB", "NEW"] and counts(by["bars"]) == (3, 3, 0)
 
 

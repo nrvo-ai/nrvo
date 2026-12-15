@@ -20,10 +20,11 @@ import threading
 import zipfile
 import zlib
 from base64 import b32encode
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
-from dataclasses import astuple, dataclass, fields
+from dataclasses import astuple, dataclass, fields, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -39,7 +40,7 @@ log = logging.getLogger("analysis.ingest")
 
 RENAME_DAYS = 10  # a new name on the same symbol is a rename only between files at most this far apart
 COMMON = 20  # a word in more names of a file than this says nothing about which company it is
-SETTLED = 7  # days after which the source is taken to give the new holder of a symbol
+SETTLED = 7  # days after which the source is taken to mean what it says: a symbol's new holder, a missing action
 ABSENT_DAYS = 5  # file days running without a symbol before it counts as delisted
 
 # What applying a bad item can raise. Any other database error is about us or the machine, not about the item.
@@ -611,6 +612,7 @@ class _Series:
     entity_id: str
     known_on: date  # the day of the download
     chart: yahoo.Chart
+    until: date = date.max  # no bar or action after this day is taken
     handover: dict | None = None  # when the symbol passed to this asset, and from which ones (``handovers``)
 
 
@@ -624,6 +626,8 @@ class _Pack:
 def _read_bars(bodies: list[tuple[bytes, dict]], item: Item) -> _Pack:
     series: dict[str, _Series] = {}
     rejected = []
+    # Whose the symbols are is known up to the day of the newest listings at the download.
+    until = date.fromisoformat(item.meta["listedOn"]) if "listedOn" in item.meta else date.max
     for body, member in bodies:
         symbol, id = member.get("symbol"), member.get("entityId")
         try:
@@ -643,8 +647,14 @@ def _read_bars(bodies: list[tuple[bytes, dict]], item: Item) -> _Pack:
             rejected.append(Rejected(symbol, id, _reason(e)))
             continue
         handover = (item.meta.get("handovers") or {}).get(id)
-        series[id] = _Series(symbol, id, _utc_day(fetched_at), chart, handover)
+        series[id] = _Series(symbol, id, _utc_day(fetched_at), _cut(chart, until), until, handover)
     return _Pack(len(bodies), list(series.values()), rejected)
+
+
+def _cut(chart: yahoo.Chart, until: date) -> yahoo.Chart:
+    """The chart without the bars after a day. Its splits stay: how exact the earlier bars are depends on them."""
+    n = bisect_right(chart.bars.date, until)
+    return replace(chart, bars=yahoo.Bars(*(getattr(chart.bars, f.name)[:n] for f in fields(yahoo.Bars))))
 
 
 def _pack_outcome(pack: _Pack, rejected: Sequence[Rejected], rows: int) -> _Outcome:
@@ -684,6 +694,7 @@ def _bars_to_market(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> 
         for table in ("new_series", "new_bars", "new_actions"):
             con.execute(f"DELETE FROM {table} WHERE entity_id IN (SELECT unnest(?::VARCHAR[]))", [list(reasons)])
     rows = _write_bars(con, item.seq) + _write_actions(con, item.seq)
+    _write_doubts(con, item.seq)
     con.execute(
         """
         INSERT INTO series (entity_id, symbol, source_symbol, currency, first_trade_date, src_seq)
@@ -743,7 +754,7 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> dict[str, s
                     bars.low,
                     bars.close,
                     bars.volume,
-                    [1 + 1 / factor(d) for d in bars.date] if chart.splits else [2.0] * len(bars.date),
+                    [1 + 2 / factor(d) for d in bars.date] if chart.splits else [3.0] * len(bars.date),
                 ],
             )
         actions = [(x.ex_date, "split", x.ratio, None, 0.0) for x in chart.splits]
@@ -933,21 +944,67 @@ def _disagreements(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
                 SELECT n.entity_id FROM new_bars n JOIN old_bars o ON o.entity_id = n.entity_id AND o.date = n.date)
     """).fetchall()
     reasons |= {id: "no day in common with the stored bars, so they cannot be compared" for (id,) in apart}
-    # Without its split, adjusted closes cannot be told from raw ones. One that moved to another day is still there.
-    # A split the source takes back is refused too, until someone decides (issue 654).
+    # Without its split, adjusted closes cannot be told from raw ones, unless those from before it are still the stored
+    # ones: then the source has taken the split back, or forgot to list it (``_write_doubts``).
     missing = con.execute(f"""
         WITH old AS ({_OLD_ACTIONS})
         SELECT o.entity_id, min(o.ex_date)
         FROM old o JOIN new_series s ON s.entity_id = o.entity_id AND o.ex_date > s.first AND o.ex_date <= s.last
         WHERE o.kind = 'split' AND NOT o.voided AND NOT EXISTS (
             SELECT 1 FROM new_actions n
-            WHERE n.entity_id = o.entity_id AND n.kind = 'split' AND (n.ex_date = o.ex_date OR (
-                abs(n.ratio - o.ratio) <= 1e-6 * o.ratio AND NOT EXISTS (
-                    SELECT 1 FROM old p WHERE p.entity_id = n.entity_id AND p.ex_date = n.ex_date
-                        AND p.kind = 'split' AND NOT p.voided))))
+            WHERE n.entity_id = o.entity_id AND n.kind = 'split' AND (n.ex_date = o.ex_date OR {_MOVED}))
+            AND coalesce((
+                SELECT median(abs(ln(n.close / b.close))) FROM new_bars n
+                JOIN old_bars b ON b.entity_id = n.entity_id AND b.date = n.date
+                WHERE n.entity_id = o.entity_id AND n.date < o.ex_date
+            ), 1) >= least(0.01, abs(ln(o.ratio)) / 2)
         GROUP BY o.entity_id
     """).fetchall()
-    return reasons | {id: f"the stored split of {day} is missing from the answer" for id, day in missing}
+    reasons |= {id: f"the stored split of {day} is missing from the answer" for id, day in missing}
+    # On its first day the source may have put a split into the closes and not yet into the rest.
+    halfway = con.execute(f"""
+        WITH old AS ({_OLD_ACTIONS}), split AS (
+            SELECT n.entity_id, max(n.ex_date) AS ex_date, arg_max(n.ratio, n.ex_date) AS ratio FROM new_actions n
+            ANTI JOIN (SELECT * FROM old WHERE NOT voided) o
+                ON o.entity_id = n.entity_id AND o.ex_date = n.ex_date AND o.kind = n.kind
+            WHERE n.kind = 'split' GROUP BY n.entity_id
+        ), off AS (
+            SELECT s.entity_id, s.ex_date, 'volumes' AS what, -ln(s.ratio) AS late,
+                median(ln(n.volume / o.volume)) AS moved
+            FROM split s JOIN new_bars n ON n.entity_id = s.entity_id AND n.date < s.ex_date AND n.volume > 0
+            JOIN old_bars o ON o.entity_id = n.entity_id AND o.date = n.date AND o.volume > 0
+            GROUP BY ALL HAVING count(*) >= 3
+            UNION ALL
+            SELECT s.entity_id, s.ex_date, 'dividends', ln(s.ratio), median(ln(n.amount / o.amount))
+            FROM split s JOIN new_actions n ON n.entity_id = s.entity_id AND n.ex_date < s.ex_date
+            JOIN old o ON o.entity_id = n.entity_id AND o.ex_date = n.ex_date AND o.kind = n.kind AND NOT o.voided
+            WHERE n.kind = 'dividend' GROUP BY ALL
+        )
+        SELECT entity_id, ex_date, what FROM off WHERE abs(late) > 0.05 AND abs(moved - late) < abs(moved)
+    """).fetchall()
+    return reasons | {id: f"its {what} do not carry the split of {day} yet" for id, day, what in halfway}
+
+
+# Whether the split ``n`` of the answer can be the stored split ``o`` on another day: the same ratio, on a day that has
+# none stored. Over ``old``, the latest versions.
+_MOVED = """(n.kind = 'split' AND n.ex_date <> o.ex_date AND abs(n.ratio - o.ratio) <= 1e-6 * o.ratio AND NOT EXISTS (
+    SELECT 1 FROM old p WHERE p.entity_id = n.entity_id AND p.ex_date = n.ex_date AND p.kind = 'split'
+        AND NOT p.voided))"""
+
+# The stored actions that an answer over their day does not list. The first day is left out: the span may begin during
+# it. Over ``old`` too.
+_ABSENT = """
+    SELECT o.*, s.known_on AS answered_on FROM old o
+    JOIN new_series s ON s.entity_id = o.entity_id AND o.ex_date > s.first AND o.ex_date <= s.last
+    ANTI JOIN new_actions n ON n.entity_id = o.entity_id AND n.ex_date = o.ex_date AND n.kind = o.kind
+    WHERE NOT o.voided
+"""
+
+# The latest word on each doubt about the pack's assets.
+_OLD_DOUBTS = """
+    SELECT * FROM action_doubts WHERE entity_id IN (SELECT entity_id FROM new_series)
+    QUALIFY row_number() OVER (PARTITION BY entity_id, ex_date, kind ORDER BY src_seq DESC) = 1
+"""
 
 
 def _write_bars(con: duckdb.DuckDBPyConnection, seq: int) -> int:
@@ -989,9 +1046,10 @@ def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
 
     So is an action inside the days already stored: an earlier answer covered its ex-date and did not have it. And so
     is one equal to an action the same answer takes back: it has moved, and a day must not have both.
-    Only a missing action inside the answer's span is void. The first day is left out: the span may begin during it.
-    A missing dividend is void only when the answer has others: the source sometimes sends none at all. (An answer
-    without a stored split gets here only when the split has moved to another day.)
+
+    An action is void when an answer over its day does not list it, and either lists another dividend, or the same split
+    on another day, or an answer ``SETTLED`` days before did not list it either: the source sometimes sends no events
+    at all. Until then it is valid and in doubt (``_write_doubts``).
     """
     return con.execute(
         f"""
@@ -1000,11 +1058,11 @@ def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
             SELECT entity_id, min(date) AS first, max(date) AS last FROM bars
             WHERE src_seq < $seq AND entity_id IN (SELECT entity_id FROM new_series) GROUP BY entity_id
         ), gone AS (
-            SELECT o.* FROM old o
-            JOIN new_series s ON s.entity_id = o.entity_id AND o.ex_date > s.first AND o.ex_date <= s.last
-            ANTI JOIN new_actions n ON n.entity_id = o.entity_id AND n.ex_date = o.ex_date AND n.kind = o.kind
-            WHERE NOT o.voided AND (o.kind = 'split' OR EXISTS (
-                SELECT 1 FROM new_actions d WHERE d.entity_id = o.entity_id AND d.kind = 'dividend'))
+            SELECT o.* FROM ({_ABSENT}) o
+            LEFT JOIN ({_OLD_DOUBTS}) d ON d.entity_id = o.entity_id AND d.ex_date = o.ex_date AND d.kind = o.kind
+            WHERE (d.missing AND d.known_on + {SETTLED} <= o.answered_on) OR EXISTS (
+                SELECT 1 FROM new_actions n WHERE n.entity_id = o.entity_id AND n.kind = o.kind
+                    AND (n.kind = 'dividend' OR {_MOVED}))
         )
         SELECT entity_id, ex_date, kind, ratio, amount, voided, known_on, $seq FROM (
             SELECT n.entity_id, n.ex_date, n.kind, n.ratio, n.amount, false AS voided,
@@ -1021,8 +1079,7 @@ def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
                 OR abs(n.ratio - o.ratio) > 1e-6 * o.ratio
                 OR abs(n.amount - o.amount) > greatest(1e-4 * o.amount, n.slack)
             UNION ALL
-            SELECT o.entity_id, o.ex_date, o.kind, o.ratio, o.amount, true, greatest(s.known_on, o.ex_date)
-            FROM gone o JOIN new_series s ON s.entity_id = o.entity_id
+            SELECT entity_id, ex_date, kind, ratio, amount, true, greatest(answered_on, ex_date) FROM gone
         ) ORDER BY entity_id, ex_date, kind
         """,
         {"seq": seq},
@@ -1030,6 +1087,28 @@ def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
 
 
 # -- drivers ---------------------------------------------------------------------------------
+def _write_doubts(con: duckdb.DuckDBPyConnection, seq: int) -> None:
+    """Which valid actions the answer should have listed and did not, and which of those in doubt it did list. The next
+    downloads reach back to the first ones (``manager``), so that an answer settles them."""
+    con.execute(
+        f"""
+        INSERT INTO action_doubts (entity_id, ex_date, kind, missing, known_on, src_seq)
+        WITH old AS ({_OLD_ACTIONS}), doubts AS ({_OLD_DOUBTS})
+        SELECT entity_id, ex_date, kind, missing, known_on, $seq FROM (
+            SELECT o.entity_id, o.ex_date, o.kind, true AS missing, o.answered_on AS known_on FROM ({_ABSENT}) o
+            ANTI JOIN (SELECT * FROM doubts WHERE missing) d
+                ON d.entity_id = o.entity_id AND d.ex_date = o.ex_date AND d.kind = o.kind
+            UNION ALL
+            SELECT d.entity_id, d.ex_date, d.kind, false, s.known_on
+            FROM doubts d JOIN new_actions n ON n.entity_id = d.entity_id AND n.ex_date = d.ex_date AND n.kind = d.kind
+            JOIN new_series s ON s.entity_id = d.entity_id
+            WHERE d.missing
+        ) ORDER BY entity_id, ex_date, kind
+        """,
+        {"seq": seq},
+    )
+
+
 
 
 def _read_gscpi(bodies: list[tuple[bytes, dict]], item: Item) -> list[tuple[date, float]]:

@@ -191,11 +191,17 @@ def _ingest(con: duckdb.DuckDBPyConnection) -> None:
     """)
 
 
+def _wide_windows(con: duckdb.DuckDBPyConnection) -> None:
+    """When an asset's bars were last fetched with a window of a year or more."""
+    con.execute("ALTER TABLE fetch_state ADD COLUMN last_wide_at TIMESTAMP")
+
+
 # Version N is the Nth entry.
 MIGRATIONS: list[tuple[str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
     ("owners", _owners),
     ("known time", _known_time),
     ("ingest", _ingest),
+    ("wide windows", _wide_windows),
 ]
 
 
