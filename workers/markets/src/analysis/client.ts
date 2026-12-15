@@ -46,6 +46,9 @@ export class AnalysisServiceError extends Error {
 
 export const DEFAULT_ANALYSIS_URL = 'http://127.0.0.1:8791';
 
+/** How long a call may take before it counts as the service unreachable (transient). */
+export const ANALYSIS_TIMEOUT_MS = 10_000;
+
 let testService: AnalysisService | null = null;
 
 /** Tests only: answer every analysisService(env) with `f` (null: the real client again). */
@@ -85,13 +88,10 @@ export function analysisService(
         method,
         headers: { ...sig, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
         ...(method === 'POST' ? { body } : {}),
+        signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
       });
     } catch (e) {
-      throw new AnalysisServiceError(
-        'unreachable',
-        `The analysis service is unreachable: ${(e as Error).message}`,
-        false,
-      );
+      throw unreachable(e);
     }
     if (res.status === 401) {
       await res.body?.cancel();
@@ -102,7 +102,7 @@ export function analysisService(
       );
     }
     if (res.status !== 200) {
-      const err = ServiceError.safeParse(await res.json().catch(() => null));
+      const err = ServiceError.safeParse(await bodyOf(res));
       const message = err.success
         ? err.data.message
         : `The analysis service answered ${res.status}.`;
@@ -111,7 +111,7 @@ export function analysisService(
       const permanent = res.status >= 500 ? false : err.success ? err.data.permanent : true;
       throw new AnalysisServiceError(code, message, permanent);
     }
-    const parsed = answer.safeParse(await res.json().catch(() => undefined));
+    const parsed = answer.safeParse(await bodyOf(res));
     if (!parsed.success)
       throw new AnalysisServiceError(
         'bad_answer',
@@ -161,6 +161,28 @@ function wire<T>(schema: z.ZodType<T>, req: unknown): T {
     `Not a valid request for the analysis service: ${issue?.path.join('.') || 'body'}: ${issue?.message}`,
     true,
   );
+}
+
+/** A failed or timed-out fetch: transient. */
+function unreachable(e: unknown): AnalysisServiceError {
+  const timedOut = (e as Error)?.name === 'TimeoutError';
+  return new AnalysisServiceError(
+    'unreachable',
+    timedOut
+      ? `The analysis service did not answer within ${ANALYSIS_TIMEOUT_MS / 1000} s.`
+      : `The analysis service is unreachable: ${(e as Error)?.message}`,
+    false,
+  );
+}
+
+/** The answer's JSON (undefined: not JSON); a timeout while reading it is transient. */
+async function bodyOf(res: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await res.text());
+  } catch (e) {
+    if (e instanceof SyntaxError) return undefined;
+    throw unreachable(e);
+  }
 }
 
 /** Whether `id` can go on the wire as an id. */

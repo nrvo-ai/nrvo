@@ -250,7 +250,7 @@ class RunManager:
                     found.append(Orphan(source="exposure", id=x.id, entity_id=entity_id))
         for m in snap.memberships:
             if m.member_kind == "asset" and self._catalog.resolve(m.member_id) is None:
-                found.append(Orphan(source="membership", id=m.label_id, entity_id=m.member_id))
+                found.append(Orphan(source="membership", id=m.id, entity_id=m.member_id))
         return found
 
     def _freeze_catalog(self, run_id: str) -> None:

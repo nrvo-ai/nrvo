@@ -15,8 +15,8 @@ ${method}\n${path}\n${ts}\n${sha256hex(body)}
 ```
 
 `path` is the URL path without the query string, exactly as sent: the service signs what it
-receives, with no normalization. Ids on the wire are `[a-z0-9_]`, so a path never needs
-percent-encoding. An empty body hashes the empty string. A
+receives, with no normalization. Ids that go in a path (run ids) are `[a-z0-9_]`, so a path never
+needs percent-encoding. An empty body hashes the empty string. A
 timestamp more than 300 s from the service's clock is refused. The TypeScript side is
 `packages/kernel/src/sign.ts`, the Python side `services/analysis/src/analysis/sign.py`. Test
 vector: secret `test-secret`, `POST`, `/runs`, ts `1700000000000`, body `{"a":1}` gives
@@ -29,8 +29,11 @@ Unsigned. `200 {"ok": true}`.
 ## Runs
 
 Wire JSON is camelCase. Dates are `YYYY-MM-DD` (a real date); times are ISO 8601 UTC with
-milliseconds and a literal `Z` (`2026-12-15T22:30:00.000Z`; no offsets, no naive times). Every id and
-the `key` match `[a-z0-9_]+`. Anything else answers `422 invalid_request`. Fixtures: `services/analysis/contract-fixtures/snapshot.json` and
+milliseconds and a literal `Z` (`2026-12-15T22:30:00.000Z`; no offsets, no naive times). Entity ids, run
+ids and the `key` match `[a-z0-9_]+`. **Authored ids** — the ids of a desk's exposures, labels and
+memberships, made by the Worker — have the shape `<prefix>_desk.team_<14>.<14>` (regex
+`^[a-z]+_desk\.team_[0-9a-hjkmnp-tv-z]{14}\.[0-9a-hjkmnp-tv-z]{14}$`: lowercase Crockford base32,
+no `i`, `l`, `o` or `u`); they never appear in a path. Anything else answers `422 invalid_request`. Fixtures: `services/analysis/contract-fixtures/snapshot.json` and
 `run-request.json`.
 
 ### POST /runs
@@ -41,10 +44,12 @@ Body `RunRequest`:
 { key: string, scope: "full" | "authored", baseRunId: string | null, snapshot: AuthoredSnapshot }
 AuthoredSnapshot { seq: int, at: string (ISO time), exposures: [Exposure], labels: [Label],
                    memberships: [Membership], referencedRunIds: [string] }
-Exposure   { id, fromId, toId, kind: supplier|customer|input_cost|competitor|holding|route|other,
+Exposure   { id (authored), fromId, toId, kind: supplier|customer|input_cost|competitor|holding|route|other,
              effect: positive|negative|unknown, strength: number 0..1, citationDate: string|null, knownAt }
-Label      { id, name, level: int >= 0, specialist: string, weighting: "equal", knownAt }
-Membership { labelId, memberKind: asset|label, memberId, since: string|null, until: string|null, knownAt }
+Label      { id (authored), name, level: int >= 0, specialist: string, weighting: "equal", knownAt }
+Membership { id (authored), labelId (authored), memberKind: asset|label,
+             memberId (an entity id for asset, a label's authored id for label),
+             since: string|null, until: string|null, knownAt }
 ```
 
 Answers `200` with a `Run` at once; the run executes later, one at a time, on the service:
@@ -52,7 +57,7 @@ Answers `200` with a `Run` at once; the run executes later, one at a time, on th
 ```
 Run { runId, key, scope, baseRunId: string|null, snapshotSeq: int,
       status: queued|running|done|failed, startedAt, finishedAt: string|null, error: string|null,
-      orphans: [ { source: "exposure"|"membership", id, entityId } ] }
+      orphans: [ { source: "exposure"|"membership", id (authored), entityId } ] }
 ```
 
 - **Idempotent by `key`:** a second `POST` with a key the service already knows returns that run
@@ -65,7 +70,7 @@ Run { runId, key, scope, baseRunId: string|null, snapshotSeq: int,
   `no_base_run` (none exists), `unknown_base_run` (`baseRunId` is not a `done` run).
 - **Orphans:** entity ids in the snapshot that the catalog cannot resolve (aliases are followed).
   `exposure` orphans carry the exposure `id` and the missing `fromId` or `toId` as `entityId`;
-  `membership` orphans (asset members only) carry the `labelId` as `id` and the `memberId` as
+  `membership` orphans (asset members only) carry the membership's own `id` and the `memberId` as
   `entityId`. Orphans do not fail a run.
 - **Retention:** after each `done` full run the service keeps the latest `RUN_RETENTION` full
   runs, the authored runs built on them and every run named in `referencedRunIds` of a kept

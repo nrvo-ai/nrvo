@@ -7,6 +7,16 @@ import { z } from 'zod';
 
 /** Every id on the wire: never needs percent-encoding in a path. */
 export const Id = z.string().regex(/^[a-z0-9_]+$/, 'ids are [a-z0-9_]+');
+/**
+ * The id of a desk's authored row (exposure, label, membership), as newScopedId makes it:
+ * `<prefix>_desk.team_<14>.<14>` in the id alphabet (lowercase Crockford base32). Never in a path.
+ */
+export const AuthoredId = z
+  .string()
+  .regex(
+    /^[a-z]+_desk\.team_[0-9a-hjkmnp-tv-z]{14}\.[0-9a-hjkmnp-tv-z]{14}$/,
+    'authored ids are <prefix>_desk.team_<14>.<14>',
+  );
 /** ISO 8601 UTC with milliseconds and a literal Z. */
 export const Time = z
   .string()
@@ -21,7 +31,7 @@ export const Day = z
   }, 'not a real date');
 
 export const Exposure = z.strictObject({
-  id: Id,
+  id: AuthoredId,
   fromId: Id,
   toId: Id,
   kind: z.enum(['supplier', 'customer', 'input_cost', 'competitor', 'holding', 'route', 'other']),
@@ -32,7 +42,7 @@ export const Exposure = z.strictObject({
 });
 
 export const Label = z.strictObject({
-  id: Id,
+  id: AuthoredId,
   name: z.string(),
   level: z.number().int().min(0),
   specialist: z.string(),
@@ -40,14 +50,19 @@ export const Label = z.strictObject({
   knownAt: Time,
 });
 
-export const Membership = z.strictObject({
-  labelId: Id,
-  memberKind: z.enum(['asset', 'label']),
-  memberId: Id,
+const membership = {
+  id: AuthoredId,
+  labelId: AuthoredId,
   since: Day.nullable(),
   until: Day.nullable(),
   knownAt: Time,
-});
+};
+
+/** An asset (memberId: an entity id) or a child label (memberId: its authored id) in a label. */
+export const Membership = z.discriminatedUnion('memberKind', [
+  z.strictObject({ ...membership, memberKind: z.literal('asset'), memberId: Id }),
+  z.strictObject({ ...membership, memberKind: z.literal('label'), memberId: AuthoredId }),
+]);
 
 export const AuthoredSnapshot = z.strictObject({
   seq: z.number().int(),
@@ -67,7 +82,8 @@ export const RunRequest = z.strictObject({
 
 export const Orphan = z.strictObject({
   source: z.enum(['exposure', 'membership']),
-  id: Id,
+  /** The exposure's or the membership's own id. */
+  id: AuthoredId,
   entityId: Id,
 });
 

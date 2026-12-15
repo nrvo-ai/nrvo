@@ -17,6 +17,8 @@ from analysis.store.tables import cat_file, run_file
 
 FIXTURES = Path(__file__).parent.parent / "contract-fixtures"
 SECRET = "test-secret"
+# The fixture exposure from META to an entity the catalog does not know.
+META_UNKNOWN_X = "exp_desk.team_7k2m9q4x1c0zab.0000000000000c"
 
 
 def snapshot_json(**over) -> dict:
@@ -75,9 +77,7 @@ def test_runs_are_serialized(manager):
 def test_orphans_listed(manager):
     run = finish(manager, request("o", snapshot_json()))
     assert run.status == "done"
-    assert [(o.source, o.id, o.entity_id) for o in run.orphans] == [
-        ("exposure", "x_meta_unknown", "e_unknownq3m7x2c5vb")
-    ]
+    assert [(o.source, o.id, o.entity_id) for o in run.orphans] == [("exposure", META_UNKNOWN_X, "e_unknownq3m7x2c5vb")]
 
 
 def test_alias_is_not_an_orphan(manager, catalog):
@@ -85,7 +85,7 @@ def test_alias_is_not_an_orphan(manager, catalog):
     catalog.add_alias(gone, catalog.seeded_ids[0])
     snap = snapshot_json()
     snap["memberships"][0]["memberId"] = gone
-    assert [o.id for o in finish(manager, request("al", snap)).orphans] == ["x_meta_unknown"]
+    assert [o.id for o in finish(manager, request("al", snap)).orphans] == [META_UNKNOWN_X]
 
 
 def test_authored_needs_base(manager):
@@ -261,3 +261,28 @@ def test_fixtures_agree():
     request_json = json.loads((FIXTURES / "run-request.json").read_text())
     assert request_json["snapshot"] == json.loads((FIXTURES / "snapshot.json").read_text())
     assert RunRequest.model_validate(request_json).snapshot.seq == 7
+
+
+def test_membership_orphan_names_the_membership(manager):
+    snap = snapshot_json()
+    snap["memberships"][0]["memberId"] = "e_unknownq3m7x2c5vb"
+    orphans = finish(manager, request("mo", snap)).orphans
+    assert ("membership", snap["memberships"][0]["id"], "e_unknownq3m7x2c5vb") in [
+        (o.source, o.id, o.entity_id) for o in orphans
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda s: s["exposures"][0].update(id="x_zim_wmt"),
+        lambda s: s["labels"][0].update(id="lbl_desk.team_7k2m9q4x1c0zab.000000000000il"),
+        lambda s: s["memberships"][1].update(memberId="e_zimkfjw3qhd7a2bn"),
+        lambda s: s["memberships"][0].update(memberId=s["labels"][0]["id"]),
+    ],
+)
+def test_authored_ids_are_checked(change):
+    snap = snapshot_json()
+    change(snap)
+    with pytest.raises(ValueError):
+        request("bad", snap)

@@ -7,7 +7,7 @@
     "at": "2026-12-15T22:00:00.000Z",
     "exposures": [
       {
-        "id": "x_zim_wmt",
+        "id": "exp_desk.team_7k2m9q4x1c0zab.0000000000000a",
         "fromId": "e_zimkfjw3qhd7a2bn",
         "toId": "e_wmtcg5r2xv4pl7ya",
         "kind": "supplier",
@@ -17,7 +17,7 @@
         "knownAt": "2026-12-01T09:00:00.000Z"
       },
       {
-        "id": "x_ppi_zim",
+        "id": "exp_desk.team_7k2m9q4x1c0zab.0000000000000b",
         "fromId": "e_fppiq3n6hzt2dkw5",
         "toId": "e_zimkfjw3qhd7a2bn",
         "kind": "input_cost",
@@ -27,7 +27,7 @@
         "knownAt": "2026-12-02T09:00:00.000Z"
       },
       {
-        "id": "x_meta_unknown",
+        "id": "exp_desk.team_7k2m9q4x1c0zab.0000000000000c",
         "fromId": "e_metaj7s4c2vbxu3m",
         "toId": "e_unknownq3m7x2c5vb",
         "kind": "competitor",
@@ -39,7 +39,7 @@
     ],
     "labels": [
       {
-        "id": "l_shipping",
+        "id": "lbl_desk.team_7k2m9q4x1c0zab.0000000000000s",
         "name": "Shipping",
         "level": 0,
         "specialist": "shipping",
@@ -47,7 +47,7 @@
         "knownAt": "2026-12-01T09:00:00.000Z"
       },
       {
-        "id": "l_transport",
+        "id": "lbl_desk.team_7k2m9q4x1c0zab.0000000000000t",
         "name": "Transport",
         "level": 1,
         "specialist": "transport",
@@ -57,7 +57,8 @@
     ],
     "memberships": [
       {
-        "labelId": "l_shipping",
+        "id": "mem_desk.team_7k2m9q4x1c0zab.000000000000m1",
+        "labelId": "lbl_desk.team_7k2m9q4x1c0zab.0000000000000s",
         "memberKind": "asset",
         "memberId": "e_zimkfjw3qhd7a2bn",
         "since": "2021-01-28",
@@ -65,9 +66,10 @@
         "knownAt": "2026-12-01T09:00:00.000Z"
       },
       {
-        "labelId": "l_transport",
+        "id": "mem_desk.team_7k2m9q4x1c0zab.000000000000m2",
+        "labelId": "lbl_desk.team_7k2m9q4x1c0zab.0000000000000t",
         "memberKind": "label",
-        "memberId": "l_shipping",
+        "memberId": "lbl_desk.team_7k2m9q4x1c0zab.0000000000000s",
         "since": null,
         "until": null,
         "knownAt": "2026-12-01T09:00:00.000Z"

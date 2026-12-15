@@ -3,10 +3,11 @@
 See ``docs/developers/market-analysis-v1.md``.
 """
 
+import re
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from pydantic.alias_generators import to_camel
 
 
@@ -17,6 +18,11 @@ def _valid_date(v: str) -> str:
 
 # Ids are [a-z0-9_] so a path never needs percent-encoding; times are UTC with milliseconds.
 Id = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]+$")]
+# The id of an authored row on a desk (exposure, label, membership), as the Worker's newScopedId makes
+# it: `<prefix>_desk.team_<14>.<14>`, the 14s in its id alphabet (Crockford base32, lowercase). Never
+# sent in a path.
+AUTHORED_ID = r"^[a-z]+_desk\.team_[0-9a-hjkmnp-tv-z]{14}\.[0-9a-hjkmnp-tv-z]{14}$"
+AuthoredId = Annotated[str, StringConstraints(pattern=AUTHORED_ID)]
 Time = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")]
 Day = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$"), AfterValidator(_valid_date)]
 
@@ -26,7 +32,7 @@ class Wire(BaseModel):
 
 
 class Exposure(Wire):
-    id: Id
+    id: AuthoredId
     from_id: Id
     to_id: Id
     kind: Literal["supplier", "customer", "input_cost", "competitor", "holding", "route", "other"]
@@ -37,7 +43,7 @@ class Exposure(Wire):
 
 
 class Label(Wire):
-    id: Id
+    id: AuthoredId
     name: str
     level: int = Field(ge=0)
     specialist: str
@@ -46,12 +52,21 @@ class Label(Wire):
 
 
 class Membership(Wire):
-    label_id: Id
+    id: AuthoredId
+    label_id: AuthoredId
     member_kind: Literal["asset", "label"]
-    member_id: Id
+    # An entity id (`asset`) or a label's authored id (`label`).
+    member_id: str
     since: Day | None
     until: Day | None
     known_at: Time
+
+    @model_validator(mode="after")
+    def _member_id_fits_kind(self):
+        pattern = AUTHORED_ID if self.member_kind == "label" else r"^[a-z0-9_]+$"
+        if not re.fullmatch(pattern, self.member_id):
+            raise ValueError(f"memberId does not fit memberKind {self.member_kind}")
+        return self
 
 
 class AuthoredSnapshot(Wire):
@@ -72,7 +87,8 @@ class RunRequest(Wire):
 
 class Orphan(Wire):
     source: Literal["exposure", "membership"]
-    id: Id
+    # The exposure's or the membership's own id.
+    id: AuthoredId
     entity_id: Id
 
 

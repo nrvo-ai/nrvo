@@ -156,6 +156,21 @@ describe('analysisService', () => {
     expect(await fail()).toMatchObject({ code: 'unreachable', permanent: false });
   });
 
+  it('a call that times out is transient', async () => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      signals.push(init?.signal);
+      throw new DOMException('The operation timed out.', 'TimeoutError');
+    });
+    const e = await analysisService(env)
+      .getRun('r_1')
+      .catch((x) => x);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(e).toBeInstanceOf(AnalysisServiceError);
+    expect(e).toMatchObject({ code: 'unreachable', permanent: false });
+    expect(e.message).toBe('The analysis service did not answer within 10 s.');
+  });
+
   it('without ANALYSIS_SECRET nothing is sent', async () => {
     const seen = stub(() => Response.json([]));
     const e = await analysisService({})

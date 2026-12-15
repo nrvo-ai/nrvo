@@ -16,6 +16,8 @@ from analysis.store.tables import TableSpec, register, registry_scope
 
 FIXTURES = Path(__file__).parent.parent / "contract-fixtures"
 SECRET = "test-secret"
+# The fixture exposure from META to an entity the catalog does not know.
+META_UNKNOWN_X = "exp_desk.team_7k2m9q4x1c0zab.0000000000000c"
 IDS = {e["attrs"][0]["value"]: e["id"] for e in json.loads((FIXTURES / "entities.json").read_text()) if e["attrs"]}
 META = IDS["FB"]
 UNKNOWN = "e_unknownq3m7x2c5vb"
@@ -59,7 +61,7 @@ def test_read_names_its_run(app, client):
     got = res.json()
     assert (got["runId"], got["baseRunId"], got["snapshotSeq"]) == (latest.run_id, None, 7)
     assert got["truncated"] is False
-    assert got["rows"] == [{"source": "exposure", "id": "x_meta_unknown", "entityId": UNKNOWN}]
+    assert got["rows"] == [{"source": "exposure", "id": META_UNKNOWN_X, "entityId": UNKNOWN}]
 
 
 def test_read_a_named_run_only_when_done(app, client):
@@ -136,11 +138,11 @@ def test_mask_hides_ids_and_names(app, client):
     assert w1 == w1_again == w2 == []  # no `sic` in the fixtures: nothing but the allowlist survives
     orphans = read(client, name="run.orphans", mask="w1").json()["rows"]
     assert orphans[0]["entityId"] == mask_id("mask-key", "w1", UNKNOWN)
-    assert orphans[0]["id"] == mask_id("mask-key", "w1", "x_meta_unknown")
+    assert orphans[0]["id"] == mask_id("mask-key", "w1", META_UNKNOWN_X)
     again = read(client, name="run.orphans", mask="w1").json()["rows"]
     other = read(client, name="run.orphans", mask="w2").json()["rows"]
     assert again == orphans and other != orphans
-    assert UNKNOWN not in json.dumps(orphans) and "x_meta_unknown" not in json.dumps(orphans)
+    assert UNKNOWN not in json.dumps(orphans) and META_UNKNOWN_X not in json.dumps(orphans)
 
 
 def test_mask_id_shape():
@@ -308,3 +310,12 @@ def test_entities_by_ids(app, client):
 def test_entities_by_ids_rejects_bad_query(client, query):
     res = signed(client, "GET", "/entities", query=query)
     assert res.status_code == 422 and res.json()["code"] == "invalid_request"
+
+
+def test_mask_guard_ignores_authored_ids():
+    from analysis.reads import _REAL_ID
+
+    snap = json.loads((FIXTURES / "snapshot.json").read_text())
+    authored = [x["id"] for x in snap["exposures"]] + [m["id"] for m in snap["memberships"]]
+    authored.append("note_desk.team_eeeeeeeeeeeeee.eeeeeeeeeeeeee")
+    assert not any(_REAL_ID.search(json.dumps(a)) for a in authored)
