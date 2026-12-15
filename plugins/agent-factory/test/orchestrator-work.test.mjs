@@ -330,3 +330,13 @@ test('waiting requested cards start oldest first, up to max_leads', async () => 
     ['r1'],
   );
 });
+
+test('a launcher error ending "; the card is now blocked)" is only printed too', async () => {
+  const f = fakeCtx({
+    launch: () => {
+      throw new Error('clone failed (launch failed: cloning; the card is now blocked)');
+    },
+  });
+  await handleMessage(f.ctx, msg('new_request'));
+  assert.ok(!ops(f.calls).includes('cards.move'));
+});

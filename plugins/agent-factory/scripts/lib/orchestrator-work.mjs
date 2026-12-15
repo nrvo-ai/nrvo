@@ -16,7 +16,8 @@ import { clean, featureName } from './orchestrator-text.mjs';
 
 const STRANDED_MS = 10 * 60_000;
 const DEFAULT_MAX_LEADS = 3;
-const BLOCKED_SUFFIX = '(the card is now blocked)';
+// The launcher ends its message with `(the card is now blocked)` or `(<reason>; the card is now blocked)`.
+const BLOCKED_SUFFIX = 'the card is now blocked)';
 
 // `<feature>  <lane>  lead:<state>  tmux:<alive|gone>  seen:<age>  <dir>`, or null for any other line.
 export function parseStatusLine(text) {
