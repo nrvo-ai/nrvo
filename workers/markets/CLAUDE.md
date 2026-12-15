@@ -42,6 +42,10 @@ drizzle/        account/ and desk/: one migration set per kind of object
   the desk) and publishes `invalidate` on `scope:desk:<deskId>`. Snapshots of the authored data as
   of a change are rebuilt from the log, so a write that skips `ctx.record` is a bug. Summaries
   name the thing ("Exposure ZIM → WMT (input_cost)").
+- **Agents undo only agents' changes** (`changes.revert` / `revertGroup` from mcp refuse a
+  person's change with `forbidden`), as Study's.
+- **Authored ids on the wire:** desk row ids (`newScopedId`) are the contract's `AuthoredId`
+  (`<prefix>_desk.team_<14>.<14>`); entity ids, run ids and keys are `Id` (`[a-z0-9_]+`).
 - **Entity ids are the service's** (`e_` + 16 characters), permanent, never tickers.
 - **The Worker calls the service, never the reverse:** signed HTTP (`@nrvo/kernel/sign`), 5-minute
   window. A contract change updates `services/analysis`, `src/analysis/` and the contract doc in one

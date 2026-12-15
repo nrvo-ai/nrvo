@@ -12,7 +12,7 @@ Entity ids: an exposure's fromId and toId are reference-entity ids of the analys
 
 Authored data: exposures_upsert writes a directed exposure (fromId → toId) with a kind (supplier, customer, input_cost, competitor, holding, route, other), its effect on the "to" side, the strength you judge (0..1), the date its evidence speaks for (citationDate) and citations — SEC filing references (accession number, section, an exact quote) or quote anchors. Cite what you claim; quote exactly. notes_upsert writes a note or a longer write-up with refs to exposures, entities, filings and runs. exposures_delete and notes_delete remove them.
 
-Undo: every write applies at once, is attributed to you in the desk's change log (changes_list: what changed, who, when) and can be undone: changes_revert(changeId) undoes one change, changes_revertGroup(groupId) everything one tool call wrote. Only an item's latest change can be undone; undoing an undo redoes it.`;
+Undo: every write applies at once, is attributed to you in the desk's change log (changes_list: what changed, who, when) and can be undone: changes_revert(changeId) undoes one change, changes_revertGroup(groupId) everything one tool call wrote. Only an item's latest change can be undone; undoing an undo redoes it. You can undo only what agents did: a person's change is forbidden to you, and only a person undoes it.`;
 
 configureMcp({
   name: 'markets',

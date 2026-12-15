@@ -4,7 +4,7 @@
 
 import { env, runInDurableObject } from 'cloudflare:test';
 import { ACCOUNT_NAME, objectName, routeOp, upsertUser, users } from '@nrvo/host';
-import type { Actor, Db, Surface } from '@nrvo/kernel';
+import { type Actor, type Db, type Surface, toRpcError } from '@nrvo/kernel';
 import { count } from 'drizzle-orm';
 import entities from '../../../../services/analysis/contract-fixtures/entities.json' with {
   type: 'json',
@@ -59,13 +59,14 @@ export const call = (
   // biome-ignore lint/suspicious/noExplicitAny: test helper over every op's output
 ): Promise<any> => routeOp(routerEnv(env), op, input, actor, surface);
 
+/** The error an op call answers, as the RPC and MCP routes send it (toRpcError). */
 export const errorOf = (p: Promise<unknown>) =>
   p.then(
     () => ({ code: 'ok', message: '' }),
-    (e: { code?: string; message?: string }) => ({
-      code: e.code ?? String(e),
-      message: e.message ?? '',
-    }),
+    (e: unknown) => {
+      const { code, message } = toRpcError(e);
+      return { code, message };
+    },
   );
 
 export const codeOf = (p: Promise<unknown>) => errorOf(p).then((e) => e.code);

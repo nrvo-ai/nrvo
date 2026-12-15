@@ -8,6 +8,7 @@ import {
   changes,
   conflict,
   defineOp,
+  forbidden,
   homeOfId,
   notFound,
   type ObjectRef,
@@ -18,6 +19,9 @@ import { alias } from 'drizzle-orm/sqlite-core';
 import { currentObject } from '../objects/current.ts';
 import { accountObject } from '../objects/stubs.ts';
 import { preparing, requireDesk } from '../scopes.ts';
+
+/** What an agent hears when it tries to undo what a person did. */
+const PERSON_MADE = 'A person made this change; only a person can undo it (in the web app).';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -79,7 +83,7 @@ defineOp({
 defineOp({
   name: 'changes.revert',
   description:
-    "Undo one change on a desk (changeId from changes_list): restores what it changed (a created item is removed, a deleted one comes back, an update is put back). Only the latest change of an item can be undone (conflict otherwise: undo the newer one first). The undo is itself a change, so undoing it redoes the original. Returns the undo's changeId.",
+    "Undo one change on a desk (changeId from changes_list): restores what it changed (a created item is removed, a deleted one comes back, an update is put back). Only the latest change of an item can be undone (conflict otherwise: undo the newer one first). Agents can undo only changes agents made (via mcp); a person's change is forbidden here and is undone by a person. The undo is itself a change, so undoing it redoes the original. Returns the undo's changeId.",
   kind: 'write',
   surfaces: ['web', 'mcp'],
   home: ({ changeId }) => deskOfId(changeId, 'Change'),
@@ -87,6 +91,7 @@ defineOp({
     const [c] = await ctx.db.select().from(changes).where(eq(changes.id, input.changeId));
     if (!c?.teamId) throw notFound('Change');
     await requireDesk(ctx, c.teamId, 'write');
+    if (ctx.actor.via === 'mcp' && c.via !== 'mcp') throw forbidden(PERSON_MADE);
     if (c.revertedAt) throw conflict('This change was already undone.');
     const [latest] = await ctx.db
       .select({ id: changes.id })
@@ -110,7 +115,7 @@ defineOp({
 defineOp({
   name: 'changes.revertGroup',
   description:
-    'Undo every change one tool call made on a desk, in one step (groupId from changes_list). All or nothing: if an item in the group was changed again later by another call, nothing is undone and it fails with conflict (undo the newer change first; later changes already undone do not count). Changes of the group already undone one by one are skipped. The undo is recorded as a new group (the returned groupId): undoing that group redoes the call. Returns how many changes were undone.',
+    'Undo every change one tool call made on a desk, in one step (groupId from changes_list). All or nothing: if an item in the group was changed again later by another call, nothing is undone and it fails with conflict (undo the newer change first; later changes already undone do not count). Agents can undo only groups agents made: a group with a change a person made is forbidden here. Changes of the group already undone one by one are skipped. The undo is recorded as a new group (the returned groupId): undoing that group redoes the call. Returns how many changes were undone.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
   home: ({ groupId }) => deskOfId(groupId, 'Change group'),
@@ -123,6 +128,8 @@ defineOp({
     const deskId = entries[0]?.teamId;
     if (!deskId) throw notFound('Change group');
     await requireDesk(ctx, deskId, 'write');
+    if (ctx.actor.via === 'mcp' && entries.some((c) => c.via !== 'mcp'))
+      throw forbidden(PERSON_MADE);
     const pending = entries.filter((c) => !c.revertedAt);
     if (!pending.length) throw conflict('This group was already undone.');
 

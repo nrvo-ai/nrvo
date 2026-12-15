@@ -15,7 +15,7 @@ import {
   unavailable,
 } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
-import { analysisService, isWireId } from '../analysis/client.ts';
+import { AnalysisServiceError, analysisService, isWireId } from '../analysis/client.ts';
 import type { EntityHit } from '../analysis/contract.ts';
 import type { ChangeEntity, ExposureOut, NoteOut } from '../kernel.ts';
 import { currentObject } from '../objects/current.ts';
@@ -46,39 +46,43 @@ const describeHit = (h: EntityHit) => {
 async function checkEntities(ids: string[]): Promise<Map<string, EntityHit>> {
   const service = analysisService(currentObject().env);
   const wanted = [...new Set(ids)];
-  try {
-    // One id per lookup: the service leaves unknown ids out and answers an alias with its live
-    // id, so only a single-id answer says which id it was for.
-    const found = await Promise.all(
-      wanted.map(async (id) =>
-        isWireId(id) ? ((await service.entities({ ids: [id] }))[0] ?? null) : null,
-      ),
-    );
-    const hits = new Map<string, EntityHit>();
-    const unknown: string[] = [];
-    for (const [i, id] of wanted.entries()) {
-      const hit = found[i];
-      if (hit) hits.set(id, hit);
-      else unknown.push(id);
+  // Only the service failing is unavailable; any other error is a bug and propagates as one.
+  const ask = async <T>(call: () => Promise<T>): Promise<T> => {
+    try {
+      return await call();
+    } catch (e) {
+      if (!(e instanceof AnalysisServiceError)) throw e;
+      throw unavailable(
+        `The analysis service could not check the entity ids, so nothing was written: ${e.message}`,
+      );
     }
-    if (!unknown.length) return hits;
-    const problems = await Promise.all(
-      unknown.map(async (id) => {
-        const near = await service.entities({ q: id, limit: 3 });
-        return near.length
-          ? `Unknown entity id ${id}; did you mean ${near.map(describeHit).join(', ')}?`
-          : `Unknown entity id ${id}; no entity's ticker or name matches it.`;
-      }),
-    );
-    throw badRequest(
-      `${problems.join(' ')} Entity ids are the analysis service's own (e_…), never tickers.`,
-    );
-  } catch (e) {
-    if ((e as { code?: string }).code === 'bad_request') throw e;
-    throw unavailable(
-      `The analysis service could not check the entity ids, so nothing was written: ${(e as Error).message}`,
-    );
+  };
+  // One id per lookup: the service leaves unknown ids out and answers an alias with its live id,
+  // so only a single-id answer says which id it was for.
+  const found = await Promise.all(
+    wanted.map(async (id) =>
+      isWireId(id) ? ((await ask(() => service.entities({ ids: [id] })))[0] ?? null) : null,
+    ),
+  );
+  const hits = new Map<string, EntityHit>();
+  const unknown: string[] = [];
+  for (const [i, id] of wanted.entries()) {
+    const hit = found[i];
+    if (hit) hits.set(id, hit);
+    else unknown.push(id);
   }
+  if (!unknown.length) return hits;
+  const problems = await Promise.all(
+    unknown.map(async (id) => {
+      const near = await ask(() => service.entities({ q: id, limit: 3 }));
+      return near.length
+        ? `Unknown entity id ${id}; did you mean ${near.map(describeHit).join(', ')}?`
+        : `Unknown entity id ${id}; no entity's ticker or name matches it.`;
+    }),
+  );
+  throw badRequest(
+    `${problems.join(' ')} Entity ids are the analysis service's own (e_…), never tickers.`,
+  );
 }
 
 const exposureOut = (deskId: string, r: ExposureRow): ExposureOut => ({

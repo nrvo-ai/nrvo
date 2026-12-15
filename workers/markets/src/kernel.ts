@@ -4,6 +4,7 @@
 import { type TokenInfo, tokenOpInputs } from '@nrvo/host';
 import { registerChangeEntity, scopeTopic, useOpInputs } from '@nrvo/kernel';
 import { z } from 'zod';
+import { Day } from './analysis/contract.ts';
 import {
   type Citation,
   EXPOSURE_EFFECTS,
@@ -26,11 +27,6 @@ const itemId = z.string().min(1).max(128);
  * ticker, is refused with the closest matches), so any text is accepted here.
  */
 const entityId = z.string().trim().min(1).max(64);
-const day = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'YYYY-MM-DD')
-  .refine((d) => new Date(`${d}T00:00:00.000Z`).toISOString().startsWith(d), 'Not a real date.');
-
 const citation: z.ZodType<Citation> = z.union([
   z.strictObject({
     accession: z
@@ -59,7 +55,7 @@ export const marketOpInputs = {
     kind: z.enum(EXPOSURE_KINDS),
     effect: z.enum(EXPOSURE_EFFECTS),
     strength: z.number().min(0).max(1),
-    citationDate: day.nullable().optional(),
+    citationDate: Day.nullable().optional(),
     citations: z.array(citation).max(20),
     note: z.string().max(4000).optional(),
   }),

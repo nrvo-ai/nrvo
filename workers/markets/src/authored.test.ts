@@ -2,7 +2,7 @@
 // contract fixtures' entities), notes, undo, and access.
 
 import { changes } from '@nrvo/kernel';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnalysisServiceError, setAnalysisServiceForTests } from './analysis/client.ts';
 import { exposures, notes } from './schema/desk.ts';
 import {
@@ -117,6 +117,31 @@ describe('exposures', () => {
     expect(await inDesk(deskId, (db) => db.select().from(changes))).toEqual([]);
   });
 
+  it('an impossible citationDate is bad_request', async () => {
+    const me = await signUp('ida@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    for (const citationDate of ['2026-13-45', '2026-02-30'])
+      expect(
+        await codeOf(call(me, 'exposures.upsert', exposure(deskId, { citationDate }), 'mcp')),
+      ).toBe('bad_request');
+  });
+
+  it('a bug in checking entity ids is not reported as the service unavailable', async () => {
+    // The object logs the unexpected error (toRpcError); keep the test output clean.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    setAnalysisServiceForTests({
+      ...fixtureAnalysis(),
+      entities: async () => {
+        throw new TypeError('a bug');
+      },
+    });
+    const me = await signUp('jay@markets.test');
+    const deskId = await personalDesk(me);
+    expect(await codeOf(call(me, 'exposures.upsert', exposure(deskId)))).toBe('internal');
+    expect(String(logged.mock.calls[0]?.[0])).toContain('a bug');
+    logged.mockRestore();
+  });
+
   it('exposures.delete with undo, and changes.revertGroup', async () => {
     const me = await signUp('eve@markets.test');
     const deskId = await personalDesk(me);
@@ -176,6 +201,47 @@ describe('notes', () => {
     await call(me, 'changes.revert', { changeId: upd.id }, 'mcp');
     const [row] = await inDesk(deskId, (db) => db.select().from(notes));
     expect(row).toMatchObject({ id: note.id, body: 'Rates fell.' });
+  });
+});
+
+describe('undo by agents', () => {
+  it("an agent undoes its own change but not a person's", async () => {
+    const person = await signUp('kim@markets.test');
+    const agent = { ...person, via: 'mcp' as const, clientName: 'Test Agent' };
+    const deskId = await personalDesk(person);
+    await call(person, 'exposures.upsert', exposure(deskId));
+    const [byPerson] = await call(agent, 'changes.list', { deskId }, 'mcp');
+    expect(await codeOf(call(agent, 'changes.revert', { changeId: byPerson.id }, 'mcp'))).toBe(
+      'forbidden',
+    );
+    expect(
+      await codeOf(call(agent, 'changes.revertGroup', { groupId: byPerson.groupId }, 'mcp')),
+    ).toBe('forbidden');
+    expect(await inDesk(deskId, (db) => db.select().from(exposures))).toHaveLength(1);
+
+    const own = await call(
+      agent,
+      'exposures.upsert',
+      exposure(deskId, { fromId: ZIM, toId: WMT }),
+      'mcp',
+    );
+    const [byAgent] = await call(agent, 'changes.list', { deskId }, 'mcp');
+    expect(byAgent.entityId).toBe(own.id);
+    await call(agent, 'changes.revert', { changeId: byAgent.id }, 'mcp');
+    const second = await call(
+      agent,
+      'exposures.upsert',
+      exposure(deskId, { fromId: ZIM, toId: WMT }),
+      'mcp',
+    );
+    const [again] = await call(agent, 'changes.list', { deskId }, 'mcp');
+    expect(again.entityId).toBe(second.id);
+    expect(
+      (await call(agent, 'changes.revertGroup', { groupId: again.groupId }, 'mcp')).reverted,
+    ).toBe(1);
+    // The person's exposure is the one left.
+    const rows = await inDesk(deskId, (db) => db.select().from(exposures));
+    expect(rows.map((r) => r.fromId)).toEqual([PPI]);
   });
 });
 
