@@ -61,5 +61,6 @@ browser / agent ──► Worker (router: auth, OAuth, MCP, /api/rpc, assets)
   index through the outbox (`wiki.team`, idempotent; `graph.resend` rebuilds it).
 - **Moving a page** between a space and the team wiki gives it a new id in its destination (the
   one op whose description differs from Postgres Study's). The source soft-deletes it and sends
-  `wiki.moveIn` through its outbox; undo is the source's (`wiki.moveUndo` removes the copy unless
-  it was edited since).
+  `wiki.moveIn` through its outbox. Undo is the source space's (`wiki.moveUndo` removes the copy
+  unless it was edited since); a move out of the team wiki is undone from the destination
+  space's change log (`wiki.moveBack` brings the team page back).

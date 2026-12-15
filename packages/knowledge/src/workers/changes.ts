@@ -4,7 +4,8 @@
 // brings the team index in step (through the outbox, like every space write). Gate results and
 // approvals (Study) are plain rows; an agent may not undo an approval.
 
-import { type ChangeEntityDef, type Ctx, forbidden } from '@nrvo/kernel';
+import { type ChangeEntityDef, type Ctx, changes, conflict, forbidden } from '@nrvo/kernel';
+import { and, eq, isNull } from 'drizzle-orm';
 import { knowledgeWorkerHost } from './config.ts';
 import { moveChangeEntities } from './move.ts';
 import { wikiApprovals, wikiGateResults, wikiPages } from './schema.ts';
@@ -23,6 +24,26 @@ export async function syncToTeam(
 const wikiPage: ChangeEntityDef = {
   table: wikiPages,
   softDelete: true,
+  // A page moved to another wiki (wiki_move, not undone) lives on there under a new id: its
+  // earlier entries here would bring back a second copy.
+  async beforeRevert(ctx, c) {
+    const [moved] = await ctx.db
+      .select({ id: changes.id })
+      .from(changes)
+      .where(
+        and(
+          eq(changes.entity, 'wiki_move' as never),
+          eq(changes.entityId, c.entityId),
+          eq(changes.kind, 'delete'),
+          isNull(changes.revertedAt),
+        ),
+      )
+      .limit(1);
+    if (moved)
+      throw conflict(
+        'This page was moved to another wiki since; undo the move first (it is in this change log).',
+      );
+  },
   reindex: (db, row) =>
     indexWikiLinks(db, row.id as string, row.bodyMd as string, row.sessionId as string | null),
   afterRevert: async (ctx, c) => {

@@ -35,6 +35,8 @@ export const knowledgeInternalOpInputs = {
       moverVia: z.string().optional(),
     })
     .loose(),
+  /** A team page's move into a space undone in that space: bring the team page back. */
+  'wiki.moveBack': z.object({ teamId: Id, pageId: Id, toLabel: z.string() }),
   /** A move undone at its source: remove the copy unless edited since (the source's outbox). */
   'wiki.moveUndo': z.object({
     showId: Id.optional(),
@@ -52,4 +54,5 @@ export interface KnowledgeInternalOpOutputs {
   'wiki.moveCheck': MoveCheck;
   'wiki.moveIn': { created: boolean };
   'wiki.moveUndo': { removed: boolean };
+  'wiki.moveBack': { restored: boolean };
 }

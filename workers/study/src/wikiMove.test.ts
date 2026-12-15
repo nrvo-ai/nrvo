@@ -148,14 +148,16 @@ describe('wiki.move', () => {
     expect(await call(c.ana, 'wiki.get', { pageId: moved.id })).toMatchObject({ revision: 3 });
   });
 
-  it('undo from the destination is conflict naming the source', async () => {
+  it('undo from the destination of a team page edited since its move is conflict; nothing changes', async () => {
     const c = await cast();
     const page = await save(c, { teamId: c.teamId }, 'Shared', 'Team body.');
-    await call(c.ana, 'wiki.move', { pageId: page.id, spaceId: c.a });
+    const moved = await call(c.ana, 'wiki.move', { pageId: page.id, spaceId: c.a });
+    await call(c.ana, 'wiki.patch', { pageId: moved.id, append: 'Written in space A.' });
     const entry = (await logOf(c, c.a)).find((x) => x.entity === 'wiki_move_in')!;
     const err = await call(c.ana, 'changes.revert', { changeId: entry.id }).catch((e) => e);
     expect(err.code).toBe('conflict');
-    expect(err.message).toContain('the team wiki');
+    expect(await call(c.ana, 'wiki.get', { pageId: moved.id })).toMatchObject({ revision: 3 });
+    expect(await codeOf(call(c.ana, 'wiki.get', { pageId: page.id }))).toBe('not_found');
   });
 
   it('a page with document citations moves to the team wiki, where they lint as team_page (as on Postgres)', async () => {
@@ -192,4 +194,51 @@ describe('wiki.move', () => {
     expect(list.pages.map((p: { id: string }) => p.id)).toEqual([moved.id]);
     void spaceObject;
   });
+
+  it('a move from the team wiki into a space is undone from that space: the team page comes back', async () => {
+    const c = await cast();
+    const page = await save(c, { teamId: c.teamId }, 'Shared', 'Team body.');
+    const moved = await call(c.ana, 'wiki.move', { pageId: page.id, spaceId: c.a });
+    const entry = (await logOf(c, c.a)).find((x) => x.entity === 'wiki_move_in')!;
+    await call(c.ana, 'changes.revert', { changeId: entry.id });
+    expect(await codeOf(call(c.ana, 'wiki.get', { pageId: moved.id }))).toBe('not_found');
+    expect(await call(c.ana, 'wiki.get', { pageId: page.id })).toMatchObject({
+      teamId: c.teamId,
+      title: 'Shared',
+      bodyMd: 'Team body.',
+    });
+  });
+
+  it('a moved page’s older entries in the source cannot be undone (no resurrected duplicate)', async () => {
+    const c = await cast();
+    const page = await save(c, { spaceId: c.a }, 'Kafka', 'A log.');
+    await call(c.ana, 'wiki.move', { pageId: page.id, teamId: c.teamId });
+    const created = (await logOf(c, c.a)).find(
+      (x) => x.entity === 'wiki_page' && x.entityId === page.id,
+    )!;
+    expect(await codeOf(call(c.ana, 'changes.revert', { changeId: created.id }))).toBe('conflict');
+  });
+
+  it('moves a long non-Latin page with its history (the message stays under the 2 MB value limit)', async () => {
+    const c = await cast();
+    const body = (n: number) => `${'知識の庫'.repeat(22_000)} ${n}`;
+    const page = await save(c, { spaceId: c.a }, 'Long', body(0));
+    for (let n = 1; n < 10; n++)
+      await call(c.ana, 'wiki.upsert', {
+        pageId: page.id,
+        spaceId: c.a,
+        kind: 'concept',
+        title: 'Long',
+        bodyMd: body(n),
+      });
+    const moved = await call(c.ana, 'wiki.move', {
+      pageId: page.id,
+      teamId: c.teamId,
+      compact: true,
+    });
+    expect(moved.revision).toBe(11);
+    const revs = await call(c.ana, 'wiki.revisions', { pageId: moved.id });
+    expect(revs[0].revision).toBe(11);
+    expect(revs.length).toBeGreaterThan(1);
+  }, 60_000);
 });

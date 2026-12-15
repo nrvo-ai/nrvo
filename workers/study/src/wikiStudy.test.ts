@@ -6,7 +6,6 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { teamMembers, teams } from '@nrvo/host';
 import type { Actor } from '@nrvo/kernel';
-import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { jobs } from './schema/space.ts';
 import {

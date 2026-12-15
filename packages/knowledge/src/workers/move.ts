@@ -50,8 +50,13 @@ async function syncToTeam(ctx: Ctx, page: { id: string; showId: string | null })
   await knowledgeWorkerHost().sendToTeam(ctx, await pageMessage(ctx.db, page.showId, page.id));
 }
 
-/** The JSON characters of revisions a move carries at most (an outbox payload is ≤ 2 MB). */
-const MOVE_REVISION_CHARS = 1_000_000;
+/**
+ * The UTF-8 bytes of body and revisions a move carries at most: an outbox payload is one SQLite
+ * value (2 MB at most, in bytes; CJK text is 3 bytes a character).
+ */
+const MOVE_BYTES = 1_500_000;
+const utf8 = new TextEncoder();
+const bytesOf = (v: unknown) => utf8.encode(JSON.stringify(v)).length;
 
 /** What the destination answers wiki.moveCheck. */
 export interface MoveCheck {
@@ -87,6 +92,9 @@ export interface MoveIn {
   };
   revisions: MovedRevision[];
   fromLabel: string;
+  /** The page's id in its source; a move from the team wiki is undone at its destination. */
+  sourceId?: string;
+  fromTeam?: boolean;
   moverId: string;
   moverVia?: string;
 }
@@ -180,15 +188,15 @@ export function registerMoveOps(): void {
       await syncToTeam(ctx, row);
       // Newest revisions first, as many as fit one message; older ones stay with the source.
       const history: MovedRevision[] = [];
-      let chars = row.bodyMd.length;
+      let bytes = bytesOf(row.bodyMd) + bytesOf(row.aliases) + bytesOf(row.title);
       for (const r of await ctx.db
         .select()
         .from(revisions)
         .where(eq(revisions.pageId, row.id))
         .orderBy(desc(revisions.revision))) {
         const one = { ...r, at: r.at.toISOString() } as unknown as MovedRevision;
-        chars += JSON.stringify(one).length;
-        if (chars > MOVE_REVISION_CHARS) break;
+        bytes += bytesOf(one);
+        if (bytes > MOVE_BYTES) break;
         history.push(one);
       }
       const message: MoveIn = {
@@ -205,6 +213,8 @@ export function registerMoveOps(): void {
         },
         revisions: history,
         fromLabel,
+        sourceId: row.id,
+        fromTeam: !row.showId,
         moverId: ctx.actor.user.id,
         moverVia: ctx.actor.via,
       };
@@ -335,11 +345,51 @@ export function registerMoveOps(): void {
         summary: `Moved wiki page “${row.title}” here from ${m.fromLabel}`,
         showId: row.showId,
         teamId: row.teamId,
-        after: { ...(snapshot(row) as object), fromLabel: m.fromLabel },
+        after: {
+          ...(snapshot(row) as object),
+          fromLabel: m.fromLabel,
+          sourceId: m.sourceId ?? null,
+          fromTeam: m.fromTeam ?? false,
+        },
       });
       await indexWikiLinks(ctx.db, row.id, row.bodyMd, null);
       await syncToTeam(ctx, row);
       return { created: true };
+    },
+  });
+
+  defineOp({
+    name: 'wiki.moveBack',
+    description:
+      'Bring back a team page whose move into a space was undone in that space (the space’s outbox). Idempotent.',
+    kind: 'write',
+    surfaces: ['internal'],
+    home: (input) => layerHome(input),
+    async run(ctx, input) {
+      const { pageId, toLabel } = input;
+      const layer = await systemLayer(ctx, input);
+      const [row] = await ctx.db.select().from(pages).where(eq(pages.id, pageId));
+      if (!row?.deletedAt) return { restored: false };
+      // Taken since the move: the page comes back under a marked title.
+      let title = row.title;
+      for (let n = 1; await findByTitle(ctx.db, layer, title); n++)
+        title = `${row.title} (moved back${n > 1 ? ` ${n}` : ''})`;
+      const [back] = (await ctx.db
+        .update(pages)
+        .set({ deletedAt: null, title, titleNorm: normTitle(title) })
+        .where(eq(pages.id, row.id))
+        .returning()) as [PageRow];
+      await ctx.record({
+        entity: 'wiki_move',
+        entityId: row.id,
+        kind: 'create',
+        summary: `Moved wiki page “${back.title}” back from ${toLabel}`,
+        showId: back.showId,
+        teamId: back.teamId,
+        after: snapshot(back),
+      });
+      await indexWikiLinks(ctx.db, back.id, back.bodyMd, null);
+      return { restored: true };
     },
   });
 
@@ -417,13 +467,46 @@ const wikiMove: ChangeEntityDef = {
   },
 };
 
-/** The destination's side of a move: undone only from the source's change log. */
+interface MovedIn {
+  fromLabel?: string;
+  sourceId?: string | null;
+  fromTeam?: boolean;
+  revision?: number;
+}
+
+/**
+ * The destination's side of a move. A move from a space is undone from that space's change log;
+ * a move from the team wiki (whose change log no op lists) is undone here: the copy goes, unless
+ * edited or moved on since, and the team object brings its page back (wiki.moveBack).
+ */
 const wikiMoveIn: ChangeEntityDef = {
   table: pages,
   softDelete: true,
-  async beforeRevert(_ctx, c) {
-    const label = ((c.after ?? c.before) as { fromLabel?: string } | null)?.fromLabel;
-    throw conflict(`Undo this move from the change log of ${label ?? 'the wiki it came from'}.`);
+  async beforeRevert(ctx, c) {
+    const info = (c.after ?? c.before) as MovedIn | null;
+    if (c.revertOf) throw conflict('To move the page again, use wiki_move.');
+    if (c.kind !== 'create' || !info?.fromTeam || !info.sourceId)
+      throw conflict(
+        `Undo this move from the change log of ${info?.fromLabel ?? 'the wiki it came from'}.`,
+      );
+    const [row] = await ctx.db.select().from(pages).where(eq(pages.id, c.entityId));
+    if (!row || row.deletedAt)
+      throw conflict('The page is no longer in this wiki; this move can no longer be undone.');
+    if (row.revision !== info.revision)
+      throw conflict(
+        'The page was edited since it moved here; move it back with wiki_move instead (nothing was changed).',
+      );
+  },
+  async afterRevert(ctx, c) {
+    const info = c.after as MovedIn;
+    if (c.showId) await syncToTeam(ctx, { id: c.entityId, showId: c.showId });
+    const teamId = c.teamId ?? (await knowledgeWorkerHost().teamOf(ctx));
+    const here: Layer = { showId: c.showId, teamId };
+    await knowledgeWorkerHost().sendWiki(ctx, layerRef({ showId: null, teamId }), 'wiki.moveBack', {
+      teamId,
+      pageId: info.sourceId,
+      toLabel: await wikiLabel(ctx, here),
+    });
   },
 };
 

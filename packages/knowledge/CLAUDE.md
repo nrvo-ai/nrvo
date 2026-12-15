@@ -107,7 +107,9 @@ pure file first.
 - **`wiki.move`** (`move.ts`): the moved page gets a new id in its destination (the one catalog
   difference from Postgres). `prepare` asks the destination (`wiki.moveCheck`, host
   `wikiSystem`); `run` soft-deletes the page and sends `wiki.moveIn` (host `sendWiki`, the
-  outbox). Undo is the source's change entry (`wiki_move`), which sends `wiki.moveUndo`.
+  outbox). Undo is the source's change entry (`wiki_move`), which sends `wiki.moveUndo`; a move
+  out of the team wiki (whose change log no op lists) is undone from the destination space's
+  entry (`wiki_move_in`), which sends `wiki.moveBack`. A copy edited since is never removed.
 - **Search** (`search.ts`, `wikiSearch.ts`): FTS5 tables over pages, sections and claims
   (`fts.sql`, `sectionsFts.sql`, `claimsFts.sql`, copied into the app's custom migrations);
   `indexWikiLinks` keeps the sections table. By words only until `services/embed` (byMeaning
