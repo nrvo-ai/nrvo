@@ -377,6 +377,10 @@ can't be improved by rewriting history.
    bars, corporate actions, SIC history, Fama–French mapping, N-PORT holdings, driver vintages;
    rollups; the point-in-time analysis (factor-adjusted co-movement and communities, event-study
    reactions and propagation, patterns, seasonality, baskets, flags) and month-end snapshots.
+   Built as four features, one after the other: (1) ingest core: the archive in use, known time, listings,
+   bars with corporate actions, rollups, GSCPI, coverage; (2) reference data: SEC, FRED/ALFRED, SIC,
+   Fama–French, N-PORT; (3) returns analysis; (4) event analysis. Shipping rates come as free proxies (GSCPI
+   and the BDRY ETF), not container spot rates. The nightly starts from each desk's alarm, not a cron trigger.
 3. **5a — the backtest harness:** strategy versions as code, the decision clock, fills and costs,
    windows and their train/validation/holdout split, the clean pool, scores and baselines, the
    registry and promotion rule, and **live baseline windows started as soon as this ships**, so
