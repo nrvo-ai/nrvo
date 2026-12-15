@@ -42,6 +42,20 @@ CREATE TABLE IF NOT EXISTS aliases (
     new_id VARCHAR NOT NULL,
     "at" TIMESTAMP NOT NULL
 );
+CREATE SEQUENCE IF NOT EXISTS runs_seq;
+CREATE TABLE IF NOT EXISTS runs (
+    n BIGINT NOT NULL DEFAULT nextval('runs_seq'),
+    run_id VARCHAR PRIMARY KEY,
+    key VARCHAR NOT NULL UNIQUE,
+    scope VARCHAR NOT NULL,
+    base_run_id VARCHAR,
+    snapshot_seq BIGINT NOT NULL,
+    status VARCHAR NOT NULL,
+    started_at VARCHAR NOT NULL,
+    finished_at VARCHAR,
+    error VARCHAR,
+    orphans JSON NOT NULL DEFAULT '[]'
+);
 """
 
 # Value of each attr valid on :day ($1): the latest valid_from, then the latest known_at.
@@ -85,6 +99,11 @@ class Catalog:
     def cursor(self) -> duckdb.DuckDBPyConnection:
         """A cursor on the open connection, for reads and for later tables (never reattach the file)."""
         return self._con.cursor()
+
+    @property
+    def lock(self) -> threading.Lock:
+        """The write lock: hold it for multi-statement writes and for ATTACH/DETACH on the connection."""
+        return self._lock
 
     def close(self) -> None:
         self._con.close()
@@ -161,8 +180,10 @@ class Catalog:
         if not q:
             return []
         like = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        rows = self.cursor().execute(
-            f"""
+        rows = (
+            self.cursor()
+            .execute(
+                f"""
             WITH v AS ({_VALID}),
             t AS (SELECT entity_id, value FROM v WHERE attr = 'ticker'),
             n AS (SELECT entity_id, value FROM v WHERE attr = 'name')
@@ -179,14 +200,18 @@ class Catalog:
             ORDER BY score DESC, name, id
             LIMIT $4
             """,
-            [day, q, like, limit],
-        ).fetchall()
+                [day, q, like, limit],
+            )
+            .fetchall()
+        )
         return [EntityHit(*r) for r in rows]
 
     def listed_as_of(self, day: date) -> list[str]:
         """Entities with a ``listed`` date <= day and no ``delisted`` date <= day (dates are attr values)."""
-        rows = self.cursor().execute(
-            """
+        rows = (
+            self.cursor()
+            .execute(
+                """
             SELECT entity_id FROM entity_attrs
             WHERE attr IN ('listed', 'delisted')
             GROUP BY entity_id
@@ -195,6 +220,8 @@ class Catalog:
                     OR $1 < min(CASE WHEN attr = 'delisted' THEN CAST(value AS DATE) END))
             ORDER BY entity_id
             """,
-            [day],
-        ).fetchall()
+                [day],
+            )
+            .fetchall()
+        )
         return [r[0] for r in rows]

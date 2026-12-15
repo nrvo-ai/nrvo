@@ -1,0 +1,78 @@
+{
+  "key": "fixture-run-1",
+  "scope": "full",
+  "baseRunId": null,
+  "snapshot": {
+    "seq": 7,
+    "at": "2026-12-15T22:00:00.000Z",
+    "exposures": [
+      {
+        "id": "x_zim_wmt",
+        "fromId": "e_fixture_zim",
+        "toId": "e_fixture_wmt",
+        "kind": "supplier",
+        "effect": "negative",
+        "strength": 0.6,
+        "citationDate": "2026-11-30",
+        "knownAt": "2026-12-01T09:00:00.000Z"
+      },
+      {
+        "id": "x_ppi_zim",
+        "fromId": "e_fixture_freight_ppi",
+        "toId": "e_fixture_zim",
+        "kind": "input_cost",
+        "effect": "positive",
+        "strength": 0.8,
+        "citationDate": null,
+        "knownAt": "2026-12-02T09:00:00.000Z"
+      },
+      {
+        "id": "x_meta_unknown",
+        "fromId": "e_fixture_meta",
+        "toId": "e_fixture_unknown",
+        "kind": "competitor",
+        "effect": "unknown",
+        "strength": 0.3,
+        "citationDate": null,
+        "knownAt": "2026-12-03T09:00:00.000Z"
+      }
+    ],
+    "labels": [
+      {
+        "id": "l_shipping",
+        "name": "Shipping",
+        "level": 0,
+        "specialist": "shipping",
+        "weighting": "equal",
+        "knownAt": "2026-12-01T09:00:00.000Z"
+      },
+      {
+        "id": "l_transport",
+        "name": "Transport",
+        "level": 1,
+        "specialist": "transport",
+        "weighting": "equal",
+        "knownAt": "2026-12-01T09:00:00.000Z"
+      }
+    ],
+    "memberships": [
+      {
+        "labelId": "l_shipping",
+        "memberKind": "asset",
+        "memberId": "e_fixture_zim",
+        "since": "2021-01-28",
+        "until": null,
+        "knownAt": "2026-12-01T09:00:00.000Z"
+      },
+      {
+        "labelId": "l_transport",
+        "memberKind": "label",
+        "memberId": "l_shipping",
+        "since": null,
+        "until": null,
+        "knownAt": "2026-12-01T09:00:00.000Z"
+      }
+    ],
+    "referencedRunIds": []
+  }
+}

@@ -1,10 +1,16 @@
 """The FastAPI app: every route but /healthz sits behind the request signature."""
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .config import Settings
+from .contract import Run, RunRequest
+from .runs import RunManager
 from .sign import verify_request
+from .store.catalog import Catalog
 
 UNSIGNED_PATHS = {"/healthz"}
 
@@ -15,8 +21,25 @@ def error_response(status: int, code: str, message: str, permanent: bool) -> JSO
 
 
 def create_app(settings: Settings) -> FastAPI:
-    app = FastAPI(title="analysis", docs_url=None, redoc_url=None, openapi_url=None)
+    catalog = Catalog(settings.data_dir / "catalog.duckdb")
+    runs = RunManager(settings, catalog)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        runs.close()
+        catalog.close()
+
+    app = FastAPI(title="analysis", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = settings
+    app.state.catalog = catalog
+    app.state.runs = runs
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_: Request, exc: RequestValidationError):
+        first = exc.errors()[0]
+        where = ".".join(str(p) for p in first["loc"] if p != "body")
+        return error_response(422, "invalid_request", f"{where or 'body'}: {first['msg']}", True)
 
     @app.middleware("http")
     async def require_signature(request: Request, call_next):
@@ -32,6 +55,20 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/healthz")
     async def healthz():
         return {"ok": True}
+
+    def wire(run: Run) -> JSONResponse:
+        return JSONResponse(run.model_dump(mode="json", by_alias=True))
+
+    @app.post("/runs")
+    def start_run(req: RunRequest):
+        return wire(runs.start(req))
+
+    @app.get("/runs/{run_id}")
+    def get_run(run_id: str):
+        run = runs.get(run_id)
+        if run is None:
+            return error_response(404, "unknown_run", "No run with that id.", True)
+        return wire(run)
 
     return app
 

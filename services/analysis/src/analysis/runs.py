@@ -1,0 +1,267 @@
+"""Runs: one at a time on a background thread, each leaving an immutable file and a frozen catalog copy.
+
+Project 1's analysis is empty: a run writes ``run_info`` (and the snapshot) to ``runs/<id>.duckdb``,
+copies ``entities``, ``entity_attrs`` and ``aliases`` of the catalog to ``runs/<id>.cat.duckdb`` (reads attach
+both READ_ONLY), lists the snapshot's orphans (entity ids the catalog cannot resolve) and finishes ``done``.
+The ``runs`` table lives in ``catalog.duckdb``.
+"""
+
+import contextlib
+import itertools
+import json
+import logging
+import os
+import queue
+import secrets
+import threading
+from datetime import UTC, datetime
+
+import duckdb
+
+from .config import Settings
+from .contract import AuthoredSnapshot, Orphan, Run, RunRequest
+from .store.catalog import Catalog
+from .store.tables import REGISTRY, cat_file, create_tables, run_file, seal_run_file
+
+log = logging.getLogger("analysis.runs")
+
+_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
+_COLUMNS = "run_id, key, scope, base_run_id, snapshot_seq, status, started_at, finished_at, error, orphans"
+_CATALOG_TABLES = ("entities", "entity_attrs", "aliases")
+_snap_ids = itertools.count()
+
+
+class RunError(Exception):
+    """A run that fails for a reason of its request; the code becomes ``Run.error``."""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _row_to_run(r: tuple) -> Run:
+    return Run.model_validate(
+        {
+            "runId": r[0], "key": r[1], "scope": r[2], "baseRunId": r[3], "snapshotSeq": r[4], "status": r[5],
+            "startedAt": r[6], "finishedAt": r[7], "error": r[8], "orphans": json.loads(r[9]),
+        }
+    )  # fmt: skip
+
+
+def _unlink_run_files(settings: Settings, run_id: str) -> None:
+    for path in (run_file(settings.data_dir, run_id), cat_file(settings.data_dir, run_id)):
+        path.unlink(missing_ok=True)
+
+
+class RunManager:
+    def __init__(self, settings: Settings, catalog: Catalog):
+        self._settings = settings
+        self._catalog = catalog
+        self._queue: queue.Queue[tuple[str, RunRequest] | None] = queue.Queue()
+        self._pending = 0
+        self._idle = threading.Condition()
+        with catalog.lock:
+            catalog.cursor().execute(
+                "UPDATE runs SET status = 'failed', error = 'interrupted', finished_at = ? "
+                "WHERE status IN ('queued', 'running')",
+                [_now()],
+            )
+        self._thread = threading.Thread(target=self._work, name="analysis-runs", daemon=True)
+        self._thread.start()
+
+    # -- public ------------------------------------------------------------------------------
+
+    def start(self, req: RunRequest) -> Run:
+        """Insert the run as ``queued`` and enqueue it; the same ``key`` returns the existing run."""
+        with self._catalog.lock:
+            cur = self._catalog.cursor()
+            existing = cur.execute(f"SELECT {_COLUMNS} FROM runs WHERE key = ?", [req.key]).fetchone()
+            if existing:
+                return _row_to_run(existing)
+            run_id = "r_" + "".join(secrets.choice(_ALPHABET) for _ in range(16))
+            cur.execute(
+                "INSERT INTO runs (run_id, key, scope, base_run_id, snapshot_seq, status, started_at) "
+                "VALUES (?, ?, ?, ?, ?, 'queued', ?)",
+                [run_id, req.key, req.scope, req.base_run_id, req.snapshot.seq, _now()],
+            )
+            with self._idle:
+                self._pending += 1
+            self._queue.put((run_id, req))
+        return self.get(run_id)
+
+    def get(self, run_id: str) -> Run | None:
+        row = self._catalog.cursor().execute(f"SELECT {_COLUMNS} FROM runs WHERE run_id = ?", [run_id]).fetchone()
+        return _row_to_run(row) if row else None
+
+    def wait_idle(self, timeout: float) -> bool:
+        """Block until every started run has finished; False on timeout."""
+        with self._idle:
+            return self._idle.wait_for(lambda: self._pending == 0, timeout)
+
+    def close(self) -> None:
+        self._queue.put(None)
+        self._thread.join()
+
+    def prune(self, keep: int, referenced: set[str]) -> None:
+        """Delete finished runs, their files and rows, beyond the latest ``keep`` done full runs.
+
+        Never deleted: a run in ``referenced``, the base of a kept run, a run still queued or running.
+        An authored run stays while its base stays; a failed run stays while it is newer than the
+        oldest kept full run (its caller may not have read it yet).
+        """
+        with self._catalog.lock:
+            cur = self._catalog.cursor()
+            rows = cur.execute(
+                "SELECT run_id, scope, base_run_id, status, n FROM runs "
+                "WHERE status IN ('done', 'failed') ORDER BY n DESC"
+            ).fetchall()
+            fulls = [r for r in rows if r[1] == "full" and r[3] == "done"]
+            kept = {r[0] for r in fulls[:keep]} | referenced
+            oldest_kept_n = min((r[4] for r in fulls[:keep]), default=None)
+            changed = True
+            while changed:  # the base of a kept run is kept, and an authored run with a kept base is kept
+                changed = False
+                for rid, scope, base, status, _n in rows:
+                    if rid in kept and base and base not in kept:
+                        kept.add(base)
+                        changed = True
+                    elif rid not in kept and scope == "authored" and status == "done" and base in kept:
+                        kept.add(rid)
+                        changed = True
+            doomed = [
+                r[0]
+                for r in rows
+                if r[0] not in kept and (r[3] == "done" or (oldest_kept_n is not None and r[4] < oldest_kept_n))
+            ]
+            for rid in doomed:
+                cur.execute("DELETE FROM runs WHERE run_id = ?", [rid])
+                _unlink_run_files(self._settings, rid)
+
+    # -- worker ------------------------------------------------------------------------------
+
+    def _work(self) -> None:
+        while (item := self._queue.get()) is not None:
+            run_id, req = item
+            try:
+                self._execute(run_id, req)
+            except BaseException as exc:  # never let the worker die
+                code = exc.args[0] if isinstance(exc, RunError) else "internal_error"
+                if not isinstance(exc, RunError):
+                    log.exception("run %s failed", run_id)
+                self._fail(run_id, str(code))
+            finally:
+                with self._idle:
+                    self._pending -= 1
+                    self._idle.notify_all()
+
+    def _update(self, run_id: str, **cols: object) -> None:
+        sets = ", ".join(f"{c} = ?" for c in cols)
+        with self._catalog.lock:
+            self._catalog.cursor().execute(f"UPDATE runs SET {sets} WHERE run_id = ?", [*cols.values(), run_id])
+
+    def _fail(self, run_id: str, code: str) -> None:
+        with contextlib.suppress(Exception):
+            for path in (run_file(self._settings.data_dir, run_id), cat_file(self._settings.data_dir, run_id)):
+                if path.exists():
+                    os.chmod(path, 0o644)
+            _unlink_run_files(self._settings, run_id)
+        self._update(run_id, status="failed", error=code, finished_at=_now())
+
+    def _base_run(self, req: RunRequest) -> str | None:
+        if req.scope == "full":
+            return None
+        cur = self._catalog.cursor()
+        if req.base_run_id is not None:
+            row = cur.execute("SELECT 1 FROM runs WHERE run_id = ? AND status = 'done'", [req.base_run_id]).fetchone()
+            if not row:
+                raise RunError("unknown_base_run")
+            return req.base_run_id
+        row = cur.execute(
+            "SELECT run_id FROM runs WHERE scope = 'full' AND status = 'done' ORDER BY n DESC LIMIT 1"
+        ).fetchone()
+        if not row:
+            raise RunError("no_base_run")
+        return row[0]
+
+    def _execute(self, run_id: str, req: RunRequest) -> None:
+        self._update(run_id, status="running", started_at=_now())
+        base = self._base_run(req)
+        snap = req.snapshot
+        data_through = datetime.fromisoformat(snap.at).astimezone(UTC).date()
+        orphans = self._orphans(snap)
+
+        con = duckdb.connect(str(run_file(self._settings.data_dir, run_id)))
+        try:
+            create_tables(con, list(REGISTRY.values()))
+            con.execute(
+                "CREATE TABLE run_info (run_id VARCHAR, scope VARCHAR, base_run_id VARCHAR, "
+                "snapshot_seq BIGINT, data_through DATE)"
+            )
+            con.execute(
+                "INSERT INTO run_info VALUES (?, ?, ?, ?, ?)", [run_id, req.scope, base, snap.seq, data_through]
+            )
+            con.execute("CREATE TABLE snapshot (snapshot JSON)")
+            con.execute("INSERT INTO snapshot VALUES (?)", [snap.model_dump_json(by_alias=True)])
+        finally:
+            con.close()
+        seal_run_file(run_file(self._settings.data_dir, run_id))
+
+        self._freeze_catalog(run_id)
+        seal_run_file(cat_file(self._settings.data_dir, run_id))
+
+        self._update(
+            run_id,
+            status="done",
+            base_run_id=base,
+            orphans=json.dumps([o.model_dump(by_alias=True) for o in orphans]),
+            finished_at=_now(),
+        )
+        if req.scope == "full":
+            try:
+                self._prune_after_full_run()
+            except Exception:
+                log.exception("prune after run %s failed", run_id)
+
+    def _orphans(self, snap: AuthoredSnapshot) -> list[Orphan]:
+        found: list[Orphan] = []
+        for x in snap.exposures:
+            for entity_id in (x.from_id, x.to_id):
+                if self._catalog.resolve(entity_id) is None:
+                    found.append(Orphan(source="exposure", id=x.id, entity_id=entity_id))
+        for m in snap.memberships:
+            if m.member_kind == "asset" and self._catalog.resolve(m.member_id) is None:
+                found.append(Orphan(source="membership", id=m.label_id, entity_id=m.member_id))
+        return found
+
+    def _freeze_catalog(self, run_id: str) -> None:
+        """Copy the catalog tables through the catalog's own connection (it cannot be attached twice)."""
+        alias = f"snap_{next(_snap_ids)}"
+        path = cat_file(self._settings.data_dir, run_id)
+        with self._catalog.lock:
+            cur = self._catalog.cursor()
+            cur.execute(f"ATTACH '{path}' AS {alias}")
+            try:
+                for table in _CATALOG_TABLES:
+                    cur.execute(f"CREATE TABLE {alias}.{table} AS SELECT * FROM main.{table}")
+            finally:
+                cur.execute(f"DETACH {alias}")
+
+    def _prune_after_full_run(self) -> None:
+        keep = self._settings.run_retention
+        cur = self._catalog.cursor()
+        kept = [r[0] for r in cur.execute(
+            "SELECT run_id FROM runs WHERE scope = 'full' AND status = 'done' ORDER BY n DESC LIMIT ?", [keep]
+        ).fetchall()]  # fmt: skip
+        kept += [r[0] for r in cur.execute(
+            "SELECT run_id FROM runs WHERE scope = 'authored' AND status = 'done' AND base_run_id IN "
+            "(SELECT run_id FROM runs WHERE scope = 'full' AND status = 'done' ORDER BY n DESC LIMIT ?)", [keep]
+        ).fetchall()]  # fmt: skip
+        referenced: set[str] = set()
+        for rid in kept:
+            con = duckdb.connect(str(run_file(self._settings.data_dir, rid)), read_only=True)
+            try:
+                snapshot = json.loads(con.execute("SELECT snapshot FROM snapshot").fetchone()[0])
+            finally:
+                con.close()
+            referenced.update(snapshot["referencedRunIds"])
+        self.prune(keep, referenced)

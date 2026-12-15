@@ -86,6 +86,11 @@ def run_file(data_dir: str | Path, run_id: str) -> Path:
     return directory / f"{run_id}.duckdb"
 
 
+def cat_file(data_dir: str | Path, run_id: str) -> Path:
+    """``<data_dir>/runs/<run_id>.cat.duckdb``: the catalog as it was when the run executed."""
+    return run_file(data_dir, run_id).with_name(f"{run_id}.cat.duckdb")
+
+
 def seal_run_file(path: str | Path) -> None:
     """Mark a finished run file read-only. Close every connection to it first."""
     os.chmod(path, 0o444)
