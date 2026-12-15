@@ -1,5 +1,6 @@
 import json
-from datetime import UTC, date, datetime
+import struct
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -75,10 +76,52 @@ def test_reverse_split_and_small_prices():
     bars = [("2025-03-03", 5.0, 100), ("2025-03-04", 5.1234561, 70)]
     chart = parse_chart(answer(bars, [("2025-03-04", 1, 10)]), LATER)
     assert chart.bars.close == [0.5, 5.1235]
-    assert chart.bars.volume == [1000, 70]
+    assert abs(chart.bars.volume[0] - 1000) <= 5 and chart.bars.volume[1] == 70
     assert chart.bars.low == [0.495, round(5.1234561 * 0.99, 4)]
     tiny = parse_chart(answer([("2025-03-03", 0.12345678, 1)]), LATER)
     assert tiny.bars.close == [0.123457]
+
+
+def test_old_prices_and_dividends_are_what_was_traded():
+    """As the source gives them, adjusted and rounded to 6 decimals (and 32 bits), for 224 new shares per old one. An
+    old price of 29.6249, or a dividend of 0.120064, would tell that a split came later."""
+    traded = [28.75, 29.625, 30.875, 31.0, 28.8125, 35.0, 34.515625]
+    days = [f"1987-05-{d:02}" for d in range(4, 4 + len(traded))]
+    bars = [
+        (d, struct.unpack("f", struct.pack("f", round(c / 224, 6)))[0], 224) for d, c in zip(days, traded, strict=True)
+    ]
+    bars.append(("2020-08-31", 129.0399932861328, 1))
+    splits = [("1987-06-16", 2, 1), ("2000-06-21", 4, 1), ("2014-06-09", 7, 1), ("2020-08-31", 4, 1)]
+    paid = [(days[0], round(0.12 / 224, 6)), (days[1], round(0.3333 / 224, 6)), (days[2], round(1.5 / 224, 6))]
+    chart = parse_chart(answer(bars, splits, paid), LATER)
+    assert chart.bars.close[:-1] == traded and chart.bars.volume[:-1] == [1] * len(traded)
+    assert [d.amount for d in chart.dividends] == [0.12, 0.3333, 1.5]
+
+
+def test_volumes_do_not_show_a_later_reverse_split():
+    days = [str(date(2024, 1, 1) + timedelta(days=i)) for i in range(200)]
+    bars = [(d, 8.0, 1000 + 7 * i) for i, d in enumerate(days)]
+    read = [parse_chart(answer([*bars, ("2025-03-04", 8.0, 1)], [("2025-03-04", 1, 8)]), LATER) for _ in range(2)]
+    assert read[0] == read[1]
+    volumes = read[0].bars.volume[:-1]
+    assert {v % 8 for v in volumes} == set(range(8))
+    # Each is one that the source's number stands for.
+    assert all(abs(v - 8 * given) <= 4 for v, (_, _, given) in zip(volumes, bars, strict=True))
+
+
+def test_prices_that_cannot_be_are_left_out():
+    def parse(**values):
+        body = json.loads(answer([("2025-03-03", 10.0, 5), ("2025-03-04", 10.0, 5)]))
+        body["chart"]["result"][0]["indicators"]["quote"][0] |= {k: [v, 10.0] for k, v in values.items()}
+        bars = parse_chart(json.dumps(body).encode(), LATER).bars
+        return bars.open[0], bars.high[0], bars.low[0], bars.close[0]
+
+    assert parse(open=0, high=0, low=0) == (None, None, None, 10.0)
+    assert parse(low=-1) == (10.0, 10.1, None, 10.0)
+    assert parse(high=9.0) == (10.0, None, 9.9, 10.0)
+    assert parse(low=11.0) == (10.0, 10.1, None, 10.0)
+    assert parse(open=12.0) == (None, 10.1, 9.9, 10.0)
+    assert parse(open=10.0004, high=9.9996, low=10.0003) == (10.0004, 10.0004, 10.0, 10.0)
 
 
 def test_dividend_on_the_ex_date_of_a_split_is_per_new_share():

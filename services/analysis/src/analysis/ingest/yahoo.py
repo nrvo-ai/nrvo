@@ -4,11 +4,16 @@ The answer is adjusted for every split up to today: prices, volumes and dividend
 new split would silently change all history, and an old day would show a price nobody saw then. So the splits after
 each date, which the same answer lists, are taken out again here. That is only right when the source did apply them;
 where the bars say it did not, or cannot say, the answer is rejected rather than guessed.
+
+The source rounds what it has adjusted, and that rounding would tell of the later split: a close of 29.6249 where 29.625
+was traded, or volumes that are all multiples of 8. So a price or a dividend becomes the simplest number the answer can
+stand for, and a volume any of those it can stand for.
 """
 
 import json
 import math
 import re
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -29,6 +34,9 @@ _FULL_FROM = -2208988800  # 1900-01-01; Yahoo has nothing older
 # Splits at least this large move a close more than a normal day does, so the closes show whether they were applied.
 _CHECK_UP, _CHECK_DOWN = 1.5, 0.67
 
+_SOURCE_STEP = 0.6e-6  # half of the 6th decimal, to which the source rounds adjusted prices and dividends, and some
+_ROUNDING = 1e-4  # how far prices of one bar may be out of order by rounding
+
 _SYMBOL = re.compile(r"([A-Z]+)(?:([.$])([A-Z]?))?")
 _SUFFIXES = {"W": "WT", "U": "UN", "R": "RT"}
 
@@ -39,7 +47,8 @@ class NoData(Exception):
 
 @dataclass
 class Bars:
-    """Raw daily bars as equally long columns, by date. Only ``close`` is never null."""
+    """Raw daily bars as equally long columns, by date. Only ``close`` is never null. A price is above 0, and open and
+    close are between low and high where there are both."""
 
     date: list[date] = field(default_factory=list)
     open: list[float | None] = field(default_factory=list)
@@ -101,15 +110,6 @@ def chart_url(symbol: str, now: datetime, window: Window) -> str:
     return f"https://query1.finance.yahoo.com/v8/finance/chart/{path}?{period}&interval=1d&events=div,splits"
 
 
-def archive_bars(archive: Archive, answers: Sequence[tuple[str, str, Answer]], meta: dict | None = None) -> Item:
-    """Archive up to ``PACK`` answers, as received, in one pack: ``(symbol, entity id, answer)``, the symbol as in
-    the listings files."""
-    if not 1 <= len(answers) <= PACK:
-        raise ValueError(f"a pack holds 1 to {PACK} answers, not {len(answers)}")
-    at = max(a.fetched_at for _, _, a in answers)
-    members = [Member(f"{id}.json", a.body, a.url, a.fetched_at, symbol, id) for symbol, id, a in answers]
-    day, name = at.astimezone(UTC).date(), item_name(at, "bars.zip")
-    return archive.put_pack(SOURCE, day, name, members, kind=KIND, fetched_at=at, meta=meta)
 def is_wide(url: str | None) -> bool:
     """Whether the answer to ``url`` covers a year or more."""
     return bool(url) and ("range=1y" in url or "period1=" in url)
@@ -131,6 +131,15 @@ def _not_found(error: Any) -> bool:
     return isinstance(error, dict) and error.get("code") == "Not Found"
 
 
+def archive_bars(archive: Archive, answers: Sequence[tuple[str, str, Answer]], meta: dict | None = None) -> Item:
+    """Archive up to ``PACK`` answers, as received, in one pack: ``(symbol, entity id, answer)``, the symbol as in
+    the listings files."""
+    if not 1 <= len(answers) <= PACK:
+        raise ValueError(f"a pack holds 1 to {PACK} answers, not {len(answers)}")
+    at = max(a.fetched_at for _, _, a in answers)
+    members = [Member(f"{id}.json", a.body, a.url, a.fetched_at, symbol, id) for symbol, id, a in answers]
+    day, name = at.astimezone(UTC).date(), item_name(at, "bars.zip")
+    return archive.put_pack(SOURCE, day, name, members, kind=KIND, fetched_at=at, meta=meta)
 
 
 def parse_chart(body: bytes, fetched_at: datetime) -> Chart:
@@ -142,7 +151,7 @@ def parse_chart(body: bytes, fetched_at: datetime) -> Chart:
         raise BadAnswer("not a chart answer") from e
     if error:
         code = error.get("code") if isinstance(error, dict) else error
-        if code == "Not Found":
+        if _not_found(error):
             raise NoData(str(error.get("description") or code))
         raise BadAnswer(f"the source answered an error: {code}")
     try:
@@ -176,22 +185,27 @@ def _parse(result: dict[str, Any], fetched_at: datetime) -> Chart:
         rows.pop()
 
     bars = Bars()
-    for d, open_, high, low, close, volume in rows:
+    for d, *prices, volume in rows:
         f = _factor(splits, d)
+        open_, high, low, close = _in_order(*(_price(p, f) for p in prices))
+        if not close:
+            raise BadAnswer(f"a close of almost nothing on {d}")
         bars.date.append(d)
-        bars.open.append(_price(open_, f))
-        bars.high.append(_price(high, f))
-        bars.low.append(_price(low, f))
-        bars.close.append(_price(close, f))
-        bars.volume.append(None if volume is None else round(volume / f))
-    first = meta.get("firstTradeDate")
+        bars.open.append(open_)
+        bars.high.append(high)
+        bars.low.append(low)
+        bars.close.append(close)
+        bars.volume.append(_shares(volume, f, f"{meta['symbol']}|{d}"))
+    first, currency = meta.get("firstTradeDate"), meta.get("currency")
+    if currency is not None and not re.fullmatch("[A-Za-z]{3}", currency):
+        raise BadAnswer(f"currency {currency!r}")
     return Chart(
         symbol=meta["symbol"],
-        currency=meta.get("currency"),
+        currency=currency,
         first_trade_date=None if first is None else day(first),
         bars=bars,
         splits=splits,
-        dividends=[Dividend(d, round(paid[d] * _factor(splits, d), 6)) for d in sorted(paid)],
+        dividends=[Dividend(d, _amount(paid[d], _factor(splits, d))) for d in sorted(paid)],
         skipped=skipped,
     )
 
@@ -204,6 +218,13 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
+def _volume(value: Any) -> float | None:
+    number = _number(value)
+    if number is not None and number < 0:
+        raise BadAnswer(f"a volume of {number:g}")
+    return number
+
+
 def _splits(events: list[tuple[date, dict[str, Any]]]) -> list[Split]:
     splits: dict[date, Split] = {}
     for ex_date, e in events:
@@ -212,7 +233,10 @@ def _splits(events: list[tuple[date, dict[str, Any]]]) -> list[Split]:
             raise BadAnswer(f"split {e['numerator']}:{e['denominator']} on {ex_date}")
         if ex_date in splits:
             raise BadAnswer(f"two splits on {ex_date}: one may be a repeat")
-        splits[ex_date] = Split(ex_date, numerator / denominator)
+        ratio = numerator / denominator
+        if not 1e-6 < ratio < 1e6:
+            raise BadAnswer(f"split {e['numerator']}:{e['denominator']} on {ex_date}")
+        splits[ex_date] = Split(ex_date, ratio)
     return [splits[d] for d in sorted(splits)]
 
 
@@ -228,7 +252,7 @@ def _rows(result: dict[str, Any], day) -> tuple[list[tuple], int]:
     repeated = False
     for stamp, *values in zip(stamps, *columns, strict=True):
         d = day(stamp)
-        row = (d, *map(_number, values))
+        row = (d, *map(_number, values[:4]), _volume(values[4]))
         if row[4] is None:
             skipped += 1
             continue
@@ -281,9 +305,59 @@ def _factor(splits: list[Split], d: date) -> float:
     return math.prod(s.ratio for s in splits if s.ex_date > d)
 
 
+def _shares(volume: float | None, factor: float, bar: str) -> int | None:
+    """The shares traded. After a reverse split the source's number stands for several: of those one is drawn, always
+    the same for a ``bar``, so that nothing shows how many there were."""
+    if volume is None:
+        return None
+    raw = volume / factor
+    if factor < 1 and volume:
+        raw += (zlib.crc32(bar.encode()) / 2**32 - 0.5) / factor
+    if raw >= 2**62:
+        raise BadAnswer(f"a volume of {raw:g}")
+    return round(raw)
+
+
 def _price(value: float | None, factor: float) -> float | None:
-    """Rounding takes out the noise of the source's 32-bit floats; under 1 the 5th and 6th decimals are real."""
+    """Rounding takes out the noise of the source's 32-bit floats; under 1 the 5th and 6th decimals are real. Where the
+    source's own 6 decimals are worth more than that, the price is the simplest near by: in cents, then in the fractions
+    of a dollar that prices were in until 2001."""
     if value is None:
         return None
     raw = value * factor
+    if not math.isfinite(raw):
+        raise BadAnswer(f"a price of {raw}")
+    if raw <= 0:
+        return None
+    off = _SOURCE_STEP * factor + 1e-7 * raw
+    if off > 2e-5:
+        for near in (round(raw, 2), round(raw * 64) / 64, round(raw, 3)):
+            if near > 0 and abs(near - raw) <= off:
+                return near
     return round(raw, 4 if raw >= 1 else 6)
+
+
+def _amount(value: float, factor: float) -> float:
+    """A dividend as paid: the number with the fewest decimals that the source's 6 can stand for."""
+    raw = value * factor
+    if not math.isfinite(raw):
+        raise BadAnswer(f"a dividend of {raw}")
+    return next(
+        (near for n in range(6) if (near := round(raw, n)) > 0 and abs(near - raw) <= _SOURCE_STEP * factor),
+        round(raw, 6),
+    )
+
+
+def _in_order(open_: float | None, high: float | None, low: float | None, close: float) -> tuple:
+    """Open, high, low and close, without those that contradict the close: it is the one value every bar has. What is
+    off by rounding only is put right."""
+    if high is not None and high < close:
+        high = close if high >= close * (1 - _ROUNDING) else None
+    if low is not None and low > close:
+        low = close if low <= close * (1 + _ROUNDING) else None
+    if open_ is not None:
+        if high is not None and open_ > high:
+            high, open_ = (open_, open_) if open_ <= high * (1 + _ROUNDING) else (high, None)
+        elif low is not None and open_ < low:
+            low, open_ = (open_, open_) if open_ >= low * (1 - _ROUNDING) else (low, None)
+    return open_, high, low, close

@@ -697,14 +697,14 @@ def _bars_to_market(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> 
     _write_doubts(con, item.seq)
     con.execute(
         """
-        INSERT INTO series (entity_id, symbol, source_symbol, currency, first_trade_date, src_seq)
-        SELECT entity_id, symbol, source_symbol, currency, first_trade_date, ? FROM (
-            SELECT entity_id, symbol, source_symbol, currency, first_trade_date FROM new_series
-            EXCEPT
-            SELECT entity_id, symbol, source_symbol, currency, first_trade_date FROM (
-                SELECT * FROM series QUALIFY row_number() OVER (PARTITION BY entity_id ORDER BY src_seq DESC) = 1
-            )
-        ) ORDER BY entity_id
+        INSERT INTO series (entity_id, symbol, source_symbol, currency, first_trade_date, known_on, src_seq)
+        SELECT n.entity_id, n.symbol, n.source_symbol, n.currency, n.first_trade_date, n.known_on, ?
+        FROM new_series n LEFT JOIN (
+            SELECT * FROM series QUALIFY row_number() OVER (PARTITION BY entity_id ORDER BY src_seq DESC) = 1
+        ) o ON o.entity_id = n.entity_id
+        WHERE (n.symbol, n.source_symbol, n.currency, n.first_trade_date)
+            IS DISTINCT FROM (o.symbol, o.source_symbol, o.currency, o.first_trade_date)
+        ORDER BY n.entity_id
         """,
         [item.seq],
     )
@@ -719,7 +719,7 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> dict[str, s
     Returns the answers that cannot be loaded, ``{entity id: reason}``.
 
     The ``slack`` of a volume or an amount is what the source's own rounding of adjusted values can be worth in raw
-    ones: after a 1:100 reverse split an old volume comes in hundreds.
+    ones: after a 1:100 reverse split an old volume comes in hundreds. Twice that, as both may be drawn (``yahoo``).
     """
     con.execute("""
         CREATE TEMP TABLE new_series (entity_id VARCHAR, symbol VARCHAR, source_symbol VARCHAR, currency VARCHAR,
@@ -759,6 +759,7 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> dict[str, s
             )
         actions = [(x.ex_date, "split", x.ratio, None, 0.0) for x in chart.splits]
         actions += [(x.ex_date, "dividend", None, x.amount, 1e-6 * factor(x.ex_date)) for x in chart.dividends]
+        actions = [a for a in actions if a[0] <= s.until]
         if actions:
             days, kinds, ratios, amounts, slacks = map(list, zip(*actions, strict=True))
             con.execute(
@@ -1086,7 +1087,6 @@ def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
     ).fetchone()[0]
 
 
-# -- drivers ---------------------------------------------------------------------------------
 def _write_doubts(con: duckdb.DuckDBPyConnection, seq: int) -> None:
     """Which valid actions the answer should have listed and did not, and which of those in doubt it did list. The next
     downloads reach back to the first ones (``manager``), so that an answer settles them."""
@@ -1109,6 +1109,7 @@ def _write_doubts(con: duckdb.DuckDBPyConnection, seq: int) -> None:
     )
 
 
+# -- drivers ---------------------------------------------------------------------------------
 
 
 def _read_gscpi(bodies: list[tuple[bytes, dict]], item: Item) -> list[tuple[date, float]]:

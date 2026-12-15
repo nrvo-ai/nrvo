@@ -55,7 +55,7 @@ MARKET_DDL: dict[str, str] = {
     # What the source says about an asset's series; a new row when it changes, the latest src_seq holds.
     "series": """CREATE TABLE series (
         entity_id VARCHAR NOT NULL, symbol VARCHAR NOT NULL, source_symbol VARCHAR NOT NULL, currency VARCHAR,
-        first_trade_date DATE, src_seq BIGINT NOT NULL)""",
+        first_trade_date DATE, known_on DATE NOT NULL, src_seq BIGINT NOT NULL)""",
     # The ledger: every archive item up to the generation's seq. status as in ingest/load.py.
     "loads": """CREATE TABLE loads (
         seq BIGINT NOT NULL, status VARCHAR NOT NULL, error VARCHAR, rows BIGINT NOT NULL)""",
@@ -175,7 +175,7 @@ def create_views(con: duckdb.DuckDBPyConnection, seq: int | None) -> None:
     """
     cut = -1 if seq is None else int(seq)
     values = ", ".join(_VALUES)
-    later = f"SELECT * FROM {ATTACHED}.bar_revisions WHERE src_seq <= {cut}"
+    later = f"SELECT * REPLACE ({_LOTS}) FROM {ATTACHED}.bar_revisions WHERE src_seq <= {cut}"
     con.execute("CREATE SCHEMA mkt")
     con.execute(f"CREATE VIEW mkt.bars AS {known_bars_sql(cut)}")
     con.execute(f"""
@@ -194,7 +194,7 @@ def create_views(con: duckdb.DuckDBPyConnection, seq: int | None) -> None:
 def first_bars_sql(seq: int, day: date | None = None) -> str:
     """The bars as first downloaded: enough to say on which days an asset traded. A bar is public on its own date,
     whenever we downloaded it."""
-    return f"SELECT * FROM {ATTACHED}.bars WHERE src_seq <= {int(seq)}{_until('date', day)}"
+    return f"SELECT * REPLACE ({_LOTS}) FROM {ATTACHED}.bars WHERE src_seq <= {int(seq)}{_until('date', day)}"
 
 
 def known_bars_sql(seq: int, day: date | None = None) -> str:
@@ -209,7 +209,8 @@ def known_bars_sql(seq: int, day: date | None = None) -> str:
         SELECT b.entity_id, b.date, {values}, coalesce(r.known_on, b.date) AS known_on,
             coalesce(r.src_seq, b.src_seq) AS src_seq
         FROM ({first_bars_sql(seq, day)}) b LEFT JOIN (
-            SELECT * FROM {ATTACHED}.bar_revisions WHERE src_seq <= {int(seq)}{_until("known_on", day)}
+            SELECT * REPLACE ({_LOTS}) FROM {ATTACHED}.bar_revisions
+            WHERE src_seq <= {int(seq)}{_until("known_on", day)}
             QUALIFY row_number() OVER (PARTITION BY entity_id, date ORDER BY known_on DESC, src_seq DESC) = 1
         ) r ON r.entity_id = b.entity_id AND r.date = b.date
     """
