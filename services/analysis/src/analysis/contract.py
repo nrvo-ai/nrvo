@@ -106,6 +106,23 @@ class ReadResult(Wire):
     truncated: bool
 
 
+class QueryRequest(Wire):
+    sql: str = Field(min_length=1)
+    run_id: Id | None = None
+    mask: Id | None = None
+    limit: int = Field(default=500, ge=1, le=2000)
+    timeout_ms: int = Field(default=15000, ge=1, le=30000)
+
+
+class QueryResult(Wire):
+    run_id: Id
+    base_run_id: Id | None
+    snapshot_seq: int
+    columns: list[str]
+    rows: list[list]
+    truncated: bool
+
+
 class EntityHit(Wire):
     id: Id
     kind: str

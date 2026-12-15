@@ -138,7 +138,7 @@ def entity_attrs(ctx: ReadCtx, params: dict) -> list[dict]:
 # -- execution ---------------------------------------------------------------------------------
 
 
-def _json_safe(v: Any) -> Any:
+def json_safe(v: Any) -> Any:
     if isinstance(v, datetime):
         return v.isoformat()
     if isinstance(v, date):
@@ -146,18 +146,18 @@ def _json_safe(v: Any) -> Any:
     if isinstance(v, Decimal):
         return float(v)
     if isinstance(v, dict):
-        return {k: _json_safe(x) for k, x in v.items()}
+        return {k: json_safe(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
-        return [_json_safe(x) for x in v]
+        return [json_safe(x) for x in v]
     if v is None or isinstance(v, (str, int, float, bool)):
         return v
     return str(v)
 
 
-def _cap(rows: list[dict], limit: int) -> tuple[list[dict], bool]:
+def cap(rows: list, limit: int) -> tuple[list, bool]:
     """Keep at most ``limit`` rows and 256 KiB of compact JSON, cutting from the end."""
     truncated = len(rows) > limit
-    kept: list[dict] = []
+    kept: list = []
     size = 2  # the brackets
     for row in rows[:limit]:
         row_size = len(json.dumps(row, separators=(",", ":"), ensure_ascii=False).encode()) + (1 if kept else 0)
@@ -168,7 +168,7 @@ def _cap(rows: list[dict], limit: int) -> tuple[list[dict], bool]:
     return kept, truncated
 
 
-def _choose_run(runs: RunManager, run_id: str | None) -> Run:
+def choose_run(runs: RunManager, run_id: str | None) -> Run:
     if run_id is not None:
         run = runs.get(run_id)
         if run is None or run.status != "done":
@@ -180,7 +180,7 @@ def _choose_run(runs: RunManager, run_id: str | None) -> Run:
     return run
 
 
-def _attach(con: duckdb.DuckDBPyConnection, alias: str, path) -> None:
+def attach(con: duckdb.DuckDBPyConnection, alias: str, path) -> None:
     if not path.exists():
         raise ReadError("unknown_run", "The files of that run are gone.")
     quoted = str(path).replace("'", "''")
@@ -191,15 +191,26 @@ def _attach(con: duckdb.DuckDBPyConnection, alias: str, path) -> None:
         raise ReadError("read_failed", "The run could not be read.", permanent=False, status=503) from None
 
 
+@contextlib.contextmanager
+def open_run_view(
+    settings: Settings, runs: RunManager, run_id: str | None
+) -> Iterator[tuple[Run, duckdb.DuckDBPyConnection]]:
+    """The chosen run and a fresh connection with ``run`` and ``cat`` attached READ_ONLY; closed on exit."""
+    run = choose_run(runs, run_id)
+    con = duckdb.connect(":memory:")
+    try:
+        attach(con, "run", run_file(settings.data_dir, run.run_id))
+        attach(con, "cat", cat_file(settings.data_dir, run.run_id))
+        yield run, con
+    finally:
+        con.close()
+
+
 def execute_read(settings: Settings, runs: RunManager, req: ReadRequest) -> ReadResult:
     read = READS.get(req.name)
     if read is None:
         raise ReadError("unknown_read", f"No read named {req.name!r}; known: {', '.join(sorted(READS))}.")
-    run = _choose_run(runs, req.run_id)
-    con = duckdb.connect(":memory:")
-    try:
-        _attach(con, "run", run_file(settings.data_dir, run.run_id))
-        _attach(con, "cat", cat_file(settings.data_dir, run.run_id))
+    with open_run_view(settings, runs, req.run_id) as (run, con):
         as_of = date.fromisoformat(req.as_of) if req.as_of else None
         try:
             rows = read.fn(ReadCtx(con=con, as_of=as_of, run=run, mask=req.mask), req.params)
@@ -207,15 +218,13 @@ def execute_read(settings: Settings, runs: RunManager, req: ReadRequest) -> Read
             first = e.errors()[0]
             where = ".".join(["params", *(str(p) for p in first["loc"])])
             raise ReadError("invalid_request", f"{where}: {first['msg']}") from None
-    finally:
-        con.close()
     if req.mask:
         key = settings.mask_key
         rows = [
             {k: mask_id(key, req.mask, v) if k in read.entity_columns and v is not None else v for k, v in r.items()}
             for r in rows
         ]
-    kept, truncated = _cap([_json_safe(r) for r in rows], req.limit)
+    kept, truncated = cap([json_safe(r) for r in rows], req.limit)
     if req.mask and _REAL_ID.search(json.dumps(kept)):
         log.error("read %s: a real entity id reached a masked result; refused", req.name)
         raise ReadError("mask_leak", "A masked read would have returned a real entity id.", status=500)

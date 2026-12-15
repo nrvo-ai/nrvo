@@ -9,7 +9,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .config import Settings
-from .contract import Day, EntityHit, ReadRequest, Run, RunRequest
+from .contract import Day, EntityHit, QueryRequest, ReadRequest, Run, RunRequest
+from .query import execute_query
 from .reads import ReadError, execute_read
 from .runs import RunManager
 from .sign import verify_request
@@ -77,6 +78,14 @@ def create_app(settings: Settings) -> FastAPI:
     def read(req: ReadRequest):
         try:
             result = execute_read(settings, runs, req)
+        except ReadError as e:
+            return error_response(e.status, e.code, str(e), e.permanent)
+        return JSONResponse(result.model_dump(mode="json", by_alias=True))
+
+    @app.post("/query")
+    def query(req: QueryRequest):
+        try:
+            result = execute_query(settings, runs, req)
         except ReadError as e:
             return error_response(e.status, e.code, str(e), e.permanent)
         return JSONResponse(result.model_dump(mode="json", by_alias=True))

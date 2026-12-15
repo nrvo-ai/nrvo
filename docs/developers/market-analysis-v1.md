@@ -133,6 +133,43 @@ when absent), and answers `200` with a list ordered by score, then name:
 `score` is 3 for an exact ticker match (case-insensitive), 2 for a name prefix, 1 for a name that
 contains the text. Nothing matching gives `[]`.
 
+## Ad-hoc SQL
+
+### POST /query
+
+Body `QueryRequest`; answers `200 QueryResult`. For an agent exploring a run beyond the named reads.
+
+```
+QueryRequest { sql: string, runId: string|null, mask: string|null, limit: int (default 500, 1..2000),
+               timeoutMs: int (default 15000, 1..30000) }
+QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, columns: [string], rows: [[value]], truncated: boolean }
+```
+
+- **Which run:** as for `/read` (`runId`, else the latest `done` run; `unknown_run`, `no_run`). `runId`,
+  `baseRunId` and `snapshotSeq` name the run the SQL saw.
+- **Tables:** the SQL runs on a fresh in-memory connection with two sealed files attached read-only.
+  `run.*` is the run file: its computed tables, `run.run_info` (`run_id`, `scope`, `base_run_id`,
+  `snapshot_seq`, `data_through`) and `run.snapshot` (one JSON column holding the authored snapshot the run
+  was built from). `cat.*` is the catalog frozen when the run executed: `cat.entities`,
+  `cat.entity_attrs` and `cat.aliases`. The live catalog is not visible. Unlike `/read`, `asOf` is not
+  applied: the SQL filters `data_through` and dates itself.
+- **Guards:**
+  - exactly one statement, and it must be a `SELECT` (so no `INSERT`, `CREATE`, `SET`, `ATTACH`,
+    `INSTALL`, `LOAD`, `PRAGMA`, `COPY` or `EXPORT`);
+  - defence in depth: both files are attached `READ_ONLY`; `threads = 2`, `memory_limit = '1GB'`,
+    external access (files, URLs, `read_csv` and friends) and extension auto-install/auto-load are off,
+    and the configuration is locked before the SQL runs;
+  - a timer interrupts the query at `timeoutMs`;
+  - at most `limit` rows and 256 KiB of compact JSON in `rows`, cut from the end with `truncated: true`;
+    values are JSON-safe as for `/read`.
+- **`mask`:** `/query` is never available in a replay window: any `mask` is `422 query_not_in_replay`
+  (permanent), before any run is touched.
+- **Errors:** `422 query_refused` (permanent; not one statement, not a `SELECT`, or external access),
+  `422 query_invalid` (permanent; a parse, binder or runtime error, with DuckDB's message),
+  `422 query_timeout` (`permanent: false`; retry with a cheaper query or a longer `timeoutMs`),
+  `422 query_not_in_replay`, `422 unknown_run`, `422 no_run` (not permanent), `422 invalid_request`
+  (bad body or bounds), `503 read_failed` (not permanent).
+
 ## Errors
 
 `{"code": string, "message": string, "permanent": boolean}`.
@@ -141,5 +178,5 @@ contains the text. Nothing matching gives `[]`.
 | --- | --- |
 | 401 | `bad_signature`: headers missing, malformed, outside the window, or not matching |
 | 404 | `unknown_run` on `GET /runs/{runId}` (`permanent: true`) |
-| 422 | a refusal: `invalid_request`, `unknown_read`, `unknown_run` (permanent: the same request will never succeed), `no_run` (`permanent: false`) |
+| 422 | a refusal: `invalid_request`, `unknown_read`, `query_refused`, `query_invalid`, `query_timeout` (not permanent), `query_not_in_replay`, `unknown_run` (permanent: the same request will never succeed), `no_run` (`permanent: false`) |
 | 503 | a transient failure: retry later |
