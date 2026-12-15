@@ -1,0 +1,251 @@
+"""Bars: Yahoo's chart answer for one symbol, turned back into what was traded.
+
+The answer is adjusted for every split up to today: prices, volumes and dividend amounts alike. Kept that way, each
+new split would silently change all history, and an old day would show a price nobody saw then. So the splits after
+each date, which the same answer lists, are taken out again here. That is only right when the source did apply them;
+where the bars say it did not, or cannot say, the answer is rejected rather than guessed.
+"""
+
+import json
+import math
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from typing import Any, Literal
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
+
+from . import BadAnswer
+
+Window = Literal["1mo", "3mo", "1y", "full"]
+
+_FULL_FROM = -2208988800  # 1900-01-01; Yahoo has nothing older
+# Splits at least this large move a close more than a normal day does, so the closes show whether they were applied.
+_CHECK_UP, _CHECK_DOWN = 1.5, 0.67
+
+_SYMBOL = re.compile(r"([A-Z]+)(?:([.$])([A-Z]?))?")
+_SUFFIXES = {"W": "WT", "U": "UN", "R": "RT"}
+
+
+class NoData(Exception):
+    """Yahoo does not know the symbol."""
+
+
+@dataclass
+class Bars:
+    """Raw daily bars as equally long columns, by date. Only ``close`` is never null."""
+
+    date: list[date] = field(default_factory=list)
+    open: list[float | None] = field(default_factory=list)
+    high: list[float | None] = field(default_factory=list)
+    low: list[float | None] = field(default_factory=list)
+    close: list[float] = field(default_factory=list)
+    volume: list[int | None] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Split:
+    """``ratio`` is new shares per old share: 4.0 for a 4:1 split, 0.1 for a 1:10 reverse split."""
+
+    ex_date: date
+    ratio: float
+
+
+@dataclass(frozen=True)
+class Dividend:
+    """``amount`` per share as paid, in shares of the ex-date (after a split on that same day)."""
+
+    ex_date: date
+    amount: float
+
+
+@dataclass(frozen=True)
+class Chart:
+    """``skipped`` counts the source's rows without a close. ``bars`` can be empty: a known symbol with no trades."""
+
+    symbol: str
+    currency: str | None
+    first_trade_date: date | None
+    bars: Bars
+    splits: list[Split]
+    dividends: list[Dividend]
+    skipped: int
+
+
+def yahoo_symbol(symbol: str) -> str | None:
+    """Yahoo's spelling of a symbol from the listings files; None when there is no known one."""
+    match = _SYMBOL.fullmatch(symbol)
+    if not match:
+        return None
+    root, mark, suffix = match.groups()
+    if mark is None:
+        return root
+    if mark == "$":
+        return f"{root}-P{suffix}"
+    return f"{root}-{_SUFFIXES.get(suffix, suffix)}" if suffix else None
+
+
+def chart_url(symbol: str, now: datetime, window: Window) -> str:
+    """``symbol`` is Yahoo's. ``full`` names its period: ``range=max`` may answer in weeks or months."""
+    if window == "full":
+        period = f"period1={_FULL_FROM}&period2={int(now.timestamp())}"
+    else:
+        period = f"range={window}"
+    path = quote(symbol, safe="")
+    return f"https://query1.finance.yahoo.com/v8/finance/chart/{path}?{period}&interval=1d&events=div,splits"
+
+
+def parse_chart(body: bytes, fetched_at: datetime) -> Chart:
+    """The answer, unadjusted. ``fetched_at`` (aware) decides whether the last session had finished."""
+    try:
+        chart = json.loads(body)["chart"]
+        error, results = chart.get("error"), chart.get("result")
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise BadAnswer("not a chart answer") from e
+    if error:
+        code = error.get("code") if isinstance(error, dict) else error
+        if code == "Not Found":
+            raise NoData(str(error.get("description") or code))
+        raise BadAnswer(f"the source answered an error: {code}")
+    try:
+        (result,) = results
+        return _parse(result, fetched_at)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, OSError) as e:
+        raise BadAnswer(f"unexpected chart answer: {type(e).__name__}: {e}") from e
+
+
+def _parse(result: dict[str, Any], fetched_at: datetime) -> Chart:
+    meta = result["meta"]
+    if meta.get("dataGranularity") != "1d":
+        raise BadAnswer(f"bars are {meta.get('dataGranularity')!r}, not daily")
+    zone = ZoneInfo(meta["exchangeTimezoneName"])
+
+    def day(seconds: int) -> date:
+        return datetime.fromtimestamp(seconds, UTC).astimezone(zone).date()
+
+    events = result.get("events") or {}
+    splits = _splits([(day(e["date"]), e) for e in (events.get("splits") or {}).values()])
+    paid: dict[date, float] = {}
+    for e in (events.get("dividends") or {}).values():
+        ex_date, amount = day(e["date"]), _number(e["amount"])
+        if amount is None or amount <= 0:
+            raise BadAnswer(f"dividend of {e['amount']} on {ex_date}")
+        paid[ex_date] = paid.get(ex_date, 0.0) + amount  # a regular and a special one on the same day
+
+    rows, skipped = _rows(result, day)
+    _check_applied(rows, splits)
+    if rows and not _finished(rows[-1][0], meta, fetched_at, day):
+        rows.pop()
+
+    bars = Bars()
+    for d, open_, high, low, close, volume in rows:
+        f = _factor(splits, d)
+        bars.date.append(d)
+        bars.open.append(_price(open_, f))
+        bars.high.append(_price(high, f))
+        bars.low.append(_price(low, f))
+        bars.close.append(_price(close, f))
+        bars.volume.append(None if volume is None else round(volume / f))
+    first = meta.get("firstTradeDate")
+    return Chart(
+        symbol=meta["symbol"],
+        currency=meta.get("currency"),
+        first_trade_date=None if first is None else day(first),
+        bars=bars,
+        splits=splits,
+        dividends=[Dividend(d, round(paid[d] * _factor(splits, d), 6)) for d in sorted(paid)],
+        skipped=skipped,
+    )
+
+
+def _number(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise BadAnswer(f"not a number: {value!r}")
+    return float(value)
+
+
+def _splits(events: list[tuple[date, dict[str, Any]]]) -> list[Split]:
+    splits: dict[date, Split] = {}
+    for ex_date, e in events:
+        numerator, denominator = _number(e["numerator"]), _number(e["denominator"])
+        if not numerator or not denominator or numerator < 0 or denominator < 0:
+            raise BadAnswer(f"split {e['numerator']}:{e['denominator']} on {ex_date}")
+        if ex_date in splits:
+            raise BadAnswer(f"two splits on {ex_date}: one may be a repeat")
+        splits[ex_date] = Split(ex_date, numerator / denominator)
+    return [splits[d] for d in sorted(splits)]
+
+
+def _rows(result: dict[str, Any], day) -> tuple[list[tuple], int]:
+    """(date, open, high, low, close, volume) as sent, by date, without the rows that have no close."""
+    stamps = result.get("timestamp") or []
+    (quotes,) = result["indicators"]["quote"]
+    columns = [quotes.get(name) or [] for name in ("open", "high", "low", "close", "volume")]
+    if any(len(c) != len(stamps) for c in columns):
+        raise BadAnswer("the columns are not equally long")
+    rows: list[tuple] = []
+    skipped = 0
+    repeated = False
+    for stamp, *values in zip(stamps, *columns, strict=True):
+        d = day(stamp)
+        row = (d, *map(_number, values))
+        if row[4] is None:
+            skipped += 1
+            continue
+        if row[4] <= 0:
+            raise BadAnswer(f"close of {row[4]} on {d}")
+        if repeated or (rows and d < rows[-1][0]):
+            raise BadAnswer(f"dates out of order at {d}")
+        if rows and d == rows[-1][0]:  # a live session can come as a second row of the last date
+            rows.pop()
+            repeated = True
+        rows.append(row)
+    return rows, skipped
+
+
+def _check_applied(rows: list[tuple], splits: list[Split]) -> None:
+    """Refuse a split that the closes around it do not carry (nearer 1/ratio than 1), or that no bar follows yet."""
+    if not rows:
+        return
+    gaps: dict[int, float] = {}  # splits between the same two bars count as one: the bars show only their product
+    for s in splits:
+        if s.ex_date <= rows[0][0]:
+            continue
+        after = next((i for i, row in enumerate(rows) if row[0] >= s.ex_date), None)
+        if after is None:
+            raise BadAnswer(f"no bar on or after the split of {s.ex_date}, so it may not be applied yet")
+        gaps[after] = gaps.get(after, 1.0) * s.ratio
+    for after, ratio in gaps.items():
+        if _CHECK_DOWN < ratio < _CHECK_UP:
+            continue
+        moved = math.log(rows[after][4] / rows[after - 1][4])
+        if abs(moved + math.log(ratio)) < abs(moved):
+            raise BadAnswer(f"the split before {rows[after][0]} (ratio {ratio:g}) is not applied to the bars")
+
+
+def _finished(last: date, meta: dict[str, Any], fetched_at: datetime, day) -> bool:
+    """Whether the session of the last bar was over when the answer was made. Unknown counts as not over."""
+    today = day(fetched_at.timestamp())
+    if last > today:
+        raise BadAnswer(f"a bar of {last}, after the download on {today}")
+    if last < today:
+        return True
+    regular = (meta.get("currentTradingPeriod") or {}).get("regular")
+    if not regular:
+        return False
+    session = day(regular["start"])
+    return session > last or (session == last and fetched_at.timestamp() >= regular["end"])
+
+
+def _factor(splits: list[Split], d: date) -> float:
+    return math.prod(s.ratio for s in splits if s.ex_date > d)
+
+
+def _price(value: float | None, factor: float) -> float | None:
+    """Rounding takes out the noise of the source's 32-bit floats; under 1 the 5th and 6th decimals are real."""
+    if value is None:
+        return None
+    raw = value * factor
+    return round(raw, 4 if raw >= 1 else 6)
