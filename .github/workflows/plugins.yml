@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - "plugins/**"
+      - "packages/skills/**"
       - ".claude-plugin/**"
       - ".github/workflows/plugins.yml"
   pull_request:
     paths:
       - "plugins/**"
+      - "packages/skills/**"
       - ".claude-plugin/**"
       - ".github/workflows/plugins.yml"
 
@@ -28,6 +30,8 @@ jobs:
           node-version: 24
       - name: Install Claude Code CLI
         run: npm install -g @anthropic-ai/claude-code
+      - name: Check the generated plugins match packages/skills
+        run: npm run check -w @nrvo/skills
       - name: Validate the catalogue and each plugin
         run: |
           claude plugin validate --strict .
@@ -43,8 +47,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Test the plugin scripts
-        run: node --test "plugins/nrvo-dev/scripts/**/*.test.mjs"
+      - name: Test the builder and the plugin scripts
+        run: npm test -w @nrvo/skills
       - name: Test the migration and env guard
         run: |
           guard=plugins/nrvo-dev/scripts/guard-edits.mjs
