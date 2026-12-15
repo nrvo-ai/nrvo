@@ -1,10 +1,12 @@
-// A space's background jobs. Nothing queues jobs on Workers yet (documents, exports and
-// recordings arrive in plans 2a-3, 2a-4 and 2b), so the list is empty and a wait (waitSec)
-// answers at once: nothing listed is queued or running. Description is Postgres Study's.
+// A space's background jobs: document fetches, extractions and feed polls (exports and
+// recordings arrive in plans 2a-4 and 2b). A wait (waitSec) is a long-poll on the space's bus:
+// the host's updateJob publishes { entity: 'job', id } after each commit. Description is
+// Postgres Study's.
 
-import { defineOp } from '@nrvo/kernel';
+import { type Bus, type Db, defineOp, type OpWatch, scopeTopic } from '@nrvo/kernel';
 import type { JobSummary } from '@nrvo/study-server/contract';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
+import { STUCK_AFTER_MS } from '../documents.ts';
 import { jobs } from '../schema/space.ts';
 import { requireSpace } from '../scopes.ts';
 
@@ -18,6 +20,7 @@ defineOp({
   kind: 'read',
   surfaces: ['web', 'mcp'],
   home: ({ spaceId }) => ({ kind: 'space', id: spaceId }),
+  watch: ({ spaceId, waitSec }, bus) => (waitSec ? watchJobs(spaceId, bus, waitSec * 1000) : null),
   async run(ctx, input): Promise<JobSummary[]> {
     await requireSpace(ctx, input.spaceId, 'read');
     const rows = await ctx.db
@@ -55,3 +58,90 @@ defineOp({
     }));
   },
 });
+
+const unfinished = (j: JobSummary) => j.status === 'queued' || j.status === 'running';
+
+/**
+ * The long poll: subscribes before the call runs, so a change while it ran is not missed.
+ * `wait` holds only while a listed job is unfinished, and resolves when one of the listed jobs
+ * changes (or at the deadline, `ms` after the call ran). No AbortSignal crosses a Durable Object
+ * call: a wait whose client went away ends at its deadline. Holds neither the op queue nor a
+ * transaction.
+ */
+function watchJobs(spaceId: string, bus: Bus, ms: number): OpWatch<JobSummary[]> {
+  const seen = new Set<string>();
+  let onJob = (id: string) => void seen.add(id);
+  const unsubscribe = bus.subscribe(scopeTopic('space', spaceId), (m) => {
+    if (m.type === 'invalidate' && m.entity === 'job' && typeof m.id === 'string') onJob(m.id);
+  });
+  let finish = () => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    unsubscribe();
+    clearTimeout(timer);
+    finish();
+  };
+  return {
+    cancel,
+    wait(list) {
+      const pending = new Set(list.filter(unfinished).map((j) => j.id));
+      if (!pending.size) return null;
+      // A listed job changed while the call ran: run it again at once.
+      if ([...seen].some((id) => pending.has(id))) {
+        cancel();
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        finish = () => {
+          finish = () => {};
+          resolve();
+          cancel();
+        };
+        onJob = (id) => {
+          if (pending.has(id)) finish();
+        };
+        timer = setTimeout(() => finish(), ms);
+      });
+    },
+  };
+}
+
+defineOp({
+  name: 'jobs.reap',
+  description:
+    "Internal (the space's alarm): fail every queued or running job not updated for 30 minutes (its Workflow was lost or could not reach the space), so it blocks no retry and no waiter.",
+  kind: 'write',
+  surfaces: ['internal'],
+  home: ({ spaceId }) => ({ kind: 'space', id: spaceId }),
+  async run(ctx, input) {
+    const stuck = await ctx.db
+      .update(jobs)
+      .set({
+        status: 'failed',
+        error:
+          'No progress for 30 minutes: the job was stopped. Retry it (documents_refetch, sources_poll).',
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          inArray(jobs.status, ['queued', 'running']),
+          lt(jobs.updatedAt, new Date(Date.now() - STUCK_AFTER_MS)),
+        ),
+      )
+      .returning({ id: jobs.id });
+    for (const { id } of stuck)
+      ctx.publish(scopeTopic('space', input.spaceId), { type: 'invalidate', entity: 'job', id });
+    return { failed: stuck.length };
+  },
+});
+
+/** When the space's oldest unfinished job times out (ms), or null when none is unfinished. */
+export async function nextJobTimeoutAt(db: Db): Promise<number | null> {
+  const [row] = await db
+    .select({ updatedAt: jobs.updatedAt })
+    .from(jobs)
+    .where(inArray(jobs.status, ['queued', 'running']))
+    .orderBy(asc(jobs.updatedAt))
+    .limit(1);
+  return row ? row.updatedAt.getTime() + STUCK_AFTER_MS : null;
+}

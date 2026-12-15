@@ -58,3 +58,112 @@ export const codeOf = (p: Promise<unknown>) =>
     () => 'ok',
     (e: { code?: string }) => e.code ?? String(e),
   );
+
+/** Run an internal op in space `spaceId`'s object as the system (what a Workflow step does). */
+export async function jobStep<T = unknown>(
+  spaceId: string,
+  name: string,
+  input: unknown,
+): Promise<T> {
+  return (await spaceObject(spaceId).jobStep(name, input)) as T;
+}
+
+export interface SeedSection {
+  path: string;
+  heading: string;
+  text: string;
+  level?: number;
+  trail?: string[];
+}
+
+/**
+ * Give an approved document a snapshot with these sections, through the internal ops a fetch
+ * Workflow calls (documents.jobFetched, then documents.jobExtracted). Uses the document's queued
+ * doc_fetch job (approving queued one). Returns the snapshot id.
+ */
+export async function seedSnapshot(
+  spaceId: string,
+  documentId: string,
+  opts: { sections: SeedSection[]; title?: string | null; url?: string },
+): Promise<string> {
+  const { jobs } = await import('../schema/space.ts');
+  const { and, eq, inArray } = await import('drizzle-orm');
+  const { spaceScopedId } = await import('@nrvo/documents/workers');
+  const [job] = await inSpace(spaceId, (db) =>
+    db
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.documentId, documentId),
+          eq(jobs.kind, 'doc_fetch'),
+          inArray(jobs.status, ['queued', 'running']),
+        ),
+      ),
+  );
+  if (!job) throw new Error(`no doc_fetch job for ${documentId}`);
+  let text = '';
+  const sections = opts.sections.map((s) => {
+    const start = text.length;
+    text += `${s.heading}\n${s.text}\n\n`;
+    return {
+      path: s.path,
+      heading: s.heading,
+      trail: s.trail ?? [s.heading],
+      level: s.level ?? 1,
+      start,
+      end: text.length,
+      page: null,
+    };
+  });
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const sha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const snapshotId = spaceScopedId('dsn', spaceId);
+  const fetched = await jobStep<{ extractJobId: string | null; snapshotId: string | null }>(
+    spaceId,
+    'documents.jobFetched',
+    {
+      jobId: job.id,
+      documentId,
+      snapshotId,
+      extractJobId: spaceScopedId('job', spaceId),
+      objectKey: `spaces/${spaceId}/documents/${documentId}/${snapshotId}.html`,
+      meta: {
+        finalUrl: opts.url ?? 'https://seed.test/',
+        contentType: 'text/html',
+        etag: null,
+        lastModified: null,
+        sizeBytes: bytes.length,
+        sha256,
+      },
+    },
+  );
+  if (!fetched.extractJobId) throw new Error('jobFetched queued no extraction');
+  await jobStep(spaceId, 'documents.jobExtracted', {
+    jobId: fetched.extractJobId,
+    snapshotId: fetched.snapshotId,
+    result: {
+      title: opts.title ?? null,
+      text,
+      sections,
+      licence: null,
+      extractor: 'documents/2/test',
+    },
+  });
+  return fetched.snapshotId!;
+}
+
+/** A Workflow step that runs each step once, at once (Factory's inlineStep): no retries, no sleeps. */
+export const inlineStep = {
+  do: (async (_name: string, a: unknown, b: unknown) =>
+    (typeof a === 'function' ? a : (b as () => unknown))()) as never,
+  sleep: async () => {},
+};
+
+/** The queued or running jobs of a space, oldest first. */
+export async function jobsOf(spaceId: string) {
+  const { jobs } = await import('../schema/space.ts');
+  const { asc } = await import('drizzle-orm');
+  return inSpace(spaceId, (db) => db.select().from(jobs).orderBy(asc(jobs.createdAt)));
+}

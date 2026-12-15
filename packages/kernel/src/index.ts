@@ -10,3 +10,4 @@ export * from './op.ts';
 export type * from './register.ts';
 export * from './schema.ts';
 export * from './scopes.ts';
+export * from './text.ts';

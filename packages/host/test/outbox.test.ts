@@ -103,4 +103,48 @@ describe('outbox', () => {
     const got: { payload: { id: string } }[] = await account().received();
     expect(got.map((m) => m.payload.id)).toEqual(['a', 'b']);
   });
+
+  it("an object's own deadline survives the outbox's drain", async () => {
+    const ann = await owner('ob-own@x.test', 'ob6');
+    await send(ann, 'ob6', 'n0'); // the object knows its ref
+    const at = Date.now() + 3_600_000;
+    await teamStub('ob6').setOwnAlarm(at);
+    await send(ann, 'ob6', 'n1'); // delivered at once: the outbox is empty again
+    expect(await rows('ob6')).toEqual([]);
+    expect(await runInDurableObject(teamStub('ob6'), (_o, state) => state.storage.getAlarm())).toBe(
+      at,
+    );
+  });
+
+  it("the alarm runs the object's own work, then arms the next deadline", async () => {
+    const ann = await owner('ob-own2@x.test', 'ob7');
+    await send(ann, 'ob7', 'n0');
+    await teamStub('ob7').setOwnAlarm(Date.now() + 60_000);
+    await send(ann, 'ob7', 'n1');
+    expect(await runDurableObjectAlarm(teamStub('ob7'))).toBe(true);
+    expect(await teamStub('ob7').ownAlarms()).toBe(1);
+    // Its work cleared the deadline and the outbox is empty: no alarm is left.
+    expect(await runInDurableObject(teamStub('ob7'), (_o, state) => state.storage.getAlarm())).toBe(
+      null,
+    );
+  });
+
+  it("a far own deadline does not delay the outbox's crash guard", async () => {
+    const ann = await owner('ob-own3@x.test', 'ob8');
+    await send(ann, 'ob8', 'n0');
+    await teamStub('ob8').setOwnAlarm(Date.now() + 3_600_000);
+    await send(ann, 'ob8', 'n1'); // arms the own deadline (the outbox is empty)
+    await account().hold();
+    const sent = send(ann, 'ob8', 'n2');
+    // Committed, delivery in flight: were the object to die now, the alarm must come within 30 s.
+    let alarm: number | null = null;
+    for (let i = 0; i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      alarm = await runInDurableObject(teamStub('ob8'), (_o, state) => state.storage.getAlarm());
+      if (alarm !== null && alarm <= Date.now() + 30_000) break;
+    }
+    expect(alarm!).toBeLessThanOrEqual(Date.now() + 30_000);
+    await account().release();
+    await sent;
+  });
 });

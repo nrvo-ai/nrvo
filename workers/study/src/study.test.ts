@@ -223,3 +223,12 @@ describe('changes and jobs', () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 });
+
+describe('capabilities', () => {
+  it('reports documents ported, the wiki and recordings not yet', async () => {
+    const { SELF } = await import('cloudflare:test');
+    const res = await SELF.fetch('http://localhost/api/capabilities');
+    const { data } = (await res.json()) as { data: { ported: Record<string, boolean> } };
+    expect(data.ported).toEqual({ documents: true, wiki: false, recordings: false });
+  });
+});

@@ -526,6 +526,84 @@
       }
     },
     {
+      "includes": ["packages/documents/src/workers/**", "packages/documents/src/service/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@nrvo/kernel-pg": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files.",
+                  "@nrvo/host-node": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files.",
+                  "@nrvo/host": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "../schema.ts",
+                      "../documents.ts",
+                      "../anchors.ts",
+                      "../jobs.ts",
+                      "../net.ts",
+                      "../urls.ts",
+                      "../meaning.ts",
+                      "../config.ts",
+                      "../ops/**"
+                    ],
+                    "message": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files."
+                  },
+                  {
+                    "group": [
+                      "@nrvo/knowledge/**",
+                      "@nrvo/transcripts/**",
+                      "@nrvo/media/**",
+                      "**/apps/**",
+                      "**/workers/**",
+                      "../../../**"
+                    ],
+                    "message": "A module imports only its own files, @nrvo/kernel and libraries."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["services/fetch/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@nrvo/kernel-pg": "services/fetch uses the documents module's pure files and @nrvo/documents/service, never the Postgres platform.",
+                  "@nrvo/host-node": "services/fetch uses the documents module's pure files and @nrvo/documents/service, never the Postgres platform.",
+                  "@nrvo/host": "services/fetch is not a Worker: it never imports the Workers host."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "**/apps/**",
+                      "**/workers/study/**",
+                      "**/workers/factory/**",
+                      "@nrvo/study-*",
+                      "@nrvo/factory",
+                      "@autologger/*"
+                    ],
+                    "message": "services/fetch never imports an app or a Worker: they call it over signed HTTP."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["workers/study/**"],
       "linter": {
         "rules": {
@@ -541,9 +619,20 @@
                   "@nrvo/kernel-pg": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
                   "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
                   "@nrvo/study-server": "Only @nrvo/study-server/contract (pure zod, the op inputs until plan 2b moves it here): never the Postgres server.",
-                  "@nrvo/factory": "Workers never import each other; move shared code into a package."
+                  "@nrvo/factory": "Workers never import each other; move shared code into a package.",
+                  "@nrvo/documents": "The documents module's root is its Postgres half: Workers use @nrvo/documents/workers, /contract and /service."
                 },
                 "patterns": [
+                  {
+                    "group": [
+                      "@nrvo/documents/**",
+                      "!@nrvo/documents/contract",
+                      "!@nrvo/documents/workers",
+                      "!@nrvo/documents/workers/jobsContract",
+                      "!@nrvo/documents/service"
+                    ],
+                    "message": "The documents module's root is its Postgres half: Workers use @nrvo/documents/workers, /contract and /service."
+                  },
                   {
                     "group": [
                       "**/apps/autologger/**",

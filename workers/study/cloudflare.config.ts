@@ -30,11 +30,26 @@ export default defineConfig(({ mode }) => ({
       ...(mode === 'production' ? { default: exports.worker() } : {}),
       AccountObject: exports.durableObject({ storage: 'sqlite' }),
       SpaceObject: exports.durableObject({ storage: 'sqlite' }),
+      DocFetchFlow: exports.workflow({ name: 'study-doc-fetch' }),
+      FeedPollFlow: exports.workflow({ name: 'study-feed-poll' }),
     },
     env: {
       ASSETS: bindings.assets(),
       ACCOUNT: bindings.durableObject({ worker: 'study', exportName: 'AccountObject' }),
       SPACE: bindings.durableObject({ worker: 'study', exportName: 'SpaceObject' }),
+      DOCUMENTS: bindings.r2({ name: 'study-documents' }),
+      DOC_FETCH_FLOW: bindings.workflow({
+        name: 'study-doc-fetch',
+        worker: 'study',
+        exportName: 'DocFetchFlow',
+      }),
+      FEED_POLL_FLOW: bindings.workflow({
+        name: 'study-feed-poll',
+        worker: 'study',
+        exportName: 'FeedPollFlow',
+      }),
+      // services/fetch (services/fetch/README.md); its secret FETCH_SECRET is set at deploy.
+      FETCH_URL: text('FETCH_URL', 'http://127.0.0.1:8790'),
       NODE_ENV: bindings.text(
         hostEnv.STUDY_NODE_ENV || (mode === 'production' ? 'production' : 'development'),
       ),
@@ -46,7 +61,7 @@ export default defineConfig(({ mode }) => ({
       POSTHOG_HOST: text('POSTHOG_HOST', 'https://us.i.posthog.com'),
       // Secrets are not declared here: a declared secret is required at every deploy, and
       // open-compute refuses an empty one. Each is optional (src/env.ts) and set only when its
-      // feature is wanted: GOOGLE_CLIENT_SECRET, POSTHOG_KEY (README.md, Secrets).
+      // feature is wanted: GOOGLE_CLIENT_SECRET, POSTHOG_KEY, FETCH_SECRET (README.md, Secrets).
     },
   },
 }));

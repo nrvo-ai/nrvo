@@ -5,7 +5,9 @@
 //   node workers/study/scripts/smoke.mjs --url http://study.<account-id>.localhost:8787
 //
 // capabilities → create a space → rename it (the index learns it through the outbox) → an agent
-// token sees Study's MCP tools and no web-only ones → the OAuth flow (Factory's smoke-oauth.mjs).
+// token sees Study's MCP tools and no web-only ones → the OAuth flow (Factory's smoke-oauth.mjs)
+// → a document on example.com fetched through services/fetch (DocFetchFlow) → found by its words.
+// Steps 6–7 need the fetch service running with this Worker's FETCH_SECRET, and the internet.
 // Needs the dev sign-in (DEV_LOGIN=1): it signs in as smoke-study@example.com. Each run creates
 // one space and one token (revoked at the end). No secret is printed. Exits 0 when every step
 // passes, else 1.
@@ -57,8 +59,10 @@ async function op(name, input, what) {
 
 // 1. Capabilities: the unported areas are reported, so the web app hides them.
 const caps = await (await fetch(`${url}/api/capabilities`)).json();
-if (caps?.data?.ported?.wiki !== false) fail(`capabilities: ${JSON.stringify(caps?.data)}`);
-pass('capabilities report the wiki as not ported');
+const ported = caps?.data?.ported;
+if (ported?.documents !== true || ported?.wiki !== false)
+  fail(`capabilities: ${JSON.stringify(caps?.data)}`);
+pass('capabilities report documents ported and the wiki not yet');
 
 // 2. Create a space; it is listed.
 const code = `S${randomBytes(4).toString('hex').toUpperCase()}`;
@@ -115,3 +119,49 @@ const oauth = spawnSync(
 const last = oauth.stdout.trim().split('\n').at(-1) ?? '';
 if (oauth.status !== 0) fail(`OAuth flow: ${last}`);
 pass(`OAuth flow (smoke-oauth.mjs: ${last})`);
+
+// 6. A manager trusts example.com, proposes its page and approves it; the fetch Workflow runs
+// through services/fetch, and jobs.list waitSec holds until it ends.
+await op(
+  'sources.save',
+  { spaceId: space.id, sources: [{ kind: 'domain', value: 'example.com', trust: 'primary' }] },
+  'allowlist',
+);
+const proposed = await op(
+  'documents.propose',
+  { spaceId: space.id, url: 'https://example.com/' },
+  'propose',
+);
+const documentId = proposed.document.id;
+if (proposed.document.status !== 'approved')
+  await op('documents.approve', { documentId }, 'approve');
+const waitUntil = Date.now() + 120_000;
+for (;;) {
+  const pending = await op(
+    'jobs.list',
+    { spaceId: space.id, documentId, status: ['queued', 'running'], waitSec: 25 },
+    'wait',
+  );
+  if (!pending.length) break;
+  if (Date.now() > waitUntil) fail(`jobs still pending after 2 min: ${JSON.stringify(pending)}`);
+}
+const read = await op('documents.read', { documentId }, 'read');
+if (!read.snapshot) {
+  const jobs = await op('jobs.list', { spaceId: space.id, documentId }, 'jobs');
+  fail(
+    `no snapshot: fetchError ${read.document.fetchError ?? 'none'}; jobs ${JSON.stringify(jobs)}`,
+  );
+}
+const textOf = (read.sections ?? []).map((x) => x.text).join(' ');
+// The page's title is "Example Domain"; its text says what the domain is for.
+if (!/example domain/i.test(read.document.title ?? '') || !/documentation/i.test(textOf))
+  fail(`read: title ${read.document.title}; text ${textOf.slice(0, 200)}`);
+pass(
+  `example.com fetched and extracted (${read.snapshot.chars} characters, ${read.outline.length} sections)`,
+);
+
+// 7. Its words find it (FTS5).
+const found = await op('documents.find', { spaceId: space.id, query: 'example domain' }, 'find');
+if (!found.hits.some((h) => h.documentId === documentId))
+  fail(`documents.find "example domain": ${JSON.stringify(found.hits.slice(0, 3))}`);
+pass(`documents.find "example domain" returns it (${found.hits.length} hit(s))`);

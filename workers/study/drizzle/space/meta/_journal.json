@@ -8,6 +8,20 @@
       "when": 1797288642335,
       "tag": "0000_yielding_gunslinger",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797295275514,
+      "tag": "0001_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797295275860,
+      "tag": "0002_documents_fts",
+      "breakpoints": true
     }
   ]
 }

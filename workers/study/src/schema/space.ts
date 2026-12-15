@@ -42,8 +42,9 @@ export type SpaceRow = typeof spaces.$inferSelect;
 export type SpaceRecord = Omit<SpaceRow, 'createdAt' | 'createdBy'> & { createdAt: string };
 
 /**
- * Background work of the space (document fetches, exports, transcriptions): what jobs.list
- * reports. Empty until the documents, export and recordings plans port the work that fills it.
+ * Background work of the space (document fetches and extraction, feed polls; exports and
+ * transcriptions when they are ported): what jobs.list reports. Each job runs as a Workflow
+ * whose instance id is the job id.
  */
 export const jobs = sqliteTable(
   'jobs',
@@ -54,6 +55,8 @@ export const jobs = sqliteTable(
     recordingId: text('recording_id'),
     /** The document a doc_fetch or doc_extract job works on. */
     documentId: text('document_id'),
+    /** The feed a feed_poll job polls. */
+    sourceId: text('source_id'),
     status: text('status', { enum: ['queued', 'running', 'done', 'failed'] }).notNull(),
     progress: text('progress'),
     error: text('error'),

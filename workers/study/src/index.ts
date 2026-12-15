@@ -9,6 +9,8 @@ import './mcp.ts';
 import './ops/index.ts';
 import { routerEnv } from './router.ts';
 
+export { DocFetchFlow } from './flows/docFetch.ts';
+export { FeedPollFlow } from './flows/feedPoll.ts';
 export { AccountObject } from './objects/account.ts';
 export { SpaceObject } from './objects/space.ts';
 export { routerEnv } from './router.ts';
@@ -17,7 +19,7 @@ export { routerEnv } from './router.ts';
  * The areas of Study this server runs. The web app hides an area that is false; Postgres Study
  * sends no `ported`, and the web app shows everything then.
  */
-export const PORTED = { documents: false, wiki: false, recordings: false } as const;
+export const PORTED = { documents: true, wiki: false, recordings: false } as const;
 
 function createApp(env: Env): Hono {
   const s = settings(env);
