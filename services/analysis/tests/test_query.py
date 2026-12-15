@@ -204,3 +204,18 @@ def test_busy_when_two_queries_run(app, client, monkeypatch):
 def test_error_text_with_permission_is_invalid(app, client):
     start(app)
     refused(query(client, sql="SELECT CAST('permission denied' AS INT)"), "query_invalid")
+
+
+@pytest.mark.parametrize("name", ["q", "h_len", "h_tot", "h_keep", "h_rn", "c1", "c2"])
+def test_column_named_like_a_helper_does_not_bypass_sizing(app, client, name):
+    start(app)
+    got = query(client, sql=f"SELECT 'x' AS {name}, repeat('y', 50000000) AS big").json()
+    assert got["truncated"] is True and got["rows"] == []
+    assert got["columns"] == [name, "big"]
+
+
+def test_wide_rows_fill_the_cap(app, client):
+    start(app)
+    cols = ", ".join(f"i AS {'c' * 28}{chr(97 + k)}" for k in range(21))
+    got = query(client, sql=f"SELECT {cols} FROM range(2000) t(i)", limit=2000).json()
+    assert len(got["rows"]) == 2000 and got["truncated"] is False

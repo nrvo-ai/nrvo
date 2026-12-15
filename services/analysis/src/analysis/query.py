@@ -58,19 +58,24 @@ SLOT_WAIT_S = 1.0
 def _sized(ncols: int, limit: int) -> str:
     """SQL over the user's relation ``q``: DuckDB itself keeps the rows within ``limit`` and about ``MAX_BYTES``.
 
-    A row's size is the length of its text form; running totals pick the rows that fit. Python only ever
-    receives those rows, plus the first row that did not fit with every value NULLed (the last column, ``keep``,
-    is false for it). The exact 256 KiB cap is then applied to the kept rows. All of it runs under
-    ``memory_limit`` and the timer.
+    The innermost layer renames the user's columns by position (``c1``..``cn``), so no user column name can
+    reach the helper columns (``h_*``) of the outer layers. A row's size is the sum of its values' text lengths
+    plus a separator each; running totals pick the rows that fit. Python only ever receives those rows, plus the
+    first row that did not fit with every value NULLed (the last column, ``h_keep``, is false for it). The exact
+    256 KiB cap is then applied to the kept rows. All of it runs under ``memory_limit`` and the timer.
     """
-    values = ", ".join(f"CASE WHEN __nrvo_keep THEN #{i} END" for i in range(1, ncols + 1))
+    cols = [f"c{i}" for i in range(1, ncols + 1)]
+    renamed = ", ".join(f"#{i} AS c{i}" for i in range(1, ncols + 1))
+    size = " + ".join(f"coalesce(strlen({c}::VARCHAR), 4) + 1" for c in cols)
+    values = ", ".join(f"CASE WHEN h_keep THEN {c} END" for c in cols)
+    cap = MAX_BYTES - 2
     return (
-        f"SELECT {values}, __nrvo_keep FROM ("
-        f"SELECT *, (__nrvo_tot <= {MAX_BYTES - 2} AND __nrvo_rn <= {limit}) AS __nrvo_keep FROM ("
-        "SELECT *, sum(__nrvo_len) OVER (ORDER BY __nrvo_rn) AS __nrvo_tot FROM ("
-        "SELECT *, row_number() OVER () AS __nrvo_rn, strlen(q::VARCHAR) + 1 AS __nrvo_len "
-        f"FROM q LIMIT {limit + 1})))"
-        f" WHERE __nrvo_tot - __nrvo_len <= {MAX_BYTES - 2} ORDER BY __nrvo_rn"
+        f"SELECT {values}, h_keep FROM ("
+        f"SELECT *, (h_tot <= {cap} AND h_rn <= {limit}) AS h_keep FROM ("
+        "SELECT *, sum(h_len) OVER (ORDER BY h_rn) AS h_tot FROM ("
+        f"SELECT *, row_number() OVER () AS h_rn, 2 + {size} AS h_len FROM (SELECT {renamed} FROM q) "
+        f"LIMIT {limit + 1})))"
+        f" WHERE h_tot - h_len <= {cap} ORDER BY h_rn"
     )
 
 
