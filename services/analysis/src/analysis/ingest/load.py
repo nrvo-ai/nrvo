@@ -701,8 +701,8 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
     The listings say since when the symbol is this asset's. Bars up to that day are its own only when they continue
     the ones stored for it: counted back from that day they have the same closes, and on three days (or all there
     are) the same volumes. Two days in a row with other closes end that, and nothing older than its first stored bar is
-    taken in either. A split or dividend among them that is not stored may be the former holder's, which no bar shows:
-    then they prove nothing. Without that proof everything up to that day is left out, which costs a real bar of the day
+    taken in either. A split among them that is not stored may be the former holder's: then they prove nothing. Such a
+    dividend, which no bar shows, is left out. Without that proof everything up to that day is left out, which costs a real bar of the day
     itself and the history an asset may have from another market.
 
     Returns ``{entity id: reason}`` of those whose stored bars all end before the change and are not continued.
@@ -746,19 +746,24 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
         ), stored_actions AS ({_OLD_ACTIONS}), strange AS (
             SELECT DISTINCT j.entity_id FROM judged j
             JOIN new_actions a ON a.entity_id = j.entity_id AND a.ex_date > greatest(j.first, j.other_until)
-                AND a.ex_date <= j.last_before
+                AND a.ex_date <= j.last_before AND a.kind = 'split'
             ANTI JOIN stored_actions s ON s.entity_id = a.entity_id AND s.ex_date = a.ex_date AND s.kind = a.kind
-                AND NOT s.voided
         )
         SELECT j.entity_id, since, same > 0 AND same >= least(3, traded) AND x.entity_id IS NULL AS proven,
             CASE WHEN proven THEN greatest(first - 1, other_until) ELSE since END AS until,
-            coalesce(last <= since, false) AS waits
+            coalesce(last <= since, false) AS waits, last_before
         FROM judged j LEFT JOIN strange x ON x.entity_id = j.entity_id
         """,
         [ids, since],
     )
     con.execute("DELETE FROM new_bars n USING cuts c WHERE c.entity_id = n.entity_id AND n.date <= c.until")
     con.execute("DELETE FROM new_actions a USING cuts c WHERE c.entity_id = a.entity_id AND a.ex_date <= c.until")
+    con.execute(f"""
+        DELETE FROM new_actions a USING cuts c WHERE c.entity_id = a.entity_id AND a.kind = 'dividend'
+            AND a.ex_date <= c.last_before AND NOT EXISTS (
+                SELECT 1 FROM ({_OLD_ACTIONS}) s
+                WHERE s.entity_id = a.entity_id AND s.ex_date = a.ex_date AND s.kind = a.kind)
+    """)
     # The first trade date may be the other company's too: one from before the change is not taken over.
     con.execute("""
         UPDATE new_series SET first = (SELECT min(date) FROM new_bars b WHERE b.entity_id = new_series.entity_id),

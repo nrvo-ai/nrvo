@@ -63,11 +63,11 @@ def handovers_sql(day: date, table: str = "entity_attrs") -> str:
     """``(entity_id, since, former_id, taken, seen)``: the entities that had, by ``day``, a symbol another one had
     before. Also after they left it: the source may carry the bars of a symbol over to the next one.
 
-    ``since`` is the day the last such symbol came to it and ``former_id`` who had it until then. ``taken`` lists every
-    earlier holder of its symbols as ``{id, since}``, with the first day that one's symbol was here. A seeded ticker may
-    be from long before the day another asset gave the symbol up: then that day counts. ``seen``: the listings files
-    showed the change. Otherwise the symbol was already here in the first file, and when it changed hands is not
-    known. An id merged into this one by an alias is no other holder.
+    ``since`` is the day the last such symbol came to it and ``former_id`` who had it until then. ``taken`` lists
+    every earlier holder of its symbols as ``{id, since}``, with the first day that one's symbol was here. A seeded
+    ticker may be from long before another asset had the symbol: what counts is the first file that shows it.
+    ``seen``: the listings files showed the change. Otherwise the symbol was already here in the first file, and when
+    it changed hands is not known. An id merged into this one by an alias is no other holder.
     """
     aliases = table.rpartition(".")[0]
     aliases = f"{aliases}.aliases" if aliases else "aliases"
@@ -78,15 +78,16 @@ def handovers_sql(day: date, table: str = "entity_attrs") -> str:
                 AND (known_at IS NULL OR CAST(known_at AS DATE) <= DATE '{day.isoformat()}')
             WINDOW facts AS (PARTITION BY entity_id ORDER BY valid_from, recorded_at, src_seq NULLS FIRST)
             QUALIFY value IS DISTINCT FROM lag(value) OVER facts OR lag(entity_id) OVER facts IS NULL
+                OR (src_seq IS NOT NULL AND lag(src_seq) OVER facts IS NULL)
         ), held AS (
             SELECT entity_id, value, valid_from, coalesce(valid_to, lead(valid_from) OVER (
                 PARTITION BY entity_id ORDER BY valid_from, recorded_at, src_seq NULLS FIRST)) AS until
             FROM changes
         ), pairs AS (
             -- Once per holding of the former one: the first day after it, also when a delisting is taken back later.
-            SELECT h.entity_id, f.entity_id AS former_id, f.until, min(greatest(h.valid_from, f.until)) AS since
+            SELECT h.entity_id, f.entity_id AS former_id, f.until, min(h.valid_from) AS since
             FROM held h JOIN held f ON f.value = h.value AND f.entity_id <> h.entity_id
-                AND f.until < coalesce(h.until, DATE 'infinity')
+                AND f.until <= h.valid_from
             WHERE NOT EXISTS (SELECT 1 FROM {aliases} a WHERE a.old_id = f.entity_id AND a.new_id = h.entity_id)
             GROUP BY ALL
         )

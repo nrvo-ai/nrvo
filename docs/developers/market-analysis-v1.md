@@ -264,16 +264,16 @@ data answers `422 no_market_data` (`permanent: false`).
 - a correction (another price or amount, a dividend that was taken back while the answer still has others, an action that moved to another day or was
   missing from an earlier download that covered its day) is known on the day the service downloaded it: before that
   the earlier version is returned;
-- an answer of the source that does not continue the stored history is not loaded: its closes differ
-  by one ratio over all the common days or over the first of them, it has no day in common, or a stored split is
-  missing from it. The asset gets no new bars until the source
-  agrees again; `ingest.coverage` by asset and the ingest's `message` give the reason;
-- an asset that took a symbol another one had before, as the listings files show, has nothing from up to the day of
-  the first file with the new holder (its `symbolSince`): the source may go on giving the old company's bars and
-  actions under that symbol, or carry them over to the next one. Bars from before are there only when they continue
-  the ones already stored for the asset: the same closes, the same volumes on three days with trading, and no split
-  or dividend among them that is not stored. If its stored bars end before that day and the answer does not continue
-  them, the answer is not loaded, as above;
+- an answer of the source that does not continue the stored history is not loaded: its closes differ by one
+  ratio over all the common days or over the first of them, it has no day in common, or a stored split is
+  missing from it. The asset gets no new bars until the source agrees again; `ingest.coverage` by asset and the
+  ingest's `message` give the reason;
+- an asset that took a symbol another one had before, as the listings files show, has nothing from up to the day
+  of the first file with the new holder (its `symbolSince`): the source may go on giving the old company's bars
+  and actions under that symbol, or carry them over to the next one. Bars from before are there only when they
+  continue the ones already stored for the asset: the same closes, the same volumes on three days with trading,
+  and no split among them that is not stored. A dividend of those days that is not stored is left out. If its
+  stored bars end before that day and the answer does not continue them, the answer is not loaded, as above;
 - a driver is returned as one whole release (a **vintage**), the latest downloaded by D. Before the first
   download there are no rows: the index is revised, and what was published then is not known;
 - prices are adjusted only for splits and dividends with an ex-date on or before D.

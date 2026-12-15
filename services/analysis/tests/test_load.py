@@ -650,16 +650,23 @@ def test_an_asset_that_moves_to_a_used_symbol_waits_for_its_own_bars(w):
 
 
 @pytest.mark.parametrize(
-    "theirs", [{"splits": [(OLD[12][0], 2, 1)]}, {"splits": [(OLD[12][0], 21, 20)]}, {"dividends": [(OLD[12][0], 0.9)]}]
+    ("theirs", "status"),
+    [
+        ({"splits": [(OLD[12][0], 2, 1)]}, "failed"),
+        ({"splits": [(OLD[12][0], 21, 20)]}, "failed"),
+        ({"dividends": [(OLD[12][0], 0.9)]}, "loaded"),
+    ],
 )
-def test_a_former_holders_action_among_the_assets_own_bars_is_refused(w, theirs):
+def test_a_former_holders_action_among_the_assets_own_bars_is_not_taken(w, theirs, status):
+    """A split leaves no proof in the bars. A dividend is left out; nor does it take back the asset's own."""
     own = [(d, 50.0 + i / 10, 900 + i) for i, (d, _, _) in enumerate(OLD)]
     listings(w, [A, B], [B], [B], [B], [B])
     beta = w.ids()["BBB"]
     put(w, OLD[TAKEN][0], own[:TAKEN], id=beta, symbol="BBB", dividends=[(OLD[8][0], 0.2)])
     listings_from(w, 5, [("AAA", "Beta Inc")])
     result = put(w, OLD[30][0], own[:30], id=beta, **theirs)
-    assert result.status == "failed" and "another asset's until" in result.error
+    assert result.status == status, result.error
+    assert len(actions(w)) == 1
     assert put(w, OLD[31][0], own[:31], id=beta, dividends=[(OLD[8][0], 0.2)]).status == "loaded"
     assert len(stored(w, beta)) == 31 and len(actions(w)) == 1
 
@@ -688,13 +695,22 @@ def test_a_delisting_taken_back_is_no_new_handover(w):
     assert holders(w, next_day(DAYS[7]))[beta][0] == DAYS[1]
 
 
-def test_a_seed_takes_over_a_symbol_it_had_before_the_files(w):
-    """Its ticker is from long before, yet until that day the files showed the symbol as another asset's."""
+@pytest.mark.parametrize("gap", [0, 5])
+def test_a_seed_takes_over_a_symbol_it_had_before_the_files(w, gap):
+    """Its ticker is from long before, yet the symbol is its own only from the file that shows it. A seed that no
+    file shows takes nothing."""
     alpha = listings(w, [A])["AAA"]
-    attrs = [{"attr": a, "value": v, "valid_from": "2000-01-01"} for a, v in (("ticker", "AAA"), ("name", "Beta Inc"))]
-    seed = w.catalog.add_entity("asset", attrs)
-    assert listings_from(w, 1, [("AAA", "Beta Inc")])["AAA"] == seed
-    assert holders(w, next_day(DAYS[1]))[seed] == (DAYS[1], alpha, {alpha: DAYS[1]}, True)
+    listings_from(w, 1, *[[]] * gap)
+
+    def seed(name):
+        facts = (("ticker", "AAA"), ("name", name))
+        return w.catalog.add_entity("asset", [{"attr": a, "value": v, "valid_from": "2000-01-01"} for a, v in facts])
+
+    seed("Oldco Inc")
+    beta = seed("Beta Inc")
+    assert listings_from(w, gap + 1, [("AAA", "Beta Inc")])["AAA"] == beta
+    day = DAYS[gap + 1]
+    assert holders(w, next_day(day)) == {beta: (day, alpha, {alpha: day}, True)}
 
 
 def test_two_ids_with_one_symbol_and_one_history(w):
