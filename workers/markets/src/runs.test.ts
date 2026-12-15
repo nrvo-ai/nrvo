@@ -393,6 +393,28 @@ describe('nightly', () => {
     expect(await c('runs.list', { deskId })).toHaveLength(1);
   });
 
+  it("another system run of the desk does not stand in for the night's", async () => {
+    const { deskId, c } = await setup();
+    await c('runs.list', { deskId });
+    const start = (client: string) =>
+      runInDurableObject(deskObject(deskId), (obj) =>
+        obj.runSystemOp(
+          { kind: 'desk', id: deskId },
+          'runs.nightly',
+          { deskId, night: WED },
+          client,
+        ),
+      );
+    vi.setSystemTime(at(WED));
+    expect(await start('repair')).toMatchObject({ ok: true });
+    await wake(deskId, at(WED));
+    const rows = await c('runs.list', { deskId });
+    expect(rows.map((r: { requestedBy: string }) => r.requestedBy).sort()).toEqual([
+      'system:nightly',
+      'system:repair',
+    ]);
+  });
+
   it('the service down, then up: one ingest and one run, whatever nights passed', async () => {
     const { deskId, c } = await setup();
     await c('runs.list', { deskId });

@@ -110,7 +110,7 @@ defineOp({
 defineOp({
   name: 'runs.nightly',
   description:
-    "Server only (the desk object's own alarm, 22:30 UTC on weekdays, as the system): a full run of desk deskId for the night of UTC date night (YYYY-MM-DD), requested by system:nightly. Its delivery first starts the service's ingest nightly_<yyyymmdd> (a download of market data; every desk names the same one, so it happens once) and the run waits on the service until that ingest has finished, whatever its result. Calling it again for the same night returns that night's run; while an earlier full run the system requested is still queued (the service down), returns that run instead of queuing another.",
+    "Server only (the desk object's own alarm, 22:30 UTC on weekdays, as the system): a full run of desk deskId for the night of UTC date night (YYYY-MM-DD), requested by system:nightly. Its delivery first starts the service's ingest nightly_<yyyymmdd> (a download of market data; every desk names the same one, so it happens once) and the run waits on the service until that ingest has finished, whatever its result. Calling it again for the same night returns that night's run; while an earlier nightly run is still queued (the service down), returns that run instead of queuing another.",
   kind: 'write',
   surfaces: ['internal'],
   home: ({ deskId }) => deskRef(deskId),
@@ -118,6 +118,7 @@ defineOp({
     // The system has no role: it acts on the desk object it runs in, and only there.
     if (ctx.actor.via !== 'system' || currentObject().self?.id !== input.deskId)
       throw notFound('Desk');
+    const requestedBy = `system:${ctx.actor.clientName}`;
     // After an outage one waiting full run is enough, and a night asked for twice (the object died
     // before noting it was done) has its run already.
     const [existing] = await ctx.db
@@ -127,19 +128,13 @@ defineOp({
         and(
           or(eq(runs.status, 'queued'), gte(runs.createdAt, nightStart(input.night))),
           eq(runs.scope, 'full'),
-          sql`${runs.requestedBy} like 'system:%'`,
+          eq(runs.requestedBy, requestedBy),
         ),
       )
       .orderBy(desc(runs.createdAt), desc(sql`rowid`))
       .limit(1);
     if (existing) return runOut(input.deskId, existing);
-    return queueRun(
-      ctx,
-      input.deskId,
-      'full',
-      `system:${ctx.actor.clientName}`,
-      nightlyIngestKey(input.night),
-    );
+    return queueRun(ctx, input.deskId, 'full', requestedBy, nightlyIngestKey(input.night));
   },
 });
 
