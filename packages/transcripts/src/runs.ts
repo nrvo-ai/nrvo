@@ -1,7 +1,7 @@
 // STT runs: building TranscriptRun v1 from a transcriber's output or an imported transcript,
 // storing a run, and making it the active run of its recording (which re-anchors every edit).
 
-import { type DbOrTx, newId } from '@nrvo/kernel';
+import { type DbOrTx, newId } from '@nrvo/kernel-pg';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import {
   TRANSCRIPT_RUN_SCHEMA,

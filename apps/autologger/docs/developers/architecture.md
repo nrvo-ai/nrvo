@@ -38,7 +38,7 @@ in the change log, and can be undone from the session's **Agents** tab.
 ## Layout
 
 ```
-packages/kernel     what every module and variant builds on (see Platform modules): ops
+packages/kernel-pg     what every module and variant builds on (see Platform modules): ops
                     registry, actor, errors, change log and undo registry, scope hooks,
                     realtime bus, job queue, embedding client, and the kernel tables (users,
                     teams, credentials, changes, jobs) in the `kernel` Postgres schema
@@ -46,7 +46,7 @@ packages/knowledge  the knowledge module (see Platform modules): wiki pages, rev
                     uploads, citations, lint and the knowledge graph, with its tables in the
                     `knowledge` Postgres schema; reaches sessions, transcripts and storage
                     only through its host, which apps/autologger/server/src/knowledge.ts implements
-packages/host       the HTTP shell every app shares: sign-in, OAuth authorization server,
+packages/host-node       the HTTP shell every app shares: sign-in, OAuth authorization server,
                     tokens, the MCP endpoint, RPC mounting, WebSocket routing, web serving
 packages/transcripts the transcripts module: STT runs, edits, the read model, speakers, the stt
                     client and jobs, with its tables in the `transcripts` schema
@@ -75,7 +75,7 @@ apps/autologger/server         HTTP/WS/MCP server and the worker (same codebase,
   src/http          Hono app: auth routes, /api/rpc/:op, exports, static SPA
   src/ws            session, show and companion WebSockets
   src/mcp           AutoLogger's MCP configuration (instructions, prompts) for
-                    @nrvo/host's MCP endpoint and OAuth authorization server
+                    @nrvo/host-node's MCP endpoint and OAuth authorization server
   src/worker        job runner: transcribe, youtube import, waveforms, compilations, YouTube
                     comments, embeddings; media sweep, nightly stt re-runs
 apps/autologger/web            the SPA (this documentation is part of it, from docs/), built on
@@ -181,7 +181,7 @@ client keeps a clock of its own.
 Recordings (`audio_segments`), YouTube comments, the team YouTube sign-in and compilations are
 the media module's tables (`packages/media`, `media` Postgres schema), with the yt-dlp, ffmpeg,
 comment and compilation code; the ops and jobs above are AutoLogger's and call it. Object storage
-is kernel infrastructure (`@nrvo/kernel/storage`); recordings are deleted only through
+is kernel infrastructure (`@nrvo/kernel-pg/storage`); recordings are deleted only through
 the module's `deleteRecordings`, which tells AutoLogger so it removes their transcripts.
 
 Without a transcriber (`DEEPGRAM_API_KEY` or `STT_URL`) or S3 settings those ops answer `unavailable` and the UI says so.

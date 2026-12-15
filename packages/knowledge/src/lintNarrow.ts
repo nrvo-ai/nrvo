@@ -1,8 +1,8 @@
 // wiki.lint's narrowing inputs (countsOnly, only, pageIds, updatedSince): which item lists the
 // result has, how each list's items name their pages, and the in-place narrowing. Pure.
 
-import { knowledgeExtensions } from './config.ts';
 import type { StudyLint, WikiLint } from './contract/index.ts';
+import type { KnowledgeExtensions } from './hostTypes.ts';
 
 /** How a list's items name their pages: one pageId, several (pages[].pageId), citing titles. */
 export type LintItemPages = 'pageId' | 'pages' | 'citedBy' | 'pageless';
@@ -37,9 +37,8 @@ export const STUDY_LINT_LISTS: Record<ListKeys<StudyLint>, LintItemPages> = {
 };
 
 /** The item lists of wiki.lint's result (core, then the study part's when extensions are on). */
-export function lintListKeys(): string[] {
+export function lintListKeys(ext: KnowledgeExtensions | null): string[] {
   const core = Object.keys(CORE_LINT_LISTS);
-  const ext = knowledgeExtensions();
   if (!ext) return core;
   return [
     ...core,

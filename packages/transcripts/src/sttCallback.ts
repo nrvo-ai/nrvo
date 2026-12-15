@@ -7,7 +7,7 @@
 //   worker        LISTEN STT_CALLBACK_CHANNEL → sttWakeups.wake(job id) → runSttJob's wait ends
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { type DbOrTx, jobs } from '@nrvo/kernel';
+import { type DbOrTx, jobs } from '@nrvo/kernel-pg';
 import { eq, sql } from 'drizzle-orm';
 import {
   STT_SIGNATURE_HEADER,

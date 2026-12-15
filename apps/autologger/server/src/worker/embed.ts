@@ -2,7 +2,7 @@
 // without a timestamp matched to the window they describe (`meaning` anchors). Incremental: an
 // unchanged window or an already embedded comment is not sent again.
 
-import { newId, setProgress } from '@nrvo/kernel';
+import { newId, setProgress } from '@nrvo/kernel-pg';
 import { ensureMigrated, sessionTurns } from '@nrvo/transcripts';
 import { and, asc, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.ts';

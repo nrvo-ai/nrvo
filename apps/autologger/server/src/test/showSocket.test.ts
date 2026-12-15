@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { ShowServerMessage } from '@autologger/contract';
-import { attachWebSockets } from '@nrvo/host/ws';
+import { attachWebSockets } from '@nrvo/host-node/ws';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { changeMessage, publish } from '../core/bus.ts';

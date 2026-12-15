@@ -9,8 +9,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { upsertUser } from '@nrvo/host';
-import { type Actor, claimJob, executeOp, jobs, newId, type Surface } from '@nrvo/kernel';
+import { upsertUser } from '@nrvo/host-node';
+import { type Actor, claimJob, executeOp, jobs, newId, type Surface } from '@nrvo/kernel-pg';
 import { audioSegments } from '@nrvo/media/schema';
 import { sttRuns, transcriptTurns } from '@nrvo/transcripts/schema';
 import { eq, sql } from 'drizzle-orm';
@@ -22,8 +22,8 @@ vi.mock('./env.ts', async (orig) => {
   const mod = await orig<typeof import('./env.ts')>();
   return { ...mod, storageConfigured: true, sttConfigured: true };
 });
-vi.mock('@nrvo/kernel/storage', async (orig) => ({
-  ...(await orig<typeof import('@nrvo/kernel/storage')>()),
+vi.mock('@nrvo/kernel-pg/storage', async (orig) => ({
+  ...(await orig<typeof import('@nrvo/kernel-pg/storage')>()),
   requireStorage: () => {},
   presignServerGet: async (key: string) => `http://s3.test/get/${key}?X-Amz-Signature=sig`,
   presignServerPut: async (key: string) => `http://s3.test/put/${encodeURIComponent(key)}`,

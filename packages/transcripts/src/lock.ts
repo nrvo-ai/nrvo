@@ -1,7 +1,7 @@
 // One writer at a time per session transcript: every op or job that stores edits, switches runs
 // or rebuilds the read model takes this lock first (until its transaction ends).
 
-import { type DbOrTx, notFound } from '@nrvo/kernel';
+import { type DbOrTx, notFound } from '@nrvo/kernel-pg';
 import { sql } from 'drizzle-orm';
 import { transcriptsHost } from './config.ts';
 

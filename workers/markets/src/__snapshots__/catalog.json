@@ -1,0 +1,1027 @@
+[
+  {
+    "name": "authored.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "List what has been written on the desk, one kind at a time, newest-updated first, in pages. kind exposure: directed links { id, fromId, toId (entity ids from market_entities), kind, effect, strength 0..1, citationDate, citations, note }. kind label: groups { id, name, description, level, specialist, weighting, evidence }; read the desk's labels before adding your own (ids for labels_addMember and labels_upsert come from here or from the write's answer). kind membership: { id, labelId, memberKind (asset: memberId is an entity id; label: memberId is a label id), memberId, since, until (YYYY-MM-DD; until set means it ended) }; labelId (a label id) lists only that label's memberships and is refused for other kinds. kind note: notes and longer write-ups { id, kind (note|writeup), title, body, refs } from notes_upsert, the way to read earlier research. Every item has deskId, createdAt and updatedAt (ISO 8601 UTC). limit 1..200, default 50. Returns { items, nextCursor }: pass nextCursor as cursor for the next page; null when there is none. Reads the desk's own data only (not the analysis service); nothing is written.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "exposure",
+            "label",
+            "membership",
+            "note"
+          ]
+        },
+        "labelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "deskId",
+        "kind"
+      ]
+    }
+  },
+  {
+    "name": "changes.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Recent changes on a desk (newest first, at most `limit`, default 50): what changed (entity exposure, label, membership or note, its id, create/update/delete and a summary such as \"Exposure ZIM → WMT (input_cost)\"), who made it (actorName; via mcp for agents, with clientName) and whether it was undone (revertedAt). Every write made by one tool call shares a groupId. Undo one change with changes_revert(changeId) or a whole call with changes_revertGroup(groupId).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "deskId"
+      ]
+    }
+  },
+  {
+    "name": "changes.revert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Undo one change on a desk (changeId from changes_list): restores what it changed (a created item is removed, a deleted one comes back, an update is put back). Only the latest change of an item can be undone (conflict otherwise: undo the newer one first). Agents can undo only changes agents made (via mcp); a person's change is forbidden here and is undone by a person. The undo is itself a change, so undoing it redoes the original. Returns the undo's changeId.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "changeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "changeId"
+      ]
+    }
+  },
+  {
+    "name": "changes.revertGroup",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Undo every change one tool call made on a desk, in one step (groupId from changes_list). All or nothing: if an item in the group was changed again later by another call, nothing is undone and it fails with conflict (undo the newer change first; later changes already undone do not count). Agents can undo only groups agents made: a group with a change a person made is forbidden here. Changes of the group already undone one by one are skipped. The undo is recorded as a new group (the returned groupId): undoing that group redoes the call. Returns how many changes were undone.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "groupId"
+      ]
+    }
+  },
+  {
+    "name": "desks.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "The desks you can use, one per team you belong to: [{ deskId, name }], where deskId is the team id and name the team name (\"<you> (personal)\" is your own). Every other tool takes the deskId of the desk it works on. A desk holds the team’s authored market data (exposures and notes) and its change log.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "exposures.delete",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Delete an exposure of the desk (id from exposures_upsert or changes_list). Recorded in the change log and undoable (changes_revert restores it).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "deskId",
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "exposures.upsert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Write an exposure: a directed link from one reference entity to another (fromId → toId), with its kind (supplier, customer, input_cost, competitor, holding, route, other), its effect on the \"to\" side (positive, negative, unknown), the strength you judge (0..1), the date its evidence speaks for (citationDate, YYYY-MM-DD) and its citations: SEC filing references { accession (e.g. 0000950170-23-012345), section, quote (copied exactly) } or quote anchors { anchor }. fromId and toId are entity ids of the analysis service (e_ followed by 16 letters and digits), never tickers: an id the service does not know (a ticker included) is refused with bad_request naming the closest entities, and an id the service merged into another is stored as the live id. Without id it creates an exposure; with id (from an earlier answer) it replaces that exposure's fields. Recorded in the desk's change log (changes_list) and undoable (changes_revert). Returns the exposure.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "fromId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "toId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "supplier",
+            "customer",
+            "input_cost",
+            "competitor",
+            "holding",
+            "route",
+            "other"
+          ]
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "positive",
+            "negative",
+            "unknown"
+          ]
+        },
+        "strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "citationDate": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "citations": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "accession": {
+                    "type": "string",
+                    "pattern": "^\\d{10}-\\d{2}-\\d{6}$"
+                  },
+                  "section": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "quote": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  }
+                },
+                "required": [
+                  "accession",
+                  "section",
+                  "quote"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "anchor": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "deskId",
+        "fromId",
+        "toId",
+        "kind",
+        "effect",
+        "strength",
+        "citations"
+      ]
+    }
+  },
+  {
+    "name": "graph.neighbors",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "The exposures around one entity on the desk, within `depth` hops (1..3, default 1), nearest first. An edge reads: fromId is exposed to toId through kind (supplier, customer, input_cost, competitor, holding, route, other), with effect on the \"to\" side (positive, negative, unknown) and strength 0..1. entityId is an analysis-service entity id (from market_entities), never a ticker. direction out follows edges from the entity onward (fromId = the entity, then the toId it reaches), in follows them backwards (toId = the entity), both (default) either way. Depth 1 is the edges touching the entity; depth 2 adds the edges touching the entities those reach; an entity is never visited twice. Returns { edges: [the exposure plus depth], truncated } ordered by depth then id; truncated is true when more than `limit` (1..200, default 50) edges qualified. Reads the authored data only; nothing is written.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "depth": {
+          "default": 1,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "direction": {
+          "default": "both",
+          "type": "string",
+          "enum": [
+            "out",
+            "in",
+            "both"
+          ]
+        }
+      },
+      "required": [
+        "deskId",
+        "entityId"
+      ]
+    }
+  },
+  {
+    "name": "labels.addMember",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Add a member to a label (labelId from labels_upsert): memberKind asset (memberId: an entity id of the analysis service, e_ followed by 16 letters and digits, never a ticker; an unknown id is refused with bad_request naming the closest entities) or label (memberId: another label of this desk whose level is lower than this label's; adding must not make a label its own ancestor, which is refused with bad_request). since (YYYY-MM-DD, optional) is when the membership started; it stays open until labels_endMember. Adding a member the label already has, ended or not, is refused with conflict. Recorded in the change log and undoable (changes_revert). Returns the membership.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "labelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "memberKind": {
+          "type": "string",
+          "enum": [
+            "asset",
+            "label"
+          ]
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "since": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "deskId",
+        "labelId",
+        "memberKind",
+        "memberId"
+      ]
+    }
+  },
+  {
+    "name": "labels.delete",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Delete a label of the desk (id from labels_upsert or changes_list). Refused with conflict while the label has memberships of its own (members it holds) or is a member of another label: remove them first with labels_removeMember (labels_endMember only closes a membership and keeps its row, which still blocks deletion). Recorded in the change log and undoable (changes_revert restores it).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "deskId",
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "labels.endMember",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "End a membership (membershipId from labels_addMember or changes_list): it stops belonging on `until` (YYYY-MM-DD, not before its since). The row stays, so the label's past membership is still known; use this when a member left the label. An already ended membership is refused with conflict. Recorded in the change log and undoable (changes_revert). Returns the membership.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "membershipId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "until": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        }
+      },
+      "required": [
+        "deskId",
+        "membershipId",
+        "until"
+      ]
+    }
+  },
+  {
+    "name": "labels.removeMember",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Delete a membership (membershipId from labels_addMember or changes_list), as if it had never been: for mistakes. When the member stopped belonging, use labels_endMember instead, which keeps the history. Recorded in the change log and undoable (changes_revert restores it).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "membershipId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "deskId",
+        "membershipId"
+      ]
+    }
+  },
+  {
+    "name": "labels.upsert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Write a label: a named group of assets (level 0) or of labels of a lower level (level 1, 2, …; a label holds only labels whose level is below its own, so levels also order the hierarchy), with a description, the specialist that wrote it (a short name such as \"shipping\" or \"retail\") and its evidence: what supports the grouping, each { kind, ref, runId? } with kind exposure (ref: an exposure id on this desk), anchor (a documents quote anchor), filing (an SEC accession number) or run (ref: a run id of the analysis service). Members are equally weighted. Without id it creates a label; with id (from an earlier answer) it replaces that label's fields; a new level is refused with bad_request, naming the membership, when it would break the level rule for the label's existing memberships. Add members with labels_addMember. Recorded in the desk's change log (changes_list) and undoable (changes_revert). Returns the label.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "default": "",
+          "type": "string",
+          "maxLength": 4000
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "specialist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "evidence": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "exposure",
+                  "anchor",
+                  "filing",
+                  "run"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "deskId",
+        "name",
+        "level",
+        "specialist",
+        "evidence"
+      ]
+    }
+  },
+  {
+    "name": "market.entities",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Find reference entities in the analysis service: the source of every entity id used by the other tools (exposures, labels, graph_neighbors, market_read). Pass q to search by ticker or name (exact ticker scores 3, name prefix 2, name contains 1; ids are never searched) or ids (1..50 entity ids) to look them up (an id the service merged into another comes back as its live id; unknown ids are left out). Tickers are attributes that change, ids are permanent: always keep the id. asOf (YYYY-MM-DD) gives the ticker and name valid on that day, default today. limit 1..50, default 10 (search only). Returns [{ id, kind (asset, company, sector, driver, filing), ticker, name, score }], best first. Read only; the live catalog, not a run.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "q": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "ids": {
+          "minItems": 1,
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "asOf": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "limit": {
+          "default": 10,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "deskId"
+      ]
+    }
+  },
+  {
+    "name": "market.query",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Run one read-only SQL SELECT (DuckDB) over an analysis run, for what the named reads of market_read do not cover; prefer market_read. Tables: run.* are the run's computed tables, run.run_info and run.snapshot (the authored snapshot as JSON); cat.* is the entity catalog frozen when the run executed (join on entity ids, never tickers). Every computed row has run_id and data_through (the date it was usable from); asOf is not applied, so filter data_through yourself (and pit_date: take the latest snapshot at or before the day) to see only what was computed by a day; the desk's authored data is the run's snapshot, taken at snapshotAt, so a run whose snapshotAt is later than a day may contain hindsight for it. Tables (name (kind): columns):\nrun.run_info (metadata): run_id varchar, scope varchar, base_run_id varchar, snapshot_seq bigint, snapshot_at timestamp\nrun.snapshot (metadata): snapshot json\ncat.aliases (catalog): old_id varchar, new_id varchar, at timestamp\ncat.entities (catalog): id varchar, kind varchar, created_at timestamp\ncat.entity_attrs (catalog): entity_id varchar, attr varchar, value varchar, valid_from date, valid_to date, known_at timestamp\nOne statement, SELECT only (anything else is refused with bad_request, as are syntax errors, with DuckDB's message); no files or URLs. runId picks one of this desk's finished runs (from runs_get), default its latest finished one. limit 1..2000 rows, default 500, at most 256 KiB cut from the end with truncated true; timeoutMs 1..30000, default 15000 (a timeout is unavailable: retry cheaper). Returns { runId, baseRunId, snapshotSeq, snapshotAt, columns, rows: [[value]], truncated }: the run and snapshot the SQL saw. Read only.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "sql": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "limit": {
+          "default": 500,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        },
+        "timeoutMs": {
+          "default": 15000,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30000
+        }
+      },
+      "required": [
+        "deskId",
+        "sql"
+      ]
+    }
+  },
+  {
+    "name": "market.read",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Run a named read over an analysis run. Prefer it to market_query. name and params: \"run.orphans\" (no params): the entity ids in the desk's exposures and memberships that the catalog could not resolve, rows { source (exposure|membership), id (the authored item's id), entityId }; \"entity.attrs\" (params { ids: [entity ids] }, from market_entities): rows { entityId, attr, value } for the attributes ticker, name, sic, exchange, listed, delisted, delist_reason valid on asOf (today without it), from the catalog frozen when the run executed. asOf (YYYY-MM-DD) filters by when data was valid or computed: rows of computed tables whose data_through (and pit_date) is on or before it, attributes valid on it, and nothing (not an error) when asOf is before any data. It does not filter the desk's authored data by when it was written: that is the run's snapshot, taken at snapshotAt. A result whose snapshotAt is later than asOf may contain hindsight (exposures and labels written after that day) and must not be used to score a past window. runId (from runs_get's service run) picks one of this desk's finished runs, default its latest finished one; none finished yet is unavailable. limit 1..2000 rows, default 200; at most 256 KiB, cut from the end with truncated true. Returns { runId, baseRunId, snapshotSeq, snapshotAt, rows, truncated }: the run and authored snapshot that produced the rows (snapshotAt: when that snapshot was taken). Read only.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "params": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "asOf": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "limit": {
+          "default": 200,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        }
+      },
+      "required": [
+        "deskId",
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "notes.delete",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Delete a note or write-up of the desk (id from notes_upsert or changes_list). Recorded in the change log and undoable (changes_revert restores it).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "deskId",
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "notes.upsert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Write a note (kind note: a short observation) or a write-up (kind writeup: a longer analysis) on the desk: a title, a Markdown body and refs to what it is about, each { kind, ref, runId? }: kind exposure, label or note (ref: its id on this desk), entity (ref: an analysis-service entity id), anchor (a documents quote anchor), filing (an SEC accession number) or run (ref: a run id of the analysis service; runId optional, the run a result came from). Without id it creates one; with id it replaces that note's fields. Recorded in the change log and undoable (changes_revert). Returns the note.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "note",
+            "writeup"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "refs": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "exposure",
+                  "label",
+                  "note",
+                  "entity",
+                  "anchor",
+                  "filing",
+                  "run"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "deskId",
+        "kind",
+        "title",
+        "body",
+        "refs"
+      ]
+    }
+  },
+  {
+    "name": "runs.get",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "One analysis run of a desk (id from runs_start or runs_list): { run, service, serviceError, delivery }. run is the desk's record (status queued, started or failed, as in runs_list). service is the analysis service's run once started: runId, status (queued, running, done, failed), startedAt, finishedAt, error, baseRunId, snapshotAt (when the authored data it is built from was taken) and orphans [{ source: exposure|membership, id: your exposure's or membership's id, entityId: the id the service cannot resolve }]; null before the run started. When the service cannot be reached, service is null and serviceError says why (the run itself is unaffected). A queued run waiting for the service has run.error set to the last failed attempt and delivery { attempts, nextAttemptAt } (retries back off up to 10 minutes apart).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "deskId",
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "runs.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "A desk's analysis runs, newest first (at most limit, default 20): id, scope (full or authored), snapshotSeq (the change sequence of the authored data it is computed from), status (queued: not yet accepted by the analysis service; started: accepted, serviceRunId set; failed: refused, error says why), error, requestedBy (a user id, or system:nightly for the weekday full run) and createdAt. runs_get(id) adds the service's own status and the run's orphans.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "deskId"
+      ]
+    }
+  },
+  {
+    "name": "runs.nightly",
+    "kind": "write",
+    "surfaces": [
+      "internal"
+    ],
+    "description": "Server only (the weekday 22:30 UTC cron, as the system): runs_start with scope full on desk deskId, requested by system:nightly. While a full run the system requested is still queued (the service down), returns that run instead of queuing another.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        }
+      },
+      "required": [
+        "deskId"
+      ]
+    }
+  },
+  {
+    "name": "runs.start",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Start an analysis run of a desk on the analysis service. scope \"full\" recomputes everything from market data (the desk also gets one every weekday at 22:30 UTC, after the US close); scope \"authored\" reuses the market data of this desk's latest finished full run and recomputes only what depends on your authored data (it fails if no full run of this desk has finished yet). The run is computed from the desk's authored data (exposures, labels, memberships) as of now: snapshotSeq is the change sequence it captures, and later writes are not in it. Runs are asynchronous: this returns the run at once with status queued; the desk then sends it to the service, retrying while the service is unreachable, and it becomes started (serviceRunId set) or failed (error says why). Poll runs_get(id) to follow it. In this version a run computes no analysis yet: it reports only orphans (entity ids in your exposures and memberships the service cannot resolve) and provenance (runId, snapshotSeq). Not in the change log: a run request cannot be undone.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "full",
+            "authored"
+          ]
+        }
+      },
+      "required": [
+        "deskId",
+        "scope"
+      ]
+    }
+  },
+  {
+    "name": "tokens.create",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Create a personal access token for an agent (Authorization: Bearer <token> on /mcp). The secret is shown once.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "tokens.list",
+    "kind": "read",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Your personal access tokens (for connecting an agent). Secrets are never shown.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "tokens.revoke",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Revoke one of your personal access tokens (tokenId from tokens_list).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "tokenId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "tokenId"
+      ]
+    }
+  }
+]

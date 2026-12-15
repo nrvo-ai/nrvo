@@ -15,7 +15,11 @@ plugins/*/evals/results/
 apps/study/server/data/
 
 # Factory run-time data
-apps/factory/server/data/
+workers/factory/data/
+
+# cf (open-compute / Cloudflare) build output, generated Worker types and dev state; dev secrets
+.cloudflare/
+.dev.vars*
 
 
 # YouTube cookies and other deploy secrets mounted by compose (apps/autologger/secrets/)

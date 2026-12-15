@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { CommentHotspot, YoutubeComment } from '@autologger/contract';
-import { newId } from '@nrvo/kernel';
+import { newId } from '@nrvo/kernel-pg';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, schema } from '../db/client.ts';

@@ -2,7 +2,7 @@
 //
 // - Uploads stuck in `uploading` (media.createUpload without media.completeUpload): the row and
 //   any partial object or multipart upload.
-// - Multipart uploads (files over 32 MiB, @nrvo/kernel/storage) started longer ago than the upload age and
+// - Multipart uploads (files over 32 MiB, @nrvo/kernel-pg/storage) started longer ago than the upload age and
 //   never completed or aborted: their parts are not objects, so nothing else would remove them.
 // - `sessions/<id>/` prefixes whose session no longer exists, and `shows/<id>/` objects whose show
 //   or compilation no longer exists. Deletes remove these after commit, best effort (#124); a
@@ -32,7 +32,7 @@ import {
   deletePrefix,
   listChildPrefixes,
   listObjects,
-} from '@nrvo/kernel/storage';
+} from '@nrvo/kernel-pg/storage';
 import { deleteRecordings } from '@nrvo/media';
 import { runBlobKeys } from '@nrvo/transcripts';
 import { and, eq, inArray, lt, sql } from 'drizzle-orm';

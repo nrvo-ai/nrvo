@@ -50,7 +50,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
-import { qk, useLint, useOp, useProposedCount, useWikiPages } from './api.ts';
+import { qk, useLint, useOp, usePorted, useProposedCount, useWikiPages } from './api.ts';
 
 /** Plural labels for the sidebar and the index ("Practices"). */
 export const KIND_PLURAL: Record<StudyKind, string> = {
@@ -303,9 +303,11 @@ function SpaceSidebar({ spaceId }: { spaceId: string }) {
   const search = useSearch();
   const { isMobile, setOpenMobile } = useSidebar();
   const space = useOp(qk.space(spaceId), 'spaces.get', { spaceId });
-  const pages = useWikiPages(spaceId);
-  const proposed = useProposedCount(spaceId);
-  const lint = useLint(spaceId);
+  // Areas this server does not run yet are left out, links and queries alike.
+  const has = usePorted();
+  const pages = useWikiPages(spaceId, has('wiki'));
+  const proposed = useProposedCount(spaceId, has('documents'));
+  const lint = useLint(spaceId, has('wiki'));
 
   // The phone sheet closes once a link is followed.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `path` and `search` are the trigger
@@ -344,45 +346,55 @@ function SpaceSidebar({ spaceId }: { spaceId: string }) {
                 label="Overview"
                 active={rel === '/' || rel === ''}
               />
-              <NavItem
-                href={`${base}/wiki`}
-                icon={BookText}
-                label="Wiki"
-                active={rel === '/wiki' && !kindParam}
-              />
+              {has('wiki') && (
+                <NavItem
+                  href={`${base}/wiki`}
+                  icon={BookText}
+                  label="Wiki"
+                  active={rel === '/wiki' && !kindParam}
+                />
+              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
 
-        <SidebarGroup>
-          <SidebarGroupLabel>Review</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <NavItem
-                href={`${base}/documents`}
-                icon={FileText}
-                label="Documents"
-                active={at('/documents')}
-                badge={proposed.data?.total}
-                badgeLabel="waiting for a decision"
-              />
-              <NavItem
-                href={`${base}/skills`}
-                icon={Sparkles}
-                label="Skill approvals"
-                active={at('/skills')}
-                badge={toApprove}
-                badgeLabel="to approve"
-              />
-              <NavItem
-                href={`${base}/exports`}
-                icon={Package}
-                label="Exports"
-                active={at('/exports')}
-              />
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        {(has('documents') || has('wiki')) && (
+          <SidebarGroup>
+            <SidebarGroupLabel>Review</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {has('documents') && (
+                  <NavItem
+                    href={`${base}/documents`}
+                    icon={FileText}
+                    label="Documents"
+                    active={at('/documents')}
+                    badge={proposed.data?.total}
+                    badgeLabel="waiting for a decision"
+                  />
+                )}
+                {has('wiki') && (
+                  <NavItem
+                    href={`${base}/skills`}
+                    icon={Sparkles}
+                    label="Skill approvals"
+                    active={at('/skills')}
+                    badge={toApprove}
+                    badgeLabel="to approve"
+                  />
+                )}
+                {has('exports') && (
+                  <NavItem
+                    href={`${base}/exports`}
+                    icon={Package}
+                    label="Exports"
+                    active={at('/exports')}
+                  />
+                )}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
 
         {topics.length > 0 && (
           <SidebarGroup>
@@ -435,25 +447,31 @@ function SpaceSidebar({ spaceId }: { spaceId: string }) {
           </SidebarGroup>
         )}
 
-        <SidebarGroup>
-          <SidebarGroupLabel>Collect</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <NavItem
-                href={`${base}/sources`}
-                icon={Library}
-                label="Sources"
-                active={at('/sources')}
-              />
-              <NavItem
-                href={`${base}/recordings`}
-                icon={Mic}
-                label="Recordings"
-                active={at('/recordings')}
-              />
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        {(has('documents') || has('recordings')) && (
+          <SidebarGroup>
+            <SidebarGroupLabel>Collect</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {has('documents') && (
+                  <NavItem
+                    href={`${base}/sources`}
+                    icon={Library}
+                    label="Sources"
+                    active={at('/sources')}
+                  />
+                )}
+                {has('recordings') && (
+                  <NavItem
+                    href={`${base}/recordings`}
+                    icon={Mic}
+                    label="Recordings"
+                    active={at('/recordings')}
+                  />
+                )}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
       </SidebarContent>
       <SidebarFooter className="border-t border-sidebar-border">
         <SidebarMenu>

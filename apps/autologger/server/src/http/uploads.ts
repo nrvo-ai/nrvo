@@ -4,7 +4,7 @@
 // id (an unguessable slot that wiki.createUpload created) is the credential, as a presigned URL's
 // signature would be. The body is stored where the save (bodyUploadId / appendUploadId) reads it.
 
-import { putObjectBody } from '@nrvo/kernel/storage';
+import { putObjectBody } from '@nrvo/kernel-pg/storage';
 import { and, eq, gt } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { db, schema } from '../db/client.ts';

@@ -1,1 +1,0 @@
-ALTER TABLE "factory"."cards" ADD COLUMN "held" boolean DEFAULT false NOT NULL;

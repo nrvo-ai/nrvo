@@ -14,8 +14,8 @@ vi.mock('../env.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../env.ts')>()),
   transcriptionConfigured: true,
 }));
-vi.mock('@nrvo/kernel/storage', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nrvo/kernel/storage')>()),
+vi.mock('@nrvo/kernel-pg/storage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nrvo/kernel-pg/storage')>()),
   presignUploadTarget: async (_key: string, contentType: string) => ({
     uploadUrl: 'http://upload.invalid/put',
     headers: { 'Content-Type': contentType },

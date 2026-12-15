@@ -10,7 +10,7 @@
 // audio segment). Field names keep AutoLogger's (`showId`, `sessionId`, `audioSegmentId`) where
 // they mirror stored columns.
 
-import type { Ctx, DbOrTx, ScopeCtx } from '@nrvo/kernel';
+import type { Ctx, DbOrTx, ScopeCtx } from '@nrvo/kernel-pg';
 import type { TranscriptRule } from './contract/transcriptRules.ts';
 import type { TranscriptStatus } from './contract/types.ts';
 

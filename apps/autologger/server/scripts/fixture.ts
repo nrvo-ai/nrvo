@@ -9,8 +9,8 @@
 // a fixed word list walked by a seeded counter. Audio is a short silent WAV per session (at most
 // 30 s, written in pure Node) and is uploaded only when object storage is configured.
 
-import { type Actor, executeOp, newId } from '@nrvo/kernel';
-import { storageAvailable } from '@nrvo/kernel/storage';
+import { type Actor, executeOp, newId } from '@nrvo/kernel-pg';
+import { storageAvailable } from '@nrvo/kernel-pg/storage';
 import { eq } from 'drizzle-orm';
 
 export const OWNER_EMAIL = 'fixture-owner@example.com';

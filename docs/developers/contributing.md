@@ -53,9 +53,10 @@ work and are not transcribed. More on storage and the worker in [Self-hosting](/
   parameter properties), and relative imports end in `.ts`.
 - Schema changes: edit the owning `schema.ts` (the app's: `apps/autologger/server/src/db/schema.ts`;
   the kernel's or a module's: `packages/<name>/src/schema.ts`), then run `npx drizzle-kit generate`
-  in `apps/autologger/server`, and also in `apps/study/server` and `apps/factory/server` for kernel and module tables (Factory
-  takes the kernel's only). Never
-  edit generated migrations.
+  in `apps/autologger/server`, and also in `apps/study/server` for kernel and module tables.
+  Factory's own tables (`workers/factory/src/schema/account.ts`, `team.ts`): `npm run db:generate
+  -w @nrvo/factory`, two sets each object applies on start; it takes no `kernel-pg` tables (see
+  [recipes/schema-change.md](recipes/schema-change.md)). Never edit generated migrations.
 - UI keeps the established look: see `apps/autologger/web/DESIGN.md` and the shared design system in
   `packages/ui` (its `CLAUDE.md`). The primitives are shadcn/ui components on Base UI (style
   `base-nova`, Tailwind v4); `packages/ui/components.json` describes that setup, so the shadcn

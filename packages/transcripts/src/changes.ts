@@ -9,7 +9,7 @@ import {
   changes,
   conflict,
   recordRevert,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, eq, gt, sql } from 'drizzle-orm';
 import { transcriptsHost } from './config.ts';
 import { lockTranscript } from './lock.ts';

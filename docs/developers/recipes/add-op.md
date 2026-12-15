@@ -50,14 +50,14 @@ defineOp({
   (`apps/autologger/server/src/core/authz.ts`). Missing access is `not_found`.
 - **Record every content write** with `snapshot(...)` before/after (kernel `op.ts`). A new
   entity kind needs a `TABLES` entry in `apps/autologger/server/src/ops/changes.ts` (see
-  `packages/kernel/recipes/change-entity.md` for the change-entity options).
+  `packages/kernel-pg/recipes/change-entity.md` for the change-entity options).
 - **Publish** with `ctx.publish` (sent after commit); use `invalidate` when many rows change.
   Session content goes on `sessionTopic(id)`, show-level things (jobs, sessions, compilations,
   changes, devices) on `showTopic(id)` (`core/bus.ts`; message types in the contract's `ws.ts`).
 - Side effects that must only happen after commit (deleting S3 objects, waking the worker) go in
   `ctx.afterCommit(task)`.
 - Throw the kernel's error helpers (`badRequest`, `conflict`, `unavailable`, … from
-  `@nrvo/kernel`, defined in `packages/kernel/src/errors.ts`).
+  `@nrvo/kernel-pg`, defined in `packages/kernel-pg/src/errors.ts`).
 - Map rows to entities in `ops/map.ts`; never return raw rows.
 - A new domain file is imported in `ops/index.ts`. Append it: import order is the MCP tool
   order, which agents and tests see. Never rename an existing op.
@@ -109,7 +109,7 @@ The same rules, in Study's files:
   (`apps/study/server/src/scopes.ts`); missing access is `not_found`. Trust decisions stay
   human-only: web surface only, never `mcp` (see `apps/study/CLAUDE.md`).
 - Record writes with `ctx.record` and before/after snapshots; a new entity kind needs a
-  `registerChangeEntity` (`packages/kernel/recipes/change-entity.md`). Publish with `ctx.publish`.
+  `registerChangeEntity` (`packages/kernel-pg/recipes/change-entity.md`). Publish with `ctx.publish`.
 - MCP: instructions, prompts and the `destructive` pattern are in `apps/study/server/src/mcp.ts`.
 - Tests: `apps/study/server/src/*.test.ts` (`study.test.ts` is the harness to copy: real Postgres
   in a sibling `_study` database, a signed-in actor, calls through the registry).

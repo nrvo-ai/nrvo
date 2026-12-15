@@ -10,7 +10,7 @@ import {
   type OpInput,
   type OpName,
   type Surface,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {

@@ -1,12 +1,11 @@
 // Scopes: what data belongs to and what access is checked against. The kernel knows no nouns;
-// each variant registers its scope kinds (AutoLogger: team, show, session; a Student variant:
-// team, course, lecture) with how to find one and what an actor may do there. Modules authorize
-// with `requireScope`; missing access answers not_found so other teams' ids are not confirmed.
+// each variant registers its scope kinds (Factory: team, card) with how to find one and what an
+// actor may do there. Modules authorize with `requireScope`; missing access answers not_found so
+// other teams' ids are not confirmed. Checks read only the object's own `db` and the caller's
+// `role` the router resolved in the account object.
 
-import { db } from './db.ts';
 import { forbidden, notFound } from './errors.ts';
-import type { Actor, Ctx } from './op.ts';
-import type { Tx } from './register.ts';
+import type { Ctx } from './op.ts';
 
 export type AccessLevel = 'read' | 'write' | 'manage';
 
@@ -22,11 +21,11 @@ export interface ScopeInfo<Row = unknown> {
   row: Row;
 }
 
-/** The part of an op context scope checks use: who asks, inside which transaction. */
-export type ScopeCtx = Pick<Ctx, 'actor' | 'db'>;
+/** The part of an op context scope checks use: who asks, with which role, in which database. */
+export type ScopeCtx = Pick<Ctx, 'actor' | 'db' | 'role'>;
 
 export interface ScopeKind<Row = unknown> {
-  /** Shown in not_found messages ("Show not found."). */
+  /** Shown in not_found messages ("Card not found."). */
   label: string;
   /** The scope, or null when it does not exist. */
   resolve(ctx: ScopeCtx, id: string): Promise<ScopeInfo<Row> | null>;
@@ -83,14 +82,4 @@ export async function requireScope<Row = unknown>(
   if (!atLeast(access, need))
     throw forbidden(def.denied?.(need) ?? 'You do not have access to do this.');
   return { info, access };
-}
-
-/** requireScope outside an op (socket handshakes): true when the actor can read the scope. */
-export async function canReadScope(actor: Actor, scope: Scope): Promise<boolean> {
-  return db.transaction(async (tx: Tx) =>
-    scopeAccess({ actor, db: tx }, scope).then(
-      (a) => a !== null,
-      () => false,
-    ),
-  );
 }

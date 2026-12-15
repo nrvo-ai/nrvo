@@ -1,0 +1,2060 @@
+[
+  {
+    "name": "me.get",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Who you are acting as: your user (id, email, name) and your personal team id (where spaces you create go by default).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "teams.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Your teams with your role (owner, admin, member). `personal` marks your own one-person team. Use a team id with spaces_list or spaces_create.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "spaces.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "The spaces you can open (a space is a research topic or a course with its own wiki, allowed sources and documents), with your access (read, write or manage). Optional teamId narrows to one team.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "description": "Only spaces of this team (from teams_list). Default: all.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    }
+  },
+  {
+    "name": "spaces.get",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "One space (spaceId from spaces_list): name, code, description, its seed topic map (the hub pages agents start from) and export settings, with your access.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Space id from spaces_list."
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "spaces.create",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Create a space (a research topic or a course) in a team you belong to (default: your personal team). `topicMap` lists the seed hub titles. Its allowlist starts empty: a human adds trusted sources in the web app.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "description": "Team that owns the space (from teams_list). Default: your personal team.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "kind": {
+          "default": "topic",
+          "type": "string",
+          "enum": [
+            "topic",
+            "course"
+          ]
+        },
+        "code": {
+          "description": "Short code (default: from the name).",
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,15}$"
+        },
+        "description": {
+          "default": "",
+          "type": "string",
+          "maxLength": 2000
+        },
+        "topicMap": {
+          "default": [],
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "spaces.update",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Change a space’s name, description, seed topic map or export settings (plugin name, license as an SPDX id — MIT, Apache-2.0, BSD-3-Clause, ISC or CC-BY-4.0 — and author name for plugin.json and LICENSE, GitHub owner/repo and the Study GitHub App installation id). The repository and installation id are set together (a GitHub target) or both null (the local export repository on the server); a GitHub target is checked when saved: the server must have the GitHub App, the owner must be on its STUDY_EXPORT_OWNERS and the installation must belong to that owner. Managers only.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "topicMap": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "exportPluginName": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exportRepo": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\\/(?!\\.{1,2}$)[A-Za-z0-9_.-]{1,100}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exportInstallationId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exportLicense": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "MIT",
+                "Apache-2.0",
+                "BSD-3-Clause",
+                "ISC",
+                "CC-BY-4.0"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exportAuthor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[^\\p{Cc}<>]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proposedSources": {
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "domain",
+                  "rss",
+                  "atom",
+                  "arxiv_query",
+                  "changelog",
+                  "youtube_channel"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "trust": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "reputable",
+                  "community"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "proposedBy": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "kind",
+              "value",
+              "trust"
+            ]
+          }
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "spaces.proposeSource",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Suggest a source for a space’s allowlist (a domain, an RSS/Atom feed, an arXiv API query or a changelog page) with the trust tier you think it deserves and why. It waits for a person to confirm it in the web app; nothing is fetched from it until then. Prefer primary sources (the vendor’s own docs and research), then reputable ones (peer-reviewed, standards bodies, major labs).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "domain",
+            "rss",
+            "atom",
+            "arxiv_query",
+            "changelog",
+            "youtube_channel"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "trust": {
+          "type": "string",
+          "enum": [
+            "primary",
+            "reputable",
+            "community"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Why this source is trustworthy."
+        }
+      },
+      "required": [
+        "spaceId",
+        "kind",
+        "value",
+        "trust",
+        "notes"
+      ]
+    }
+  },
+  {
+    "name": "spaces.resolveProposal",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Accept (add to the allowlist) or dismiss one proposed source of a space, by its kind and value, in one step: the space row is locked, so a proposal an agent adds meanwhile is never lost. Managers only.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "domain",
+            "rss",
+            "atom",
+            "arxiv_query",
+            "changelog",
+            "youtube_channel"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "accept": {
+          "type": "boolean",
+          "description": "true: add it to the allowlist; false: dismiss it."
+        }
+      },
+      "required": [
+        "spaceId",
+        "kind",
+        "value",
+        "accept"
+      ]
+    }
+  },
+  {
+    "name": "tokens.list",
+    "kind": "read",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Your personal access tokens (for connecting an agent). Secrets are never shown.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "tokens.create",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Create a personal access token for an agent (Authorization: Bearer <token> on /mcp). The secret is shown once.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "tokens.revoke",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Revoke one of your personal access tokens (tokenId from tokens_list).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "tokenId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "tokenId"
+      ]
+    }
+  },
+  {
+    "name": "changes.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Recent changes in a space (newest first): who made each (person or agent, and which agent client), what changed and whether it was undone. Undo one with changes_revert.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Space id from spaces_list."
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "changes.revert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Undo one change of a space (changeId from changes_list): restores what it changed. Only the latest change of an item can be undone (conflict otherwise). Agents can undo only changes agents made; what a person did (approvals, allowlist, document decisions, settings, exports) is forbidden here. The undo is itself a change.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "changeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Change id from changes_list."
+        }
+      },
+      "required": [
+        "changeId"
+      ]
+    }
+  },
+  {
+    "name": "jobs.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Background work of a space, newest first: document fetches and extraction (doc_fetch, doc_extract), feed polls, exports, YouTube downloads (youtube_import) and transcriptions (transcribe), with status (queued, running, done, failed), progress and error. documentId is set on doc_fetch/doc_extract jobs and recordingId on recording jobs; filter with documentId (one document's fetch and extraction) or recordingId (with kinds [\"youtube_import\",\"transcribe\"] for a transcript). To wait, pass status [\"queued\",\"running\"] and waitSec (1–55): while any listed job is unfinished the call holds until one of them changes status (starts, finishes, fails), then returns the fresh list — or returns after waitSec when nothing changed. Call it again until the list is empty (empty = nothing pending; a failed job's error says why — documents_refetch retries a document). No sleep loop is needed; without waitSec the call answers at once. Export jobs (kind knowledge_export) carry `release`: the version exported and, once done, the git branch, tag and commit sha pushed (null before); other kinds have release null.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "recordingId": {
+          "description": "Only the jobs of this recording (from recordings_list).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "documentId": {
+          "description": "Only the fetch and extraction jobs of this document (from documents_list).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ]
+          }
+        },
+        "kinds": {
+          "description": "Only these job kinds, e.g. [\"knowledge_export\"] for export history or [\"youtube_import\",\"transcribe\"] to wait for recordings.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "doc_fetch",
+              "doc_extract",
+              "feed_poll",
+              "knowledge_export",
+              "youtube_import",
+              "transcribe"
+            ]
+          }
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "waitSec": {
+          "description": "Long-poll: if a listed job is queued or running, hold until one of them changes status, then return the fresh list (or after waitSec seconds).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 55
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "documents.propose",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Add a web page, blog post, paper or PDF to a space's documents by URL (spaceId from the variant's space listing). If the URL falls under a `domain` entry of the space's allowlist (sources.list) at trust \"primary\" or \"reputable\", the document is approved at once and the server fetches it in the background (robots.txt respected; a dated snapshot of its text is kept); otherwise it waits as \"proposed\" until a space owner/admin approves it in the web app — agents cannot approve. The variant may narrow which matches approve an agent's proposal (see its documentation). arXiv links (abs/pdf/html) are fetched as the HTML version when arXiv has one, else the PDF. The URL is normalized (fragment and tracking parameters dropped); proposing a URL already in the space returns the existing document (created: false). `note` says why the document matters (shown to the reviewer). Read the text with documents.read once lastFetchedAt / latestSnapshotId are set (fetching usually takes seconds). Recorded in the change log.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "spaceId",
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "documents.approve",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Approve a proposed, rejected or withdrawn document (space owner/admin, web app only): the server then fetches it (again, for a withdrawn one: it keeps its earlier snapshots, and unchanged bytes add none). Approving an off-allowlist URL allows fetching that one document (not its whole domain). Bad request if it is already approved.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "documentId"
+      ]
+    }
+  },
+  {
+    "name": "documents.refetch",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Fetch an approved document again (documentId from documents.list): queues a background fetch — the way to retry a document whose fetch or extraction failed (documents.list shows `fetchError`), or to pick up a newer version now instead of waiting. New bytes add a dated snapshot; unchanged bytes add none, but if the latest snapshot has no text (its extraction failed) they are extracted again. Refused (bad_request) unless the document is approved, and (conflict) while a fetch or extraction of it is already queued or running — wait for it with jobs_list `documentId` and `waitSec` instead. Same access as documents.propose. Not in the change log (nothing to undo: fetch results are source data). Returns the document; check `fetchError` / `latestSnapshotId` again once the job is done.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "documentId"
+      ]
+    }
+  },
+  {
+    "name": "documents.note",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Triage a proposed document (documentId from documents_list with status \"proposed\"): set a note for the person who will approve or reject it, optionally a topic hint — the topic hub it would feed (as titled in the space's topic map) or \"off-topic\" — and a verdict: \"relevant\", \"maybe\" or \"off-topic\" (people filter and bulk-approve or reject the queue by it, and documents_list filters by it: always set one). Use it to work through many feed proposals (arXiv queries propose dozens): agents cannot approve or reject, but a note like \"off-topic: about protein folding, not agents\" or \"relevant: first eval of tool-use reliability\" lets a person decide quickly; the web app shows notes in the proposal queue. note replaces the previous triage note (\"\" clears it); topic replaces the hint (\"\" clears it; omit to keep it); verdict replaces the verdict (null clears it; omit to keep it). The proposer's own note (documents.propose `note`) is kept. Only proposed documents can be triaged (bad_request otherwise). Same access as documents.propose. Recorded in the change log (undoable). Returns the document with triageNote, triageTopic, triageVerdict, triagedBy and triagedAt.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Triage note for the reviewer (why approve or reject it); \"\" clears it."
+        },
+        "topic": {
+          "description": "The topic hub it would feed, as titled in the topic map, or \"off-topic\"; \"\" clears it. Omit to keep.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "verdict": {
+          "description": "Your verdict: \"relevant\" (approve it), \"maybe\" (a person should look closely) or \"off-topic\" (reject it); null clears it. Omit to keep.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "relevant",
+                "maybe",
+                "off-topic"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "documentId",
+        "note"
+      ]
+    }
+  },
+  {
+    "name": "documents.reject",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Reject a proposed document (space owner/admin, web app only), with an optional note for the proposer. A rejected document is never fetched. Bad request unless the document is proposed (withdraw an approved one with documents.withdraw).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "documentId"
+      ]
+    }
+  },
+  {
+    "name": "documents.withdraw",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Withdraw an approved document (space owner/admin, web app only) with a note saying why — it turned out unreliable, off-topic or superseded. It is never fetched again, documents.find leaves it out, and only owners/admins can still read it. Wiki citations of it stop counting as evidence: wiki.lint reports them (study.docCitations status \"withdrawn\"), every skill or agent page citing a claim that cites it gets a versions issue (approving does not clear it) that blocks export until that citation is replaced, and a claim left without enough support is also weak. Bad request unless the document is approved. Recorded in the change log; undoing it approves the document again.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Why it is withdrawn (shown with it)."
+        }
+      },
+      "required": [
+        "documentId",
+        "note"
+      ]
+    }
+  },
+  {
+    "name": "documents.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "List a space's documents, newest first: id, url, title, status (proposed/approved/rejected/withdrawn — withdrawn: approved once, then taken back by a person; never cite it), trust: the tier it counts at now, the higher of its own allowlist entry (while that still covers its URL) and the best domain entry covering its URL (null when none does), latestSnapshotId (null until fetched), lastFetchedAt and fetchError, and the triage (documents.note: triageNote, triageTopic, triageVerdict). Filter by status, by `verdict` (relevant, maybe, off-topic, or none for documents without one) or by `query` (case-insensitive, in title or URL); page with limit/offset (total = all matches).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "proposed",
+            "approved",
+            "rejected",
+            "withdrawn"
+          ]
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "relevant",
+            "maybe",
+            "off-topic",
+            "none"
+          ]
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "documents.read",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Read a document's extracted text by section. Returns the snapshot read (latest unless snapshotId is given; a snapshot is a dated fetch whose bytes changed), the last 10 snapshots (ids for documents.diff), the full outline (every section's path such as \"2.1\" or \"p3\" for PDF pages, heading and page), and section texts starting at `fromSection` (default the first) up to about maxChars characters (default 40000) — continue with nextSection until it is null. Each section gives its character range [start, end) in the snapshot's text: cite passages by quoting them exactly (a quote anchor survives later re-fetches). snapshot is null until the first fetch finishes (see documents.list fetchError). Rejected and withdrawn documents are readable only by space owners/admins (not_found for others).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "snapshotId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "fromSection": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "maxChars": {
+          "default": 40000,
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "documentId"
+      ]
+    }
+  },
+  {
+    "name": "documents.locate",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Find a cited quote in a document's latest snapshot (the same check wiki_lint runs on @doc citations, for one quote). Pass the quote as `exact` (as written in the citation), optionally `prefix` / `suffix` (a few words around it, to tell repeated phrases apart) and the `sectionPath` it was cited from. Returns status \"same\" (found word for word, in that section when given), \"moved\" (word for word in another section), \"changed\" (only a close match: the source's wording changed — re-check the claim) or \"gone\" (not found in the latest snapshot, snapshotId set; or no snapshot yet: snapshotId null), with the snapshotId searched and, unless gone, the sectionPath (possibly a part such as \"2.1~2\" of a long section; parts of the cited section count as \"same\") and character range [start, end) of the match in that snapshot's text. Read-only; same access as documents.read (rejected and withdrawn documents: space owners/admins only).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "exact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "The quoted text, as cited."
+        },
+        "prefix": {
+          "description": "Text just before the quote (tells repeats apart).",
+          "type": "string",
+          "maxLength": 200
+        },
+        "suffix": {
+          "description": "Text just after the quote.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "sectionPath": {
+          "description": "The section the quote was in when cited (\"2.1\", \"p3\"): `moved` is reported against it.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "documentId",
+        "exact"
+      ]
+    }
+  },
+  {
+    "name": "documents.find",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Full-text search (English stemming; words ANDed, \"quoted phrases\", -excluded and OR allowed, as web search syntax) over the latest snapshot of every approved document in a space, or one document (documentId); trust ([\"primary\", \"reputable\"]…) keeps only documents counting at those tiers now (documents counting at no tier are left out; with a trust filter a page can hold fewer than limit hits). A section matches on its own text, its heading, the headings above it and the document title, so \"prompt caching pricing\" finds the \"Pricing\" section of a page about prompt caching. Returns sections ranked by relevance (a long section does not outrank a short one just by repeating words; long sections are read in parts of about 3000 characters, paths \"2.1\", \"2.1~2\"…): documentId, title, url, trust tier, snapshotId, fetchedAt (when that snapshot was fetched), sectionPath, heading and a snippet with matches marked «…». Sections matching every word come first; when fewer than limit (default 20, max 100) do, sections matching at least half of the words follow them, best first, and relaxedQuery: true says such partial matches were added. When the server has embeddings, sections are also ranked by meaning (each embedded with its document title and headings), so a question worded differently from the source still finds the passage, and the two rankings are fused (then the order is the fused score, not full word matches first: a half-the-words match weighs half a full one, and the words ranking is read at least 50 deep): each hit says matchedBy (\"words\", \"meaning\" or \"both\"; a meaning-only hit's snippet is the section's start, unmarked), byMeaning says whether meaning was used, and meaning: false searches words only. Read the whole section with documents.read fromSection.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "trust": {
+          "minItems": 1,
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "reputable",
+              "community"
+            ]
+          }
+        },
+        "meaning": {
+          "default": true,
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "spaceId",
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "documents.diff",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "What changed in a document between two snapshots, by section (default: the latest snapshot against the one before it; ids from documents.read snapshots). Sections are matched by path, then by heading (a long section's parts, \"2.1\", \"2.1~2\"…, are compared as one section under its path); each changed section reports words removed/added and up to 3 excerpts (\"- old words\" / \"+ new words\"), plus added and removed sections. Only snapshots with extracted text count (\"the one before it\" is the previous one with text); bad request when the document has only one. Also returns unchangedSections. Same access as documents.read (rejected and withdrawn documents: space owners/admins only). Use it to update claims and citations after a source changed.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "fromSnapshotId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "toSnapshotId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "documentId"
+      ]
+    }
+  },
+  {
+    "name": "sources.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "A space's allowlist: what it trusts. kind \"domain\" (value: a domain such as anthropic.com — pages there and on its subdomains may be fetched; *.anthropic.com says \"every subdomain\" explicitly; a path entry such as github.com/anthropics covers only pages under that path on that host (its port, case-sensitive path) — and matching pages are approved at once when trust is primary or reputable, within the variant's approval rule), \"rss\"/\"atom\" (a feed URL), \"arxiv_query\" (an arXiv API search such as cat:cs.CR AND abs:\"prompt injection\") \"changelog\" (one page re-fetched on every poll) or \"youtube_channel\" (a YouTube channel id or URL: the variant's recording imports from it are approved at once at primary or reputable trust; never polled here); trust \"primary\" (the vendor's own docs and research), \"reputable\" (peer-reviewed, standards bodies, major labs) or \"community\". Feeds are polled every pollIntervalMin minutes (at least 15; lastPolledAt, pollError). A feed's new items become documents that wait as \"proposed\" for a person, unless the feed has autoApprove: true (set by a person in the web app; rss, atom and arxiv_query only): then items of a primary or reputable feed whose URL a domain entry covers are approved at once (a domain entry alone never approves a feed's items). At most 200 entries. Only owners/admins change it, in the web app.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "sources.poll",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Poll one feed of a space now instead of waiting for its nextPollAt (sourceId from sources.list; kinds rss, atom, arxiv_query and changelog — bad_request for domain and youtube_channel entries, which are never polled): queues the same background feed_poll the scheduler would. Its new items become documents as on a scheduled poll (proposed unless the feed has autoApprove); lastPolledAt, nextPollAt and pollError update when it finishes. Agents may call it (it fetches only what the allowlist already allows, like documents.refetch), and it is bounded: at most one poll of a feed queued or running at a time, none within 60 s of its last poll (conflict otherwise: wait with jobs_list kinds [\"feed_poll\"], status [\"queued\",\"running\"], waitSec 30, or until the cooldown passes), and arXiv API requests stay at least 3 s apart. Same access as documents.propose. Not in the change log (nothing to undo: poll results are source data). Returns the source as it is before the poll.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "sourceId"
+      ]
+    }
+  },
+  {
+    "name": "sources.save",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Change a space's allowlist (space owner/admin, web app only), in one of two forms. Replace: `sources` is the whole list — entries with an id are updated, entries without one added, and existing entries left out are removed. Add/remove: `add` adds entries (no id) or updates them (with id) and `remove` lists ids to remove; every other entry stays as it is. Domain entries are stored bare (no scheme, www., port, query or trailing slash) as a domain (anthropic.com), a whole-domain wildcard (*.anthropic.com) or a domain with a path prefix (github.com/anthropics, the path matched case-sensitively at segment boundaries, on the default port unless the entry names one (paths.example:8443/docs), never through an encoded / or \\ (%2F, %5C)); anything else is a bad request. A document counts at the most trusted of its own entry (while that still covers it) and any domain entry covering its URL, so changing an entry's trust or removing it changes what its documents count at in wiki.lint at once. At most 200 entries (more is a bad request). `autoApprove` (feeds only: rss, atom, arxiv_query; bad request on other kinds) approves a feed's new items at once when the feed is primary or reputable and a domain entry covers the item's URL; off by default (items wait as proposed), and omitting it keeps an entry's current setting. Each added, changed or removed entry is one change in the log. Returns the whole allowlist.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sources": {
+          "description": "The whole allowlist (replace form). Omit to use add/remove.",
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "domain",
+                  "rss",
+                  "atom",
+                  "arxiv_query",
+                  "changelog",
+                  "youtube_channel"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "trust": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "reputable",
+                  "community"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "pollIntervalMin": {
+                "type": "integer",
+                "minimum": 15,
+                "maximum": 10080
+              },
+              "autoApprove": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "value",
+              "trust"
+            ]
+          }
+        },
+        "add": {
+          "description": "Entries to add (no id) or update (with id); others stay as they are.",
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "domain",
+                  "rss",
+                  "atom",
+                  "arxiv_query",
+                  "changelog",
+                  "youtube_channel"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "trust": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "reputable",
+                  "community"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "pollIntervalMin": {
+                "type": "integer",
+                "minimum": 15,
+                "maximum": 10080
+              },
+              "autoApprove": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "value",
+              "trust"
+            ]
+          }
+        },
+        "remove": {
+          "description": "Ids of entries to remove; others stay as they are.",
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Wiki pages of a space (spaceId = the space id from spaces_list) — or, with teamId instead (from teams_list), of the team's shared wiki — sorted by kind then title, as { pages, total, nextOffset }. Paged: limit (default 50, max 200) and offset; while nextOffset is not null, call again with offset = nextOffset. Metadata only by default. Filter with kind (hub, concept, practice, pattern, risk, decision, source, question, theme, skill, agent). include \"summary\" adds each page's first paragraph (headings and **Label:** metadata lines such as **Hub:** skipped, max 400 chars); include \"body\" adds every full bodyMd (a page of results stops early once bodies pass about 40000 characters — continue from nextOffset); narrow it with kind and a smaller limit. linksTo (a pageId of this space) keeps the pages whose [[links]] point to that page — its full backlinks, e.g. with kind \"skill\" the skills citing a claim page. citesSession (a recording id, rec_… from recordings_list) keeps the pages citing that recording and adds `citations`: [{ startSec, endSec?, label }] in body order and `citationTotal`; countOnly: true gives `citationCount` instead. citesDocument (a documentId from documents_list) keeps the pages citing that document (@doc citations, any page kind) and adds to each `docCitationCount` (its citations of the document) and `docClaims` (the anchors, claim-N, of its ## Claims items citing it — empty on pages without claims) — e.g. before withdrawing or re-reading a document, or to find the claims to re-source after wiki_lint reports one withdrawn. find (text, case-insensitive) keeps the pages with a body line containing it — raw Markdown or as read — and adds `lines`: [{ line, markdown }] (first 10 per page, 1-based line numbers): the exact raw text for a wiki_patch `find`, e.g. the end of a ## Claims line to add a citation to, without reading whole pages. hub (a topic hub's title, alias or pageId) keeps the pages whose **Hub:** line names it — a topic's practice, pattern, risk, decision and source pages; updatedSince (an ISO date or date-time, e.g. 2026-12-01) keeps the pages changed at or after it (each page's updatedAt), e.g. what changed since your last run. sourcesChanged: true keeps the pages citing a document withdrawn or changed, or a recording edited or re-transcribed, after the page was last saved, each with sourceChanges as in wiki_get — the worklist after a source changes.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "concept",
+            "practice",
+            "pattern",
+            "risk",
+            "decision",
+            "source",
+            "question",
+            "theme",
+            "skill",
+            "agent"
+          ]
+        },
+        "include": {
+          "type": "string",
+          "enum": [
+            "summary",
+            "body"
+          ]
+        },
+        "linksTo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "citesSession": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "countOnly": {
+          "type": "boolean"
+        },
+        "sourcesChanged": {
+          "type": "boolean"
+        },
+        "find": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 500,
+          "pattern": "[\\p{L}\\p{N}]{2}"
+        },
+        "updatedSince": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:[T ][\\d:.]+(?:Z|[+-]\\d{2}:?\\d{2}))?$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "citesDocument": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "hub": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    }
+  },
+  {
+    "name": "wiki.get",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Read a wiki page by pageId, or by spaceId (the space id) + title (aliases match too; case and extra spaces are ignored, as in [[links]]; a title the space has no page for finds the team wiki's page — teamId is then set on the result), or by teamId + title for the team's shared wiki. Includes `revision` (pass it as baseRevision when you rewrite the page), backlinkCount and backlinks (the pages linking here, first 50 by title; wiki_list with linksTo = this pageId pages through all of them); backlinks: false leaves the list out (backlinkCount stays). Long practice, pattern and risk pages can hold dozens of claims: read only what you need. section (optional) returns only the part under one heading, its subsections included — a heading trail as wiki_search's `section` gives it (\"Claims\", \"Options > Vector RAG only\") or a heading's own text, case ignored (# headings only); claims (optional, e.g. [\"claim-3\", \"claim-12\"], the anchors of [[Page#claim-N]] links) returns only those ## Claims lines. bodyMd then holds that part and `partial` says what it holds ({ section } or { claims, missingClaims? }, plus bodyChars, the whole body's length) — never save a partial body back with wiki_upsert (use wiki_patch). A heading that matches nothing or several, or claims the page doesn't have, is bad_request naming what it has. sourceChanges (only when there are some): sources the page cites that changed after it was last saved — [{ kind, sourceId (a recording) or documentId and title, at, citations (how many of the page's citations it concerns), ranges? }], kind \"document_withdrawn\" (not approved any more, whenever that happened: its quotes are no evidence — re-source those claims), \"document_changed\" (its text changed: check the quotes with documents_locate), \"transcript_edited\" (words or speakers changed in or within 5 s of a cited range; ranges lists them) or \"retranscribed\" (the whole transcript was replaced). Fix the page, or save it once checked: a save after a change clears it (a withdrawn document stays listed until no longer cited). To read many pages in one call use wiki_list with include \"summary\" or \"body\".",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "backlinks": {
+          "type": "boolean"
+        },
+        "claims": {
+          "minItems": 1,
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^claim-\\d+$"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "wiki.lint",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Check a whole space wiki (spaceId = the space id) or the team's shared wiki (teamId) in one call, as the wiki renders it. Read-only. unresolved: pages with [[Target]] / [[Target|label]] links (links inside code are ignored) matching no page title or alias (case-insensitive) in the space or the team wiki, with the missing targets as written — create those pages with wiki_upsert or fix the links ([[Page#claim-N]] links are checked in the study part). orphans: pages no other page links to (hub and question pages are left out) — link them from their topic hub. badCitations: recording citations that are wrong, each with problem \"unknown_session\" (no such recording you can read), \"bad_range\" (the end is not after the start), \"past_end\" (the range ends after the recording) or \"label_mismatch\" (a timecode at the start of the label is more than a second off the range) — fix them with wiki_patch. strayBrackets: `[[` or `]]` that form no link, or a citation written in double brackets (which saves no citation), with excerpts. Review items (not errors): proseSeconds (raw recording seconds written in prose: cite the moment instead), wideCitations (recording citations spanning more than 180 s outside tables: cite the passage, not the talk), tagWarnings, untaggableNames (titles or aliases under 3 characters), nameClashes (a title or alias several pages carry, with the page a [[link]] reaches: same kind, merge them with wiki_merge; different kinds, make one alias more specific), unheardLinks, goneSessions (pages tied to a recording that was deleted) and layout (pages that depart from their kind's fixed sections: practice, pattern and risk need ## Summary then ## Claims; theme pages ## Summary, ## Key claims (5–12 items), ## Disagreements, ## Gaps, ## Pages; skill and agent pages Instructions, Evals, Security review, Versions and Notes). toolWords is always empty here (source pages describe recordings and transcripts on purpose). Each item gives the page, an excerpt and the block's raw `markdown` for a wiki_patch find; counts sums them up. Narrowing (optional; counts — the core ones and study.counts — always stay the whole wiki's, so compare them between runs): countsOnly: true returns every item list empty ([]) with the full counts, e.g. to see what a stage changed; only (output keys, core or study, e.g. [\"claims\", \"skills\", \"docCitations\", \"docsWithoutSourcePage\", \"layout\"]) keeps just those item lists, the others empty (an unknown key is bad_request naming the lists); pageIds keeps the items of those pages only (a nameClashes item when any of its pages is one, a docsWithoutSourcePage item when any page citing it is one); updatedSince (an ISO date or date-time, e.g. 2026-12-01T10:00:00Z) keeps the items of pages changed at or after it — e.g. a fix round linting only the pages it touched. They combine. study (this wiki's research extensions): docCitations — document citations ([label](@doc:<docId>#\"exact quote\"), optionally before=\"…\" after=\"…\") whose quote moved (another section), changed (only a fuzzy match: the wording changed — re-read it), is gone, sits on an older snapshot (stale_snapshot: save the page again), names an unknown document / one with no text yet, names a document that is not approved (withdrawn: a person withdrew it, or it was never approved — no evidence; cite another source), or is on a team page (team_page: document citations work only on the pages of a space — move the passage to a space page and link it); claims — ## Claims items with problems: written as `- <claim> — status: consensus|contested|superseded; applies: <versions>; checked: YYYY-MM-DD; tags: cost, latency; [cite](@doc:…)` with an optional {#claim-N} anchor ([[Page#claim-N]] links it), each needing a primary or reputable source or two community ones (at the trust its allowlist entry has now; withdrawn documents count for nothing; community documents from one publisher — the same registrable domain, e.g. docs.strongdm.com and strongdm.com, or the same account on github.com, medium.com or huggingface.co — count as one source, and the issue says \"community citations all from one publisher (…): count as one source\": cite an independent source), flagged when checked long ago or a cited document changed since, when it has more than 3 citations (keep the strongest), when it is superseded without a \"superseded by [[Page#claim-M]]\" link, when a figure in its text (a percentage, money, \"N of M\", a decimal or a number of two or more digits; formatting such as 1,200 or \"40 percent\" tolerated) is in none of its document quotes (`number \"40.3%\" is in none of its quotes`: quote the passage that states it, or drop the figure; a heuristic that may still flag a figure the quote says another way, e.g. \"doubled\" for 2x or a sum of quoted numbers — leave those and say so; ranges such as 40-60%, dates and versions are not checked), or when it is consensus but a list item under a page's ## Contradicts links it (only list items count, not links in prose there; an item marked \"(qualifies)\" or \"(partial)\" narrows the claim without contradicting it, so it is not counted); skills — skill and agent pages with what stops them shipping: traceability (every exported line outside ## Evals, ## Security review, ## Versions and ## Notes — instructions, text before the first heading, other headings — must end in a [[Page#claim-N]] link to a live claim that is neither superseded nor weak, every contested claim cited must be named with its link under ## Notes, and a code block there needs one on the line right after it; no other ## sections), versions (no ## Versions; a cited claim cites a document no longer approved; or a cited claim or source changed since approval), privilege (no explicit allowed-tools / tools, comma- or space-separated; Write, Edit, unrestricted Bash, Bash(*) or a wildcard, or a frontmatter key beyond name, description, tools, model and the like — hooks, mcpServers, permissionMode… — not justified under ## Security review with a claim link), copyright (a quote over 50 words or 2 sentences), cost (a cited claim tagged cost or latency with no ## Notes about it), the agent-side gates (evals, trigger, security, validation: missing, failed, or stale — run again and record with wiki_recordGate) and approval (a person approves each revision in the web app); longQuotes — other pages' quotes over the export limit; untranscribedCitations — citations of sources with no transcript to cite, each with a reason such as \"no transcript (recording not approved)\": a proposed or rejected recording is never transcribed until a person approves it, so cite another source or remove the citation; docsWithoutSourcePage — approved documents with text cited (@doc) on some page that no source page describes (a source page describes the document its **Document:** [title](url) line links, or else the documents it cites), each { documentId, title, citedBy (titles of the pages citing it) }: read each into a source page (counts.docsWithoutSourcePage). Theme pages whose ## Key claims list has fewer than 5 or more than 12 items are reported under layout.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "countsOnly": {
+          "type": "boolean"
+        },
+        "only": {
+          "minItems": 1,
+          "maxItems": 40,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "pageIds": {
+          "minItems": 1,
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "updatedSince": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:[T ][\\d:.]+(?:Z|[+-]\\d{2}:?\\d{2}))?$"
+        }
+      }
+    }
+  },
+  {
+    "name": "wiki.claims",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Search the claims of a space wiki (spaceId = the space id; showId also works) one claim at a time, instead of reading whole practice, pattern and risk pages: query (optional; English stemming, web search syntax — words ANDed, \"quoted phrases\", -excluded, or) matches the claim text and its page title, best first; without it claims are listed by page title, then in page order. status (default [\"consensus\", \"contested\"]; add \"superseded\" to see replaced advice), tags (claims carrying any of them, e.g. [\"cost\"]), documentId (claims citing that document, from documents_list) and pageId narrow it. Each hit: pageId, title, kind, anchor (claim-N), link ([[Title#claim-N]], ready to cite in a skill line or another page), text (the claim without its fields and citations), status, applies, checked, tags, docIds (documents it cites), sources (distinct documents plus recording citations) and rank (null without query). Paged: limit (default 20, max 100), offset; nextOffset null when there are no more. Read a claim's full line, citations included, with wiki_get { pageId, claims: [anchor] }. Read-only.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "status": {
+          "minItems": 1,
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "consensus",
+              "contested",
+              "superseded"
+            ]
+          }
+        },
+        "tags": {
+          "minItems": 1,
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\s,]{1,40}$"
+          }
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "showId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.communities",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Find the communities of a space wiki (spaceId = the space id; showId also works): groups of pages more tied to each other than to the rest, by [[links]] (a [[Page#claim-N]] link counts for the page) and by citing the same document or recording (a source cited by n pages ties each pair with weight 1/(n-1)). Computed live (Louvain, each community then split into its connected parts); the main hub page and topic hub pages (pages its ## Topics links to, and pages named on a **Hub:** line that carry none themselves) are left out, and **Hub:** lines are not edges, so communities follow how the content itself groups, whatever the topic map says. Use it to answer or plan questions about the whole space (one community at a time), and to find themes the topic map misses: uncovered: true keeps only communities no single hub covers (their main hub holds under half their pages) — candidates for a new hub, which a person approves; propose them, never create hub pages for them. resolution (default 1; higher gives smaller communities). minSize (default 3) leaves out smaller ones (counted in small). Each community: id (c1, c2… largest first, numbered before the uncovered filter and paging, so the same id names the same community in calls with the same resolution while the wiki is unchanged), fingerprint (a short hash of its page ids: pass it back with community, and a community that changed since answers conflict — list the communities again), size, pages (most connected first, pagesPerCommunity at a time, default 10: pageId, title, kind, hub, weight; nextPageOffset is where the rest starts, null when all are listed), hubs (the topic hubs its pages name, with page counts), mainHub with its share, covered, hubless (pages with no **Hub:** line), documents (up to 5 most cited documents, with titles; recordings not counted) and theme. Theme pages (kind theme) summarise one community each and list its pages under ## Pages; they are not graph nodes. A community's theme is the theme page whose ## Pages overlap it most (at least half): pageId, title, overlap, and what changed since the theme was saved — added (pages the community gained), removed (pages the theme lists that left it or are gone), edited (pages in both saved after the theme, any save) — and stale when any is above 0; null when no theme matches. Themes belong to the resolution they were written with: match with the same resolution (default 1) and minSize. With community, theme also lists addedPages, removedPages (titles) and editedPages. A fresh theme (stale false) summarises its community: read it (wiki_get) before reading the pages. needsTheme: true keeps only communities with no theme or a stale one. within (a top-level id such as c3) lists that community's sub-communities instead: its own pages split again (at resolution 1, whatever resolution gave the top level), ids c3.1, c3.2…, with the same fields, filters and paging (pages, edges and isolated still count the whole wiki; small and modularity are the split's); read one with community c3.2 and its fingerprint (same resolution as the top level). Sub-themes are theme pages with a line **Parent:** [[<the community's theme title>]]: within matches them to the sub-communities; at the top level they are not matched, each community counts its own in subThemes, and one whose parent is no top-level theme is in orphanThemes. orphanThemes: theme pages matching no community at this resolution and minSize (with the ones a theme was written with, its community is gone: the research-wiki skill deletes those; otherwise report them). To read every page of a big community: community (its id) and fingerprint with pageOffset, paging by nextPageOffset (with community, offset above 0 returns no communities). A source cited by more than 100 pages adds no edges. Also pages, edges, isolated (pages with no tie, never in a community), small, modularity (0.3 and above: a clear structure; near 0: none) and total. Paged: limit (default 20, max 50), offset; nextOffset null when there are no more. Choose communities with a small pagesPerCommunity first: a big space has many. Read-only.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "resolution": {
+          "default": 1,
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 5
+        },
+        "minSize": {
+          "default": 3,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "uncovered": {
+          "default": false,
+          "type": "boolean"
+        },
+        "needsTheme": {
+          "default": false,
+          "type": "boolean"
+        },
+        "pagesPerCommunity": {
+          "default": 10,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "pageOffset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "community": {
+          "type": "string",
+          "pattern": "^c[1-9][0-9]{0,4}(\\.[1-9][0-9]{0,4})?$"
+        },
+        "within": {
+          "type": "string",
+          "pattern": "^c[1-9][0-9]{0,4}$"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "showId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.recordGate",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Record the result of an agent-side check of a skill or agent page (pageId from wiki_list / wiki_get): gate \"evals\" (the page's ## Evals cases run with claude plugin eval), \"trigger\" (the description makes Claude pick the skill up when it should, and not otherwise), \"security\" (the review checklist from the wiki's risk pages: untrusted input reaching tools, secrets, permissions, exfiltration, pinned dependencies) or \"validation\" (the plugin validator on the exported tree); result pass, pass_with_notes or fail; runId names your run so it can be traced; revision is the page revision you checked (default its current one: wiki_get revision). A result counts for export only while it is current: it checked the page's current revision and is newer than every claim the page cites (editing the page or a cited claim makes it stale: run it again). details: what you ran and found (shown to the person approving). Writes one row, undoable from the change log. Returns the record with `current`.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "gate": {
+          "type": "string",
+          "enum": [
+            "evals",
+            "trigger",
+            "security",
+            "validation"
+          ]
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "pass_with_notes",
+            "fail"
+          ]
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 20000
+        }
+      },
+      "required": [
+        "pageId",
+        "gate",
+        "result",
+        "runId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.approve",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Approve a skill or agent page revision for export (web only; needs manage access to the space). The revision must be the page's current one; export ships it while it stays current. Undoable from the change log.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "pageId",
+        "revision"
+      ]
+    }
+  },
+  {
+    "name": "wiki.search",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Ranked full-text search over a space wiki (spaceId = the space id; the team's shared wiki is searched too unless includeTeam is false) or the team's shared wiki (teamId). English stemming, web search syntax (words ANDed, \"quoted phrases\", -excluded, or). Use it to find the pages that already cover something before writing a new one, or which practice or risk page holds a claim. Pages are ranked by relevance (a title or alias match weighs most; long pages don't win just by repeating words), best first. When the server has embeddings, pages are also ranked by meaning — each page cut into its sections and chunks, so a question worded differently from the page (no words in common) still finds it — and the two rankings are fused (paging reaches the top ~400 of the fused list); meaning: false searches words only, and byMeaning in the result says whether meaning was used. Each hit: pageId, title, kind, showId / teamId (the wiki it is in), section (the headings down to the part of the page that matches best, e.g. \"Claims\"; null before the first heading), snippet (that part as read, links and citations shown as their labels, matches marked «…»), hub (the topic hub named on the page's **Hub:** [[…]] line: title and pageId, pageId null when no page has that title; hub null when the page has no such line), hubs (theme pages only, which summarise a group of related pages: the hubs the pages under its ## Pages name, with page counts, most first), rank and matchedBy (\"words\", \"meaning\" or \"both\"; a meaning-only hit's section and snippet are the chunk it matched; \"community\" for a theme page found only through its pages). A theme page with 3 or more of the pages under its ## Pages in the top 20 ranks right after the third of them, unless its own words or meaning already rank it above that page — so a broad question also gets the theme that spans it; read it with wiki_get. kinds (e.g. [\"practice\", \"risk\"]) keeps pages of those kinds; hub (a topic hub's title, alias or pageId) keeps the pages whose **Hub:** line names it; updatedSince (an ISO date or date-time, e.g. 2026-12-01) keeps pages changed at or after it. Paged: limit (default 10, max 50) and offset; nextOffset is null when there are no more. Read a page with wiki_get; for the exact raw line to patch use wiki_list find; to search the sources themselves use documents_find.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "kinds": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "hub": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "updatedSince": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:[T ][\\d:.]+(?:Z|[+-]\\d{2}:?\\d{2}))?$"
+        },
+        "includeTeam": {
+          "default": true,
+          "type": "boolean"
+        },
+        "meaning": {
+          "default": true,
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 10,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "wiki.move",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Move a wiki page between a space's wiki and its team's shared wiki, keeping its id, body, aliases and revision history (one new revision; undoable from the change log). pageId from wiki_list / wiki_get; then spaceId (a space id) to move it into that space's wiki, or teamId (the page's own team) to move it into the team wiki. Pages with document citations, claims, or skill/agent pages belong in a space: document citations work only there. Fails with conflict when the destination already has a page of that title. Agents get the compact result by default, as for wiki_upsert.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "compact": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pageId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.createUpload",
+    "kind": "write",
+    "surfaces": [
+      "mcp"
+    ],
+    "description": "Send a long page body as a file instead of inlining it in a tool call (saves output tokens when you drafted the Markdown in a local file). spaceId = the space id (needs write access to the space), or teamId for a page of the team wiki. Returns { uploadId, uploadUrl, expiresAt, curl }: PUT the UTF-8 Markdown file to uploadUrl (a short Study URL; no sign-in or headers needed, the uploadId in it is the credential) within 2 hours — `curl` is that command ready to run, `curl -sfT FILE <uploadUrl>` with FILE replaced by your file's path — then pass uploadId as bodyUploadId to wiki_upsert (instead of bodyMd) or as appendUploadId to wiki_patch (instead of append) for a page of this wiki. A PUT may be repeated (the last one counts) until a save uses the upload. For several pages, pass `count` (up to 50): `uploads` then lists that many { uploadId, uploadUrl }, sharing expiresAt. The file is read exactly as bodyMd would be (at most 100000 characters, same citation forms) and deleted once a save uses it, so each uploadId works once; an unused upload is removed after a few hours. Writes nothing else.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      }
+    }
+  },
+  {
+    "name": "wiki.upsert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Create or update a wiki page in a space's wiki (spaceId = the space id from spaces_list) or in the team's shared wiki (teamId; rarely needed in Study: document citations work only on space pages). Without pageId, a page with the same title (or alias) in that wiki is updated — silently replacing its body — otherwise a new one is created; pass pageId to rename. create: true (optional; not with pageId or baseRevision) only creates: a page with that title or alias already in the wiki fails with conflict naming it and nothing is saved — pass it whenever you mean a new page, so a page another agent made in parallel is never overwritten. bodyMd is raw Markdown, stored as sent: write real newlines and quotes, not JSON escapes. For a long body drafted in a local file, pass bodyUploadId (from wiki_createUpload) instead of bodyMd. Link pages with [[Title]] or [[Title|label]]. sessionId (optional, a recording id rec_…) ties a page to a recording, e.g. the source page of a talk. Page kinds: \"hub\" (the space's main page, at most one per space, space wiki only; it lists the topic hubs), \"concept\" (a term, or a topic hub: one per topic-map entry, titled exactly as the entry), \"practice\", \"pattern\" and \"risk\" (fixed sections ## Summary then ## Claims), \"decision\" (a trade-off record), \"source\" (one per document or recording read: summary, credibility, what it covers, which claims it supports or contradicts), \"question\" (an answered question), \"theme\" (a summary of one wiki_communities community, written from its pages' claims: ## Summary, ## Key claims, ## Disagreements, ## Gaps, then ## Pages listing every page of the community as [[links]]; wiki_communities matches communities to their themes by those pages), \"skill\" and \"agent\" (the body is the SKILL.md or agent .md that will ship, frontmatter included, with the sections Instructions, Evals, Security review, Versions and Notes). A second hub in a space fails with conflict naming the first. Pages other than the hub and skill/agent pages start with a metadata line naming their topic hub: **Hub:** [[<topic title>]]. Citations: a document passage as [label](@doc:<documentId>#\"exact quote\") — documentId from documents_list, the quote copied character for character from documents_read (at most two sentences / about 50 words; paraphrase the rest), optionally followed by before=\"…\" after=\"…\" (a few words around it) when the phrase occurs more than once; documents_locate checks a quote. A moment of a recording as [label](@<recordingId>:<startSec>-<endSec>) (rec_… from recordings_list, seconds from the start of the recording as in recordings_transcript; -<endSec> optional and greater than the start), or [@<recordingId>:<startSec>-<endSec>] without a label; on a page tied to a recording (sessionId) the short form [label](@<startSec>-<endSec>) cites that recording. A recording range must end within the recording; a `to` up to 5 s past the end is clamped on save. Document citations work only on space pages, not in the team wiki. Claims: practice, pattern and risk pages list claims under ## Claims, one list item per claim on one line: \"- <claim> {#claim-N} — status: consensus|contested|superseded; applies: <models/versions>; checked: YYYY-MM-DD; tags: cost, latency; [cite](@doc:…)\" (tags only when it affects cost or latency); each needs a primary or reputable citation or two community ones (withdrawn documents count for nothing), and carries at most 3 citations; a superseded claim says \"superseded by [[Page#claim-M]]\". Link a claim with [[Page#claim-N]]; skill and agent lines end with such a link to a claim that is neither superseded nor weak, and every contested claim a skill cites is named with its link under ## Notes. Every save keeps a revision; to change a few lines or append a claim use wiki_patch instead of resending the body. baseRevision (optional; `revision` from wiki_get / wiki_list): when the page has moved on since (another save, or an undo) the call fails with conflict and nothing is saved — re-read, redo the edit, retry. strictCitations: true (optional) refuses the save when the saved body has a citation wiki_lint would flag: a bad recording citation (as badCitations below), a citation in double brackets, or a document quote not found word for word in an approved document of the space (status changed, gone, withdrawn, no_text or unknown_document, as in wiki_lint's docCitations; team_page: document citations on a team page) — bad_request lists each one and nothing is saved. Agents get { id, title, kind, revision, unresolvedLinks, citationCount, badCitations, clampedCitations, relabeledCitations } by default (compact; pass compact: false for the whole page). unresolvedLinks = [[link]] targets matching no page title or alias yet; badCitations = recording citations wiki_lint would flag ([{ sessionId (the recording), startSec, endSec?, label, problem }], problem \"unknown_session\" | \"bad_range\" | \"past_end\" | \"label_mismatch\"; the page is saved anyway); clampedCitations / relabeledCitations: recording citations whose stored end or timecode label differs from what you sent (a later wiki_patch `find` must use the stored form). Document citations, claims and skill gates are checked by wiki_lint (its study part). Run wiki_lint at the end as the final check. To change only aliases, use wiki_patch { pageId, aliases }; an alias another page of the wiki already carries fails with conflict naming it (merge duplicates with wiki_merge). Recorded in the space's change log (undo with changes_revert).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "concept",
+            "practice",
+            "pattern",
+            "risk",
+            "decision",
+            "source",
+            "question",
+            "theme",
+            "skill",
+            "agent"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "bodyMd": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "bodyUploadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "aliases": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "create": {
+          "type": "boolean"
+        },
+        "strictCitations": {
+          "type": "boolean"
+        },
+        "compact": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ]
+    }
+  },
+  {
+    "name": "wiki.patch",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Change part of a wiki page without resending its body (pageId from wiki_list / wiki_get; no need to read the page first to append). edits: [{ find, replace, all? }] are exact, case-sensitive replacements applied in order; each `find` must occur exactly once at that point (otherwise bad_request saying how often it matched; add surrounding text to make it unique), and nothing is saved unless every edit applies. all: true replaces every occurrence instead, except inside [[links]] and inside the labels of links and citations. Get a line's exact raw Markdown with wiki_list `find` (its `lines`). append (optional) adds Markdown on a new line at the end — on a practice, pattern or risk page ## Claims is the last section, so append adds a claim line there; appendUploadId (from wiki_createUpload) appends a long section from a file. aliases (optional) replaces the page's aliases ([] removes them all; it may be the only thing passed). To add a citation to a claim, find the end of its line and replace it with the line plus \" [label](@doc:<documentId>#\\\"exact quote\\\")\". Citation forms and claim lines are as in wiki_upsert. Saved as one new revision, undoable from the change log. baseRevision (optional, as in wiki_upsert): if the page has moved on since, conflict and nothing is saved. strictCitations: true (optional, as in wiki_upsert) refuses the save, listing them, when the patched body has a citation wiki_lint would flag — e.g. a new claim citation whose quote is not in the document, but also one already on the page (fix it too, or leave the flag out). Agents get { id, title, kind, revision, unresolvedLinks, citationCount, badCitations, clampedCitations, relabeledCitations } by default (pass compact: false for the page summary).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "edits": {
+          "default": [],
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "find": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10000
+              },
+              "replace": {
+                "type": "string",
+                "maxLength": 100000
+              },
+              "all": {
+                "default": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "find",
+              "replace"
+            ]
+          }
+        },
+        "append": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "appendUploadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "aliases": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "strictCitations": {
+          "type": "boolean"
+        },
+        "compact": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pageId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.delete",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Delete a wiki page of a space. It disappears from the wiki, search and links (and its claims stop resolving for [[Page#claim-N]] links), but keeps its revision history so the deletion can be undone from the space's change log (changes_revert).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "pageId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.revisions",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Revision history of a wiki page (pageId from wiki_list / wiki_get), newest first.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "pageId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.restore",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Restore an earlier revision of a wiki page (revision number from wiki_revisions) as a new revision; undoable from the change log.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "pageId",
+        "revision"
+      ]
+    }
+  },
+  {
+    "name": "wiki.merge",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Merge two pages of one wiki (a space's or the team's) that are about the same thing (a duplicate concept, practice or source page under another name): mergePageId is deleted, and its title and aliases become aliases of pageId, so [[links]] to either name reach the kept page. bodyMd is the kept page's new body: write it from both (wiki_get both first; nothing of the merged body is kept otherwise). On practice, pattern and risk pages keep every claim anchor the two pages' claims were linked by, or re-point those [[Page#claim-N]] links (wiki_list linksTo finds them; wiki_lint reports the broken ones). baseRevision (optional): the kept page's revision you read. Both pages must be in the same wiki; mergePageId may not be the hub (merge into it instead) or another recording's page, and the kept page may hold at most 50 aliases. Merging a skill or agent page drops its gates and approval with it: check wiki_lint's study part afterwards. Merge only when you are sure they are the same; pages that merely share a name get a more specific alias instead. Undo by reverting both change-log entries (the deletion and the edit). Returns the kept page as wiki_upsert does, plus merged { pageId, title } and aliasesAdded.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "mergePageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "bodyMd": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "compact": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pageId",
+        "mergePageId",
+        "bodyMd"
+      ]
+    }
+  }
+]

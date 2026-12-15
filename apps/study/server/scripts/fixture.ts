@@ -14,9 +14,9 @@
 
 import { readFileSync } from 'node:fs';
 import { extractPlain } from '@nrvo/documents';
-import { upsertUser } from '@nrvo/host';
-import { type Actor, executeOp, newId } from '@nrvo/kernel';
-import { storageAvailable } from '@nrvo/kernel/storage';
+import { upsertUser } from '@nrvo/host-node';
+import { type Actor, executeOp, newId } from '@nrvo/kernel-pg';
+import { storageAvailable } from '@nrvo/kernel-pg/storage';
 
 export const OWNER_EMAIL = 'fixture-owner@example.com';
 export const SPACE_CODE = 'FIXTURE';
@@ -554,7 +554,7 @@ async function seedRecording(
     createdBy: userId,
   });
   if (storageAvailable()) {
-    const { putObjectBody } = await import('@nrvo/kernel/storage');
+    const { putObjectBody } = await import('@nrvo/kernel-pg/storage');
     await putObjectBody(objectKey, wav, 'audio/wav');
   }
   const run = linesToRun('fixture', transcriptLines(), 0);

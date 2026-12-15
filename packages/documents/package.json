@@ -7,7 +7,17 @@
     ".": "./src/index.ts",
     "./contract": "./src/contract/index.ts",
     "./schema": "./src/schema.ts",
-    "./ops/documents": "./src/ops/documents.ts"
+    "./ops/documents": "./src/ops/documents.ts",
+    "./workers": "./src/workers/index.ts",
+    "./workers/urls": "./src/workers/urls.ts",
+    "./service": "./src/service/index.ts",
+    "./net": "./src/net.ts",
+    "./robots": "./src/robots.ts",
+    "./extractRun": "./src/extractRun.ts",
+    "./feeds": "./src/feeds.ts",
+    "./testing/server": "./test/server.ts",
+    "./extract": "./src/extract.ts",
+    "./workers/jobsContract": "./src/workers/jobsContract.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",
@@ -15,8 +25,9 @@
     "smoke": "node scripts/smoke.ts"
   },
   "dependencies": {
-    "@nrvo/kernel": "*",
     "@mozilla/readability": "^0.6.0",
+    "@nrvo/kernel": "*",
+    "@nrvo/kernel-pg": "*",
     "drizzle-orm": "^0.45.0",
     "fast-xml-parser": "^5.12.1",
     "ipaddr.js": "^2.5.0",

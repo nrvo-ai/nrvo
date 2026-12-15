@@ -4,8 +4,8 @@
 // before any op runs.
 
 import { framesToAtSec, type Moment } from '@autologger/contract';
-import type { Ctx, DbOrTx, ScopeCtx } from '@nrvo/kernel';
-import { deleteObject, getObjectBytes, headObject, requireStorage } from '@nrvo/kernel/storage';
+import type { Ctx, DbOrTx, ScopeCtx } from '@nrvo/kernel-pg';
+import { deleteObject, getObjectBytes, headObject, requireStorage } from '@nrvo/kernel-pg/storage';
 import { configureKnowledge, type KnowledgeHost, type SourceInfo } from '@nrvo/knowledge';
 import { rangeTexts, transcriptChangesSince } from '@nrvo/transcripts';
 import { and, eq, inArray, sql } from 'drizzle-orm';

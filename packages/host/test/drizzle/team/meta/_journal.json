@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797285394225,
+      "tag": "0000_colossal_giant_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797288264107,
+      "tag": "0001_pretty_master_chief",
+      "breakpoints": true
+    }
+  ]
+}

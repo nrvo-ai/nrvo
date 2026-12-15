@@ -10,7 +10,7 @@ import {
   ensureTextVectors,
   textVectors,
   vectorLiteral,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, eq, type SQL, sql } from 'drizzle-orm';
 import { docSections, documents } from './schema.ts';
 

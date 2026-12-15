@@ -10,41 +10,54 @@ features an app switches on by implementing a small host interface.
 for search by meaning.) External agents connect over MCP, act as the user who authorised them, and
 every write they make is attributed and can be undone.
 
-This file covers the platform. Each app documents itself: AutoLogger in
+There are two platforms. New apps run on **open-compute Workers**: `packages/kernel` and
+`packages/host` (Hono Workers, SQLite Durable Objects, Workflows); Factory is the first.
+AutoLogger and Study still run on the Postgres platform (`packages/kernel-pg`,
+`packages/host-node`) until they move; the sections below on Postgres, jobs and migrations
+describe that platform. This file covers the platform. Each app documents itself: AutoLogger in
 [apps/autologger/ARCHITECTURE.md](apps/autologger/ARCHITECTURE.md), Study in
 [apps/study/docs/study-variant.md](apps/study/docs/study-variant.md), Factory in
-[apps/factory/ARCHITECTURE.md](apps/factory/ARCHITECTURE.md). The design history of the
+[workers/factory/ARCHITECTURE.md](workers/factory/ARCHITECTURE.md). The design history of the
 split into kernel, modules and apps is [docs/developers/platform-modules.md](docs/developers/platform-modules.md).
 
 ## Decisions (fixed)
 
-| Area               | Decision                                                                                                                           |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Language / runtime | TypeScript, Node ≥ 22, npm workspaces. Server code runs on Node type stripping (erasable TypeScript only, `.ts` relative imports)  |
-| Server             | Hono on `@hono/node-server`, WebSockets via `ws`                                                                                   |
-| Web                | Vite + React 19 SPA per app, Tailwind v4, shadcn-style primitives on `@base-ui/react` (`@nrvo/ui`), TanStack Query                 |
-| DB                 | Plain Postgres 17+ with pgvector, Drizzle ORM + drizzle-kit migrations. Authorization lives in the ops layer (no RLS)              |
-| Auth (humans)      | Google OAuth, DB-backed session cookie; an instance superadmin approves new sign-ups. `DEV_LOGIN=1` enables a dev-only email login |
-| Auth (agents)      | OAuth 2.1 authorization server (DCR + PKCE + refresh) **and** personal access tokens. Both act as the user                         |
-| Storage            | S3-compatible object storage via presigned URLs (`@nrvo/kernel/storage`)                                                           |
-| Jobs               | Postgres `kernel.jobs` table, `FOR UPDATE SKIP LOCKED`; each app runs its own worker process                                       |
-| Realtime           | In-process bus + Postgres `LISTEN/NOTIFY`, so worker writes reach WebSocket clients                                                |
-| Search by meaning  | Optional: an OpenAI-compatible embeddings endpoint (`EMBED_URL`); vectors in pgvector (`kernel.text_vectors`)                      |
-| Tests              | Lean: ops-level tests against real Postgres                                                                                        |
+| Area               | Decision                                                                                                                                                                                                                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Language / runtime | TypeScript, Node ≥ 22, npm workspaces. Server code runs on Node type stripping (erasable TypeScript only, `.ts` relative imports)                                                                                                                                                 |
+| Server             | Hono on `@hono/node-server`, WebSockets via `ws`                                                                                                                                                                                                                                  |
+| Web                | Vite + React 19 SPA per app, Tailwind v4, shadcn-style primitives on `@base-ui/react` (`@nrvo/ui`), TanStack Query                                                                                                                                                                |
+| DB                 | Plain Postgres 17+ with pgvector, Drizzle ORM + drizzle-kit migrations. Authorization lives in the ops layer (no RLS)                                                                                                                                                             |
+| Auth (humans)      | Google OAuth, DB-backed session cookie; an instance superadmin approves new sign-ups. `DEV_LOGIN=1` enables a dev-only email login                                                                                                                                                |
+| Auth (agents)      | OAuth 2.1 authorization server (DCR + PKCE + refresh) **and** personal access tokens. Both act as the user                                                                                                                                                                        |
+| Storage            | S3-compatible object storage via presigned URLs (`@nrvo/kernel-pg/storage`)                                                                                                                                                                                                       |
+| Jobs               | Postgres `kernel.jobs` table, `FOR UPDATE SKIP LOCKED`; each app runs its own worker process                                                                                                                                                                                      |
+| Realtime           | In-process bus + Postgres `LISTEN/NOTIFY`, so worker writes reach WebSocket clients                                                                                                                                                                                               |
+| Search by meaning  | Optional: an OpenAI-compatible embeddings endpoint (`EMBED_URL`); vectors in pgvector (`kernel.text_vectors`)                                                                                                                                                                     |
+| Tests              | Lean: ops-level tests against real Postgres; Workers code in the vitest Workers pool, no Postgres                                                                                                                                                                                 |
+| Factory            | A Worker on open-compute: `AccountObject` (identity, personal teams, installations) and one `TeamObject` per team (SQLite, `drizzle-orm/durable-sqlite`), GitHub deliveries applied by Workflows, Hono router from `@nrvo/host`. Ops are homed in the object that owns their data |
 
 ## Layout
 
 ```
-packages/kernel       what every module and app builds on: the ops registry (defineOp, executeOp,
+packages/kernel          the Workers platform's base (SQLite Durable Objects): the ops registry with ops
+                      homed in objects (OpDef.home, scoped ids), a per-object op queue, the change
+                      log and undo, scopes, the in-object realtime bus, surfaces including
+                      'internal' (server-only) and systemActor. Imports no host, module or Worker
+packages/host            the Workers web host: a thin router Worker, AccountObjectBase (identity,
+                      sessions, tokens, OAuth) and ScopedObjectBase (one object per scope), routeOp
+                      (role read per call), POST /mcp and POST /api/rpc/:op from the ops. Imports
+                      only the kernel
+packages/kernel-pg       the Postgres platform AutoLogger and Study run on until they move: what every module and app builds on: the ops registry (defineOp, executeOp,
                       Ctx, Actor), errors, ids, the change-log writer and undo registry, scope
                       kinds and requireScope, the realtime bus, the job queue, the embedding
                       client, the migration runner, object storage, and the kernel tables (users,
                       teams and membership, sign-in and OAuth tokens, changes, jobs, workers, text_vectors) in
                       the `kernel` schema.
                       Knows no app nouns; imports nothing from apps/*
-packages/host         the web host every app serves: sign-in, session cookies, personal access
+packages/host-node       the Postgres platform's web host (AutoLogger, Study): sign-in, session cookies, personal access
                       tokens, the OAuth 2.1 server, POST /mcp (one tool per op), POST /api/rpc/:op,
-                      WebSocket routing (@nrvo/host/ws), security headers, serving the built web app
+                      WebSocket routing (@nrvo/host-node/ws), security headers, serving the built web app
 packages/ui           browser code every app's web app shares: primitives, the theme
                       (@nrvo/ui/styles.css), patterns, the feed table, wiki and transcript views.
                       Apps plug in links and URLs through UiProvider; imports no app
@@ -62,14 +75,23 @@ packages/documents    module: a space's allowlist, documents and dated snapshots
 apps/autologger/      AutoLogger: server, web, contract, Companion module, import helper, its
                       docs, compose.yaml and Dockerfile (apps/autologger/ARCHITECTURE.md)
 apps/study/           Study: server and web (apps/study/CLAUDE.md, apps/study/docs/)
-apps/factory/         Factory: server, web, docs, compose.yaml and Dockerfile (apps/factory/CLAUDE.md,
-                      apps/factory/ARCHITECTURE.md)
+workers/factory/      Factory: a Worker on open-compute (Durable Objects, Workflows) and its web app (workers/factory/CLAUDE.md,
+                      workers/factory/ARCHITECTURE.md)
+workers/study/        Study on Workers: its own ops, MCP and OAuth so far, serving apps/study/web
+                      (workers/study/CLAUDE.md, workers/study/ARCHITECTURE.md)
+workers/markets/      Markets: a team's authored market graph, MCP and runs on the analysis service
+                      (workers/markets/CLAUDE.md, workers/markets/ARCHITECTURE.md)
+services/analysis/    the market analysis service: point-in-time store, runs, reads (Python, DuckDB; signed
+                      HTTP from workers/markets; docs/developers/market-analysis-v1.md)
+services/fetch/       the guarded document fetcher, extractor and feed reader Study's Workflows call
+                      over signed HTTP (Node, Docker; services/fetch/CLAUDE.md)
 apps/stt/             speech-to-text service (Python, GPU; own image and CI job); contract in
                       docs/developers/transcripts-v2.md
 plugins/              Claude Code plugins: autologger, study, nrvo-dev (docs/developers/plugins.md)
 ```
 
-Dependencies point one way: apps → modules → kernel. `packages/host` and `packages/ui` depend on
+Dependencies point one way: apps → modules → kernel. On Workers: Worker → `@nrvo/host` → `@nrvo/kernel`;
+Workers never import each other, and nothing new imports `kernel-pg` or `host-node`. `packages/host-node` and `packages/ui` depend on
 the kernel and module contracts only. Biome's `noRestrictedImports` rules in `biome.json` enforce
 it: the kernel, host, ui and modules never import an app (its paths or its packages), apps never
 import each other, and a module never imports another module (the app links them through their
@@ -151,16 +173,23 @@ The kernel and each module keep their tables in their own Postgres schema (`kern
 Foreign keys point down only: module tables may reference kernel tables, never the reverse;
 scope ids in `changes` and `jobs` are plain ids, and the app deletes those rows with the scope.
 
-Each app has **one migration set** generated by drizzle-kit from the kernel's, the modules' and
-its own schema files (`apps/autologger/server/drizzle`, `apps/study/server/drizzle`, `apps/factory/server/drizzle`), and runs it
-with the kernel's migration runner under an advisory lock. A kernel or module schema change
-therefore regenerates every app's migrations that include it. `packages/documents` owns its own
-migrations. Generated migrations are never edited.
+Each Postgres app has **one migration set** generated by drizzle-kit from the kernel's, the
+modules' and its own schema files (`apps/autologger/server/drizzle`, `apps/study/server/drizzle`),
+and runs it with the kernel's migration runner under an advisory lock. A kernel or module schema
+change therefore regenerates every app's migrations that include it. `packages/documents` owns its
+own migrations. Generated migrations are never edited.
+
+Factory (SQLite Durable Objects) has one migration set per kind of object
+(`workers/factory/drizzle/account` and `drizzle/team`), and each object applies its set when it
+starts. The sets include the host's identity tables and the kernel's change log (their schema
+files are in Factory's drizzle config), so a host or kernel schema change regenerates every
+Workers app's sets; objects made by the earlier DDL are upgraded by the host's
+`migrateWithBaseline`.
 
 ## Modules and hosts
 
 A module is a package with its schema, ops (or builders the app turns into ops), contract and
-`CLAUDE.md`. It imports only `@nrvo/kernel` and asks its **host** for everything else: which
+`CLAUDE.md`. It imports only `@nrvo/kernel-pg` and asks its **host** for everything else: which
 sessions or recordings exist, who may read them, where files go, what to tell the realtime bus.
 The app implements the host (AutoLogger: `apps/autologger/server/src/knowledge.ts`,
 `transcripts.ts`, `media.ts`; Study: `apps/study/server/src/hosts.ts`, `recordings.ts`). Modules are
@@ -170,7 +199,7 @@ its own service later without a redesign.
 ## How an app plugs in
 
 1. **Types:** augment the kernel's `Register` (op inputs and outputs, db, bus messages) and
-   `Names` (change entities, job kinds) with `declare module '@nrvo/kernel'`
+   `Names` (change entities, job kinds) with `declare module '@nrvo/kernel-pg'`
    (`apps/<app>/server/src/kernel.ts`).
 2. **Runtime:** `configureKernel({ db, sqlClient, opInputs, … })` once the db client exists
    (`inputAliases` lets callers use the app's own name for a module's input field: Study's

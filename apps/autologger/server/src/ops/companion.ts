@@ -4,7 +4,7 @@
 // as the user who created it, limited to its show and never above 'write' (see core/authz.ts).
 
 import type { CompanionDevice, CompanionState } from '@autologger/contract';
-import { type Ctx, defineOp, forbidden, newId, newSecret, notFound, sha256 } from '@nrvo/kernel';
+import { type Ctx, defineOp, forbidden, newId, newSecret, notFound, sha256 } from '@nrvo/kernel-pg';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { requireSession, requireShow, showAccessMap } from '../core/authz.ts';
 import { schema } from '../db/client.ts';

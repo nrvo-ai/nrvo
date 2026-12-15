@@ -1,5 +1,5 @@
 import { keyTermsChars, MAX_KEY_TERMS_TOTAL_CHARS, opInputs } from '@autologger/contract';
-import { PermanentError } from '@nrvo/kernel';
+import { PermanentError } from '@nrvo/kernel-pg';
 import { isYoutubeUrl } from '@nrvo/media';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {

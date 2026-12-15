@@ -13,7 +13,7 @@ import type {
   wikiSearchOpInputs,
 } from './contract/ops.ts';
 
-declare module '@nrvo/kernel' {
+declare module '@nrvo/kernel-pg' {
   interface Register {
     inputs: typeof knowledgeOpInputs & typeof studyKnowledgeOpInputs & typeof wikiSearchOpInputs;
     outputs: KnowledgeOpOutputs & StudyKnowledgeOpOutputs & WikiSearchOpOutputs;

@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { Actor } from '@nrvo/kernel';
-import { newId } from '@nrvo/kernel';
+import type { Actor } from '@nrvo/kernel-pg';
+import { newId } from '@nrvo/kernel-pg';
 import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, schema } from '../db/client.ts';

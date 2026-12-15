@@ -2,7 +2,7 @@
 // words, and store the speaker turns (transcript_turns) that every reader uses. Deterministic:
 // the same runs, edits and speaker map always give the same turns.
 
-import { type DbOrTx, newId } from '@nrvo/kernel';
+import { type DbOrTx, newId } from '@nrvo/kernel-pg';
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { transcriptsHost } from './config.ts';
 import { WORD_FLAGS } from './contract/transcriptRun.ts';

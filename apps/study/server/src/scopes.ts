@@ -12,7 +12,7 @@ import {
   type ScopeCtx,
   teamMembers,
   teams,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, eq } from 'drizzle-orm';
 import { recordings, spaces } from './schema.ts';
 

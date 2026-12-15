@@ -5,7 +5,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
-import { claimJob, newId, PermanentError } from '@nrvo/kernel';
+import { claimJob, newId, PermanentError } from '@nrvo/kernel-pg';
 import { STT_CALLBACK_CHANNEL, sttSignature } from '@nrvo/transcripts';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,8 +41,8 @@ vi.mock('../env.ts', async (orig) => {
     env: { ...mod.env, deepgramApiKey: 'test', stt: { ...mod.env.stt, jobTimeoutMin: 1 } },
   };
 });
-vi.mock('@nrvo/kernel/storage', async (orig) => ({
-  ...(await orig<typeof import('@nrvo/kernel/storage')>()),
+vi.mock('@nrvo/kernel-pg/storage', async (orig) => ({
+  ...(await orig<typeof import('@nrvo/kernel-pg/storage')>()),
   presignServerGet: async (key: string, opts?: { ttlSec?: number }) =>
     `http://s3.test/get/${key}?ttl=${opts?.ttlSec ?? 3600}&X-Amz-Signature=s3cr3tsig`,
   presignServerPut: async (key: string) => `http://s3.test/put/${encodeURIComponent(key)}`,

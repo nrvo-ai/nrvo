@@ -50,7 +50,7 @@ const decodeSegment = (s: string) => {
 /** A document citation the remark plugin found (`[label](@doc:<id>#"quote")`), as a link URL. */
 const DOC_SCHEME = 'docref:';
 /** `@doc:<id>#"quote"` when Markdown parsed it as a link itself (a quote without spaces). */
-const DOC_HREF = /^@doc:([A-Za-z0-9_-]{1,64})#"([^"\n]+)"$/;
+const DOC_HREF = /^@doc:([A-Za-z0-9_.-]{1,64})#"([^"\n]+)"$/;
 
 const urlTransform: UrlTransform = (url) =>
   url.startsWith(WIKI_SCHEME) ||

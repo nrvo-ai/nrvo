@@ -1,2 +1,0 @@
-ALTER TABLE "factory"."leads" ADD COLUMN "user_id" text NOT NULL;--> statement-breakpoint
-ALTER TABLE "factory"."leads" ADD CONSTRAINT "leads_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "kernel"."users"("id") ON DELETE cascade ON UPDATE no action;

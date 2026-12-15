@@ -2,7 +2,7 @@
 // wiki as entities, relations and moments. Registered when the variant imports
 // `@nrvo/knowledge/ops/graph`.
 
-import { type Ctx, defineOp, notFound } from '@nrvo/kernel';
+import { type Ctx, defineOp, notFound } from '@nrvo/kernel-pg';
 import { knowledgeHost } from '../config.ts';
 import {
   type GraphEntity,

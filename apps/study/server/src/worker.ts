@@ -19,7 +19,7 @@ import {
   PermanentError,
   recoverStuckJobs,
   releaseJob,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { type ExportJob, embedWikiBacklog } from '@nrvo/knowledge';
 import { runKnowledgeExport } from '@nrvo/knowledge/ops/study';
 import { STT_CALLBACK_CHANNEL } from '@nrvo/transcripts';

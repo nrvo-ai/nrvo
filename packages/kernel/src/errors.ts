@@ -29,6 +29,13 @@ export const HTTP_STATUS: Record<ErrorCode, 400 | 401 | 403 | 404 | 409 | 500 | 
   internal: 500,
 };
 
+// SQLite reports "UNIQUE constraint failed: table.col" (the Durable Object runtime or Drizzle may
+// wrap it, leaving it in `cause`).
+export const isUniqueViolation = (e: unknown): boolean =>
+  /UNIQUE constraint failed/.test(
+    `${(e as Error)?.message ?? ''} ${(e as { cause?: Error })?.cause?.message ?? ''}`,
+  );
+
 export function toRpcError(err: unknown): RpcError {
   if (err instanceof AppError) {
     return { code: err.code, message: err.message, ...(err.issues ? { issues: err.issues } : {}) };
@@ -40,6 +47,7 @@ export function toRpcError(err: unknown): RpcError {
       issues: formatIssues(err.issues),
     };
   }
+  if (isUniqueViolation(err)) return { code: 'conflict', message: 'That already exists.' };
   // Unique-violation from Postgres → conflict.
   const pgCode =
     (err as { code?: string; cause?: { code?: string } })?.cause?.code ??

@@ -5,7 +5,7 @@ import {
   readMigrationJournal,
   runMigrationsLocked,
   waitForMigrations as waitFor,
-} from '@nrvo/kernel/migrate';
+} from '@nrvo/kernel-pg/migrate';
 import { env } from '../env.ts';
 import { sqlClient } from './client.ts';
 

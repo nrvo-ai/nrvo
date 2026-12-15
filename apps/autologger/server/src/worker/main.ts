@@ -12,7 +12,7 @@ import {
   recoverStuckJobs,
   releaseJob,
   removeWorker,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { migrateAll, STT_CALLBACK_CHANNEL, summarize } from '@nrvo/transcripts';
 import { eq } from 'drizzle-orm';
 import { db, schema, sqlClient } from '../db/client.ts';
@@ -33,7 +33,7 @@ import { sweepMedia } from './sweep.ts';
 // Configures the transcripts module (its host) before any job uses it.
 import '../transcripts.ts';
 import '../media.ts';
-import { ensureBucket } from '@nrvo/kernel/storage';
+import { ensureBucket } from '@nrvo/kernel-pg/storage';
 import { ffmpegAvailable } from '@nrvo/media';
 
 const CONCURRENCY = env.workerConcurrency;

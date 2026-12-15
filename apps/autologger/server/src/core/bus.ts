@@ -3,7 +3,7 @@
 // topics' messages unchanged, so the wire format is these message types.
 
 import type { CompilationStatus, LiveEntity, SessionServerMessage } from '@autologger/contract';
-import { scopeTopic } from '@nrvo/kernel';
+import { scopeTopic } from '@nrvo/kernel-pg';
 
 export {
   listenForRemote,
@@ -11,7 +11,7 @@ export {
   subscribe,
   subscribeAll,
   type Topic,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 
 export type BusMessage =
   | SessionServerMessage

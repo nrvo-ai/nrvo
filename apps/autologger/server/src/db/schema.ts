@@ -1,5 +1,5 @@
 import type { TranscriptRule } from '@autologger/contract';
-import { EMBED_DIMS, teams, users } from '@nrvo/kernel';
+import { EMBED_DIMS, teams, users } from '@nrvo/kernel-pg';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -22,7 +22,7 @@ const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' 
 const created = () => ts('created_at').notNull().defaultNow();
 
 // Kernel tables (identity, teams, credentials, change log, jobs, embedding cache) live in
-// @nrvo/kernel, in the `kernel` Postgres schema; re-exported here so `schema.*` and
+// @nrvo/kernel-pg, in the `kernel` Postgres schema; re-exported here so `schema.*` and
 // drizzle-kit see every table.
 export {
   apiTokens,
@@ -40,7 +40,7 @@ export {
   textVectors,
   users,
   workers,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 // The knowledge module's tables (wiki), in the `knowledge` schema. The last four belong to its
 // Study extensions, which AutoLogger leaves off: they exist here (migrations are this folder's)
 // and stay empty.

@@ -1,6 +1,6 @@
 import * as documentsSchema from '@nrvo/documents/schema';
 import { DOCUMENTS_SCHEMA } from '@nrvo/documents/schema';
-import * as kernelSchema from '@nrvo/kernel';
+import * as kernelSchema from '@nrvo/kernel-pg';
 import * as knowledgeSchema from '@nrvo/knowledge/schema';
 import { KNOWLEDGE_SCHEMA } from '@nrvo/knowledge/schema';
 import * as mediaSchema from '@nrvo/media/schema';

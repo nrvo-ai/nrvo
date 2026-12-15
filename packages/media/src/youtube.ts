@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { chmod, copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PermanentError } from '@nrvo/kernel';
+import { PermanentError } from '@nrvo/kernel-pg';
 import { mediaSettings } from './config.ts';
 
 const YT_HOSTS = new Set([

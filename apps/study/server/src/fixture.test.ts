@@ -2,7 +2,7 @@
 // No object storage in tests: the facts in answers.requiresStorage are not checked here.
 
 import { readFileSync } from 'node:fs';
-import { type Actor, executeOp } from '@nrvo/kernel';
+import { type Actor, executeOp } from '@nrvo/kernel-pg';
 import { sql } from 'drizzle-orm';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

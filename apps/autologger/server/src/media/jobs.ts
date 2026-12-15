@@ -2,7 +2,7 @@
 // (src/worker) claims with FOR UPDATE SKIP LOCKED. A NOTIFY on JOBS_CHANNEL wakes the worker as
 // soon as the enqueuing transaction commits.
 
-import { newId } from '@nrvo/kernel';
+import { newId } from '@nrvo/kernel-pg';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { type DbOrTx, schema } from '../db/client.ts';
 import { env } from '../env.ts';
@@ -13,7 +13,7 @@ export { jobTopic, toJob } from './jobMessages.ts';
 export const JOBS_CHANNEL = 'autologger_jobs';
 
 import type { Job } from '@autologger/contract';
-import type { JobRow } from '@nrvo/kernel';
+import type { JobRow } from '@nrvo/kernel-pg';
 
 export type { JobRow };
 

@@ -1,5 +1,6 @@
-// The MCP server: stateless Streamable HTTP at POST /mcp. Tools are generated from the ops
-// registry (every op exposed on the 'mcp' surface), so adding an op adds a tool.
+// The MCP server: stateless Streamable HTTP at POST /mcp, in the Worker. Tools are generated from
+// the ops registry (every op exposed on the 'mcp' surface), so adding an op adds a tool; a tool
+// call goes through the router to the op's home object (routeOp).
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
@@ -13,7 +14,6 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import {
   type Actor,
-  executeOp,
   hasCompactOption,
   listOps,
   type OpName,
@@ -23,16 +23,18 @@ import {
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
+import type { Analytics } from './analytics.ts';
 import {
   coerceArguments,
   looksLikeStaleToolList,
   staleToolListHint,
   toolListVersion,
 } from './coerce.ts';
+import type { HostConfig } from './config.ts';
 import { mcpConfig } from './mcpConfig.ts';
 import { resourceMetadataUrl } from './oauth.ts';
+import { accountStub, type RouterEnv, routeOp } from './router.ts';
 import { bearerFrom } from './rpc.ts';
-import { actorFromBearer } from './tokens.ts';
 
 /** `events.create` → `events_create`. */
 export const toolName = (op: string) => op.replace(/\./g, '_');
@@ -223,7 +225,8 @@ export const mcpServerVersion = () => `${mcpConfig().version}+tools.${mcpTools()
 export const mcpInstructions = () =>
   `${mcpConfig().instructions}\n\nTool list version: ${mcpTools().version}. A tool error naming a different version means the server's tools changed after you connected; reconnect the ${mcpConfig().title} MCP server to refresh them.`;
 
-export function createMcpServer(actor: Actor): Server {
+/** An MCP server for one request by `actor`; tool calls run through the router on `env`. */
+export function createMcpServer(env: RouterEnv, actor: Actor, analytics?: Analytics): Server {
   const server = new Server(
     { name: mcpConfig().name, title: mcpConfig().title, version: mcpServerVersion() },
     { capabilities: { tools: {}, prompts: {} }, instructions: mcpInstructions() },
@@ -231,7 +234,7 @@ export function createMcpServer(actor: Actor): Server {
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: mcpTools().tools }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (req, extra): Promise<CallToolResult> => {
+  server.setRequestHandler(CallToolRequestSchema, async (req): Promise<CallToolResult> => {
     const op = mcpTools().byTool.get(req.params.name);
     if (!op)
       return {
@@ -244,7 +247,8 @@ export function createMcpServer(actor: Actor): Server {
       req.params.arguments ?? {},
     );
     try {
-      const data = await executeOp(op, args, actor, 'mcp', extra.signal);
+      // No abort signal: it cannot cross a Durable Object call (long-polls end at their deadline).
+      const data = await routeOp(env, op, args, actor, 'mcp', analytics);
       return resultContent(op, data);
     } catch (e) {
       const err = toRpcError(e);
@@ -286,65 +290,75 @@ export function createMcpServer(actor: Actor): Server {
   return server;
 }
 
-export const mcpRoutes = new Hono();
+/** POST /mcp (and 405 for GET / DELETE), mounted by createWorkerApp. */
+export function mcpRoutes(
+  env: RouterEnv,
+  config: Pick<HostConfig, 'publicUrl'>,
+): Hono<{ Variables: { analytics?: Analytics } }> {
+  const mcpRoutes = new Hono<{ Variables: { analytics?: Analytics } }>();
 
-mcpRoutes.use(
-  '/mcp',
-  cors({
-    origin: '*',
-    allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-    allowHeaders: [
-      'Content-Type',
-      'Authorization',
-      'Mcp-Session-Id',
-      'MCP-Protocol-Version',
-      'Last-Event-ID',
-    ],
-    exposeHeaders: ['WWW-Authenticate', 'Mcp-Session-Id', 'MCP-Protocol-Version'],
-    maxAge: 86400,
-  }),
-);
-
-mcpRoutes.post('/mcp', async (c) => {
-  const token = bearerFrom(c.req.header('authorization'));
-  const actor = token ? await actorFromBearer(token) : null;
-  if (!actor) {
-    const params = [`resource_metadata="${resourceMetadataUrl()}"`];
-    if (token)
-      params.unshift(
-        'error="invalid_token"',
-        'error_description="The access token is invalid, expired or revoked."',
-      );
-    c.header('WWW-Authenticate', `Bearer ${params.join(', ')}`);
-    return c.json(
-      { jsonrpc: '2.0', error: { code: -32001, message: 'Authentication required.' }, id: null },
-      401,
-    );
-  }
-  const server = createMcpServer(actor);
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true,
-  });
-  await server.connect(transport);
-  try {
-    return await transport.handleRequest(c.req.raw);
-  } finally {
-    void server.close();
-  }
-});
-
-const notAllowed = () =>
-  new Response(
-    JSON.stringify({
-      jsonrpc: '2.0',
-      error: { code: -32000, message: 'Method not allowed. This server is stateless; use POST.' },
-      id: null,
+  mcpRoutes.use(
+    '/mcp',
+    cors({
+      origin: '*',
+      allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+      allowHeaders: [
+        'Content-Type',
+        'Authorization',
+        'Mcp-Session-Id',
+        'MCP-Protocol-Version',
+        'Last-Event-ID',
+      ],
+      exposeHeaders: ['WWW-Authenticate', 'Mcp-Session-Id', 'MCP-Protocol-Version'],
+      maxAge: 86400,
     }),
-    {
-      status: 405,
-      headers: { 'Content-Type': 'application/json', Allow: 'POST' },
-    },
   );
-mcpRoutes.get('/mcp', notAllowed);
-mcpRoutes.delete('/mcp', notAllowed);
+
+  mcpRoutes.post('/mcp', async (c) => {
+    const token = bearerFrom(c.req.header('authorization'));
+    // Bearer tokens only: a browser's session cookie must not reach the MCP surface.
+    const actor = token
+      ? await accountStub(env.ACCOUNT).resolveActor([['authorization', `Bearer ${token}`]])
+      : null;
+    if (!actor) {
+      const params = [`resource_metadata="${resourceMetadataUrl(config)}"`];
+      if (token)
+        params.unshift(
+          'error="invalid_token"',
+          'error_description="The access token is invalid, expired or revoked."',
+        );
+      c.header('WWW-Authenticate', `Bearer ${params.join(', ')}`);
+      return c.json(
+        { jsonrpc: '2.0', error: { code: -32001, message: 'Authentication required.' }, id: null },
+        401,
+      );
+    }
+    const server = createMcpServer(env, actor, c.get('analytics'));
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+    await server.connect(transport);
+    try {
+      return await transport.handleRequest(c.req.raw);
+    } finally {
+      void server.close();
+    }
+  });
+
+  const notAllowed = () =>
+    new Response(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'Method not allowed. This server is stateless; use POST.' },
+        id: null,
+      }),
+      {
+        status: 405,
+        headers: { 'Content-Type': 'application/json', Allow: 'POST' },
+      },
+    );
+  mcpRoutes.get('/mcp', notAllowed);
+  mcpRoutes.delete('/mcp', notAllowed);
+  return mcpRoutes;
+}

@@ -12,7 +12,7 @@ import {
   reanchor,
 } from '@nrvo/documents';
 import { docSnapshots, documents } from '@nrvo/documents/schema';
-import { type DbOrTx, jobs, newId, publish, scopeTopic, unavailable } from '@nrvo/kernel';
+import { type DbOrTx, jobs, newId, publish, scopeTopic, unavailable } from '@nrvo/kernel-pg';
 import {
   configureKnowledge,
   type DocAnchor,

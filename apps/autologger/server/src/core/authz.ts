@@ -21,7 +21,7 @@ import {
   registerScopeKind,
   requireScope,
   type ScopeCtx,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.ts';
 

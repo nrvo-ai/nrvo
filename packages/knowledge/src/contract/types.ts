@@ -1,7 +1,7 @@
 // Wiki pages, lint results, citation moments and knowledge-graph results: the knowledge
 // module's entity types (re-exported by @autologger/contract).
 
-import type { UserRef, Via } from '@nrvo/kernel/contract';
+import type { UserRef, Via } from '@nrvo/kernel-pg/contract';
 import type { TagWarning } from './knowledge.ts';
 import type { WikiCitation } from './wikiLinks.ts';
 

@@ -25,7 +25,7 @@ import {
   type OpWatch,
   PermanentError,
   unavailable,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import {
   abortUploads,
   deleteObject,
@@ -34,7 +34,7 @@ import {
   presignPlayback,
   presignUploadTarget,
   requireStorage,
-} from '@nrvo/kernel/storage';
+} from '@nrvo/kernel-pg/storage';
 import {
   activeTranscribeJob,
   deleteRecordings,

@@ -1,17 +1,26 @@
-// @nrvo/host: the web host every variant app serves — human sign-in (Google, dev login),
-// session cookies, personal access tokens, the OAuth 2.1 authorization server for agents, the
-// MCP endpoint generated from the ops registry, the RPC route, security headers and serving the
-// built web app. A variant configures it once (configureHost, configureMcp) and mounts the routes.
-// WebSocket routing is a separate entry, @nrvo/host/ws, so variants without sockets don't
-// load it.
+// @nrvo/host: the web host every app serves on Workers. The Worker (createWorkerApp) is a thin
+// router; sign-in, sessions, OAuth and agent tokens live in the app's account object
+// (AccountObjectBase), each scope's data in its own object (ScopedObjectBase). An op runs in its
+// home object (routeOp); MCP tools and HTTP RPC both go through the router.
 
+export { AppError } from '@nrvo/kernel';
+export * from './account.ts';
+export * from './analytics.ts';
 export * from './auth.ts';
+export * from './coerce.ts';
 export * from './config.ts';
 export * from './github.ts';
 export * from './mcp.ts';
 export * from './mcpConfig.ts';
+export * from './migrate.ts';
 export * from './oauth.ts';
 export * from './oauth-core.ts';
+export * from './origin.ts';
+export * from './outbox.ts';
+export * from './router.ts';
 export * from './rpc.ts';
+export * from './schema.ts';
+export * from './scoped.ts';
+export * from './tokenOps.ts';
 export * from './tokens.ts';
-export * from './web.ts';
+export * from './worker.ts';

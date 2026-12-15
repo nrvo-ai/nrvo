@@ -3,7 +3,7 @@
 // status; with STT_CALLBACK_URL set, the service's signed callbacks (src/http/sttCallbacks.ts)
 // wake the polling worker job early (packages/transcripts/src/sttCallback.ts).
 
-import { unavailable } from '@nrvo/kernel';
+import { unavailable } from '@nrvo/kernel-pg';
 import { createSttClient, createSttWakeups, STT_CALLBACK_ROUTE } from '@nrvo/transcripts';
 import { env, sttConfigured } from '../env.ts';
 

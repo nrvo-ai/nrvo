@@ -17,8 +17,8 @@
   },
   "dependencies": {
     "@autologger/contract": "*",
-    "@nrvo/host": "*",
-    "@nrvo/kernel": "*",
+    "@nrvo/host-node": "*",
+    "@nrvo/kernel-pg": "*",
     "@nrvo/knowledge": "*",
     "@nrvo/media": "*",
     "@nrvo/transcripts": "*",

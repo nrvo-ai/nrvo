@@ -5,7 +5,7 @@
 // and goes. Used for the arXiv API, whose terms ask for at most one request every 3 seconds.
 
 import { setTimeout as sleep } from 'node:timers/promises';
-import { db } from '@nrvo/kernel';
+import { db } from '@nrvo/kernel-pg';
 import { sql } from 'drizzle-orm';
 
 export const ARXIV_API_HOST = 'export.arxiv.org';

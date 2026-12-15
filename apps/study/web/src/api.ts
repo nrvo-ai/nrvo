@@ -146,8 +146,12 @@ async function listAllPages(
 }
 
 /** A space's wiki pages: the one cached list the home, wiki, resolver and skills screens share. */
-export const useWikiPages = (spaceId: string) =>
-  useQuery({ queryKey: qk.wikiList(spaceId), queryFn: () => listAllPages({ showId: spaceId }) });
+export const useWikiPages = (spaceId: string, enabled = true) =>
+  useQuery({
+    queryKey: qk.wikiList(spaceId),
+    queryFn: () => listAllPages({ showId: spaceId }),
+    enabled,
+  });
 
 /** Every page that links to `pageId` (a topic's pages), all of them, paged like the index. */
 export const useLinkedPages = (spaceId: string, pageId: string | null) =>
@@ -165,16 +169,16 @@ export const useLinkedPages = (spaceId: string, pageId: string | null) =>
 const BADGE = { staleTime: 60_000, refetchOnWindowFocus: false } as const;
 
 /** The space's wiki checks (`study.skills` holds each skill page's gates and approval). */
-export const useLint = (spaceId: string) =>
-  useOp(qk.lint(spaceId), 'wiki.lint', { showId: spaceId }, BADGE);
+export const useLint = (spaceId: string, enabled = true) =>
+  useOp(qk.lint(spaceId), 'wiki.lint', { showId: spaceId }, { ...BADGE, enabled });
 
 /** How many documents wait for a decision (one row fetched; `total` is the count). */
-export const useProposedCount = (spaceId: string) =>
+export const useProposedCount = (spaceId: string, enabled = true) =>
   useOp(
     [...qk.documents(spaceId, 'proposed'), 'count'],
     'documents.list',
     { spaceId, status: 'proposed', limit: 1 },
-    BADGE,
+    { ...BADGE, enabled },
   );
 
 /** The team wiki's pages (the layer `[[links]]` fall back to). */
@@ -184,12 +188,17 @@ export const useTeamWikiPages = (teamId: string) =>
     queryFn: () => listAllPages({ teamId }),
   });
 
+/** The areas of Study a server may not run yet (Study on Workers ports them one by one). */
+export type PortedArea = 'documents' | 'wiki' | 'recordings' | 'exports';
+
 export interface Capabilities {
   googleAuth: boolean;
   devLogin: boolean;
   storage: boolean;
   github: boolean;
   publicUrl: string;
+  /** An area that is false is not on this server: its screens, links and queries are hidden. */
+  ported?: Partial<Record<PortedArea, boolean>>;
 }
 
 export function useCapabilities() {
@@ -199,4 +208,14 @@ export function useCapabilities() {
       ((await (await fetch('/api/capabilities')).json()) as { data: Capabilities }).data,
     staleTime: Number.POSITIVE_INFINITY,
   });
+}
+
+/**
+ * Whether this server runs an area (documents, wiki, recordings, exports). A server that sends
+ * no `ported` runs them all; until the capabilities load (the sign-in gate loads them first),
+ * nothing is.
+ */
+export function usePorted(): (area: PortedArea) => boolean {
+  const caps = useCapabilities();
+  return (area) => (caps.data ? caps.data.ported?.[area] !== false : false);
 }

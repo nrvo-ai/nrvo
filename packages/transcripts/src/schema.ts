@@ -4,7 +4,7 @@
 // calls onSourcesDeleted / onRecordingsDeleted (cleanup.ts) when it deletes them, as the dropped
 // cascades did.
 
-import { teams, users } from '@nrvo/kernel';
+import { teams, users } from '@nrvo/kernel-pg';
 import { sql } from 'drizzle-orm';
 import {
   bigserial,

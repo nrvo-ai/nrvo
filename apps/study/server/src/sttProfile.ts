@@ -9,7 +9,7 @@
 // Sent only to the self-hosted service at STT_URL, PUT only when its content changed.
 
 import { documents } from '@nrvo/documents/schema';
-import type { Db, DbOrTx } from '@nrvo/kernel';
+import type { Db, DbOrTx } from '@nrvo/kernel-pg';
 import { wikiClaims, wikiPages } from '@nrvo/knowledge/schema';
 import { mergeTerms, profileHash, profileSpeakers, type SttClient } from '@nrvo/transcripts';
 import type { SttProfile } from '@nrvo/transcripts/contract';

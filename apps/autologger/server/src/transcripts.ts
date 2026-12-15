@@ -3,7 +3,7 @@
 // terms and rules. Imported first by ops/index.ts (with knowledge.ts), so the module is configured
 // before any op runs; the worker imports it too.
 
-import { badRequest, type Ctx, conflict, notFound, type ScopeCtx } from '@nrvo/kernel';
+import { badRequest, type Ctx, conflict, notFound, type ScopeCtx } from '@nrvo/kernel-pg';
 import { recordingStarts } from '@nrvo/media';
 import { configureTranscripts, type TranscriptsHost } from '@nrvo/transcripts';
 import { and, eq, inArray, or, sql } from 'drizzle-orm';

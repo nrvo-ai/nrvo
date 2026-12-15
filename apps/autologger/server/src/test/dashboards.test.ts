@@ -1,4 +1,4 @@
-import { newId, toRpcError } from '@nrvo/kernel';
+import { newId, toRpcError } from '@nrvo/kernel-pg';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, schema } from '../db/client.ts';
 import { asAgent, call, failsWith, makeUser, resetDb, setupDb, studio } from './harness.ts';

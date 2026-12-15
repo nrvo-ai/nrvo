@@ -2,12 +2,12 @@
 // a timestamp to the stretch of transcript they describe. The model runs outside the app behind
 // an OpenAI-compatible endpoint (EMBED_URL; Ollama locally). It only turns text into vectors.
 
-import { embed, textHash } from '@nrvo/kernel';
+import { embed, textHash } from '@nrvo/kernel-pg';
 import { env } from '../env.ts';
 
 // The client (endpoint, batching, normalization) is the kernel's; this file adds AutoLogger's
 // instructions and transcript windows.
-export { textHash, vectorLiteral } from '@nrvo/kernel';
+export { textHash, vectorLiteral } from '@nrvo/kernel-pg';
 
 /** What a text is, which picks its instruction (Qwen3-Embedding is instruction-aware on queries). */
 export type EmbedKind = 'passage' | 'query' | 'comment' | 'reaction';

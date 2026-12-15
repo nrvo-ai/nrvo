@@ -2,7 +2,7 @@
 // schemas (kernel, knowledge, documents); this file re-exports the ones Study's code queries so
 // one drizzle client sees them all.
 
-import { teams, users } from '@nrvo/kernel';
+import { teams, users } from '@nrvo/kernel-pg';
 import type { ExportLicense } from '@nrvo/knowledge/contract';
 import {
   doublePrecision,

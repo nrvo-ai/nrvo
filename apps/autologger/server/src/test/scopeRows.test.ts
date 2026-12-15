@@ -1,7 +1,7 @@
 // Change-log entries and jobs hold session and show ids without a foreign key (kernel tables never
 // reference AutoLogger's); deleting a session, show or team must delete them as the cascade did.
 
-import { changes, jobs, newId } from '@nrvo/kernel';
+import { changes, jobs, newId } from '@nrvo/kernel-pg';
 import { wikiPages, wikiRevisions } from '@nrvo/knowledge/schema';
 import { eq, inArray, or } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';

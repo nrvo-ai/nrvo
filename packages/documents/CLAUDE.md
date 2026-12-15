@@ -7,7 +7,29 @@ re-fetches. Designs: `apps/study/docs/study-variant.md` (why, and "Documents as 
 `docs/developers/platform-modules.md` (the module boundary). Same shape as `packages/transcripts`.
 
 AutoLogger does not use this module; the Study app (`apps/study`) does (`apps/study/server/src/hosts.ts`,
-`worker.ts`).
+`worker.ts`), and so does Study on Workers (`workers/study`) through the Workers copy below.
+
+## Two platforms
+
+- **Postgres** (`src/*.ts` outside `workers/` and `service/`): what `apps/study` runs.
+- **Workers copy** (`src/workers/`, `@nrvo/documents/workers`): the same ops (names, inputs,
+  outputs, descriptions, rules) on a Durable Object's SQLite, imported by `workers/study` only.
+  It imports `@nrvo/kernel` (never kernel-pg, host-node or `@nrvo/host`), its own files, the
+  contract and `src/service/`. `schema.ts` (SQLite tables, ms timestamps, JSON authors), `fts.sql`
+  (an FTS5 table keyed on `section_id`, kept by triggers; Study's space migrations include it as
+  a custom migration), `fts.ts` (websearch syntax → FTS5 MATCH, every term quoted), `ops.ts` (the
+  public ops), `jobs.ts` (internal ops the Workflows call: `documents.jobPlan/jobFetched/
+  jobExtracted/jobFailed`, `sources.jobPlan/jobPolled/sweep`), `host.ts`
+  (`DocumentsWorkerHost`, which the Worker implements). `urls.ts` is a copy of `src/urls.ts`
+  (`copies.test.ts` keeps them equal); `anchors.ts` and `documents.ts` are ported copies. Snapshot
+  text lives in parts (`doc_snapshot_texts`, 500 000 characters each) under SQLite's 2 MB value
+  limit; inserts are batched under its 100 bound parameters. No search by meaning yet (2a-4).
+  The Workers side typechecks in `workers/study` (this package's tsconfig excludes it).
+- **`src/service/`** (`@nrvo/documents/service`): the wire contract of `services/fetch` (types,
+  `signRequest` / `verifyRequest`: HMAC-SHA256 over method, path, timestamp and body hash, 5
+  minutes of skew), pure WebCrypto, used by both the service and the Worker. `services/fetch` runs
+  this package's `net.ts`, `robots.ts`, `extractRun.ts` and `feeds.ts`: on Workers, fetched bytes
+  are only ever parsed there. A change to either side of the contract changes both in one commit.
 
 ## Recipes
 
@@ -68,7 +90,7 @@ The package root registers nothing; ops register when the variant imports
 
 ## Rules
 
-- **Import only `@nrvo/kernel`, your own files and libraries** (Biome enforces it). Never
+- **Import only `@nrvo/kernel-pg`, your own files and libraries** (Biome enforces it). Never
   `apps/*`, `@autologger/contract` or another module.
 - **Every outbound request goes through `guardedFetch`** with the space's allowlist as
   `allowHost` and robots.txt checked in `onHop` (every hop, redirects included; jobs.ts

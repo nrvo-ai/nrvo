@@ -16,7 +16,7 @@ import {
   executeOp,
   type OpName,
   type Surface,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -30,6 +30,7 @@ import {
   setupDb,
   sqlClient,
 } from '../test/db.ts';
+import { knowledgeExtensions } from './config.ts';
 import { longQuotes, type StudyLint } from './contract/index.ts';
 import { gitPushExport } from './exportGit.ts';
 import { CORE_LINT_LISTS, lintListKeys, STUDY_LINT_LISTS } from './lintNarrow.ts';
@@ -1828,7 +1829,9 @@ describe('lint for the research pipeline', () => {
       Object.entries(o)
         .filter(([, v]) => Array.isArray(v))
         .map(([k]) => k);
-    expect([...arrays(full), ...arrays(full.study)].sort()).toEqual([...lintListKeys()].sort());
+    expect([...arrays(full), ...arrays(full.study)].sort()).toEqual(
+      [...lintListKeys(knowledgeExtensions())].sort(),
+    );
     for (const [key, shape] of Object.entries({ ...CORE_LINT_LISTS, ...STUDY_LINT_LISTS }))
       expect([key, shape]).toEqual([key, expect.stringMatching(/^(pageId|pages|citedBy)$/)]);
   });

@@ -8,6 +8,8 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  type ConsentCopy,
+  ConsentScreen,
   Input,
   UiProvider,
   UiRoot,
@@ -15,8 +17,7 @@ import {
 import { type FormEvent, lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { Link, Redirect, Route, Switch, useLocation, useParams } from 'wouter';
 import { studyUi, useSpaceUi } from './adapter.ts';
-import { errorMessage, qk, RpcError, useCapabilities, useOp, useWrite } from './api.ts';
-import { ConsentScreen } from './ConsentScreen.tsx';
+import { errorMessage, qk, RpcError, useCapabilities, useOp, usePorted, useWrite } from './api.ts';
 import { ErrorText, LabeledField, LoadError, Loading, Muted, QueryState } from './parts.tsx';
 import { DocumentsScreen } from './screens/documents.tsx';
 import { SpaceHome } from './screens/home.tsx';
@@ -52,7 +53,7 @@ export function App() {
         <Switch>
           <Route path="/" component={SpacesScreen} />
           <Route path="/tokens" component={TokensScreen} />
-          <Route path="/oauth/consent" component={ConsentScreen} />
+          <Route path="/oauth/consent" component={StudyConsent} />
           <Route path="/s/:spaceId" nest>
             <SpaceLayout />
           </Route>
@@ -63,6 +64,21 @@ export function App() {
       </Gate>
     </UiRoot>
   );
+}
+
+/** What an agent connecting over OAuth may do in Study, on the shared consent screen. */
+const STUDY_CONSENT: ConsentCopy = {
+  appName: 'Study',
+  access:
+    'it can read your spaces and documents, propose documents and sources, and write wiki pages. Approving sources and documents, skill approval and exports stay with you in this app.',
+  footer:
+    'Every change it makes is logged under your name and can be undone from a space’s recent changes. Revoke access any time under Connect an agent.',
+};
+
+/** `/oauth/consent`: an agent asks to act as the signed-in user. */
+function StudyConsent() {
+  const me = useOp(qk.me, 'me.get', {});
+  return <ConsentScreen user={me.data?.user ?? null} copy={STUDY_CONSENT} />;
 }
 
 /** Shows the sign-in screen until the session cookie names an active account. */
@@ -226,6 +242,8 @@ function SpaceLayout() {
   const { spaceId } = useParams<{ spaceId: string }>();
   const ui = useSpaceUi(spaceId);
   const space = useOp(qk.space(spaceId), 'spaces.get', { spaceId });
+  // Areas this server does not run yet have no routes: their URLs answer "no such page".
+  const has = usePorted();
   return (
     <QueryState what="this space" query={space}>
       {(s) => (
@@ -236,50 +254,70 @@ function SpaceLayout() {
               <Route path="/">
                 <SpaceHome space={s} />
               </Route>
-              <Route path="/wiki">
-                <WikiList space={s} />
-              </Route>
-              <Route path="/wiki/:pageId">
-                {(p) => <WikiPageScreen key={p.pageId} space={s} pageId={p.pageId} />}
-              </Route>
-              <Route path="/sources">
-                <ScreenHeader
-                  title="Sources"
-                  description="The allowlist: sites, feeds and channels agents may read from, with how much each is trusted."
-                />
-                <SourcesScreen space={s} />
-              </Route>
-              <Route path="/documents">
-                <ScreenHeader
-                  title="Documents"
-                  description="What agents found on the allowlist or proposed from elsewhere. Approved documents are fetched and can be cited."
-                />
-                <DocumentsScreen space={s} />
-              </Route>
-              <Route path="/documents/:documentId">
-                {(p) => <DocumentReader key={p.documentId} space={s} documentId={p.documentId} />}
-              </Route>
-              <Route path="/skills">
-                <ScreenHeader title="Skills and agents" />
-                <SkillsScreen space={s} />
-              </Route>
-              <Route path="/exports">
-                <ScreenHeader
-                  title="Exports"
-                  description="Ship the approved skill and agent pages as a Claude Code plugin."
-                />
-                <ExportsScreen space={s} />
-              </Route>
-              <Route path="/recordings">
-                <ScreenHeader
-                  title="Recordings"
-                  description="Talks and lectures, transcribed so the wiki can cite them by the moment."
-                />
-                <RecordingsScreen space={s} />
-              </Route>
-              <Route path="/recordings/:recordingId">
-                {(p) => <RecordingPage key={p.recordingId} space={s} recordingId={p.recordingId} />}
-              </Route>
+              {has('wiki') && (
+                <>
+                  <Route path="/wiki">
+                    <WikiList space={s} />
+                  </Route>
+                  <Route path="/wiki/:pageId">
+                    {(p) => <WikiPageScreen key={p.pageId} space={s} pageId={p.pageId} />}
+                  </Route>
+                </>
+              )}
+              {has('documents') && (
+                <>
+                  <Route path="/sources">
+                    <ScreenHeader
+                      title="Sources"
+                      description="The allowlist: sites, feeds and channels agents may read from, with how much each is trusted."
+                    />
+                    <SourcesScreen space={s} />
+                  </Route>
+                  <Route path="/documents">
+                    <ScreenHeader
+                      title="Documents"
+                      description="What agents found on the allowlist or proposed from elsewhere. Approved documents are fetched and can be cited."
+                    />
+                    <DocumentsScreen space={s} />
+                  </Route>
+                  <Route path="/documents/:documentId">
+                    {(p) => (
+                      <DocumentReader key={p.documentId} space={s} documentId={p.documentId} />
+                    )}
+                  </Route>
+                </>
+              )}
+              {has('wiki') && (
+                <Route path="/skills">
+                  <ScreenHeader title="Skills and agents" />
+                  <SkillsScreen space={s} />
+                </Route>
+              )}
+              {has('exports') && (
+                <Route path="/exports">
+                  <ScreenHeader
+                    title="Exports"
+                    description="Ship the approved skill and agent pages as a Claude Code plugin."
+                  />
+                  <ExportsScreen space={s} />
+                </Route>
+              )}
+              {has('recordings') && (
+                <>
+                  <Route path="/recordings">
+                    <ScreenHeader
+                      title="Recordings"
+                      description="Talks and lectures, transcribed so the wiki can cite them by the moment."
+                    />
+                    <RecordingsScreen space={s} />
+                  </Route>
+                  <Route path="/recordings/:recordingId">
+                    {(p) => (
+                      <RecordingPage key={p.recordingId} space={s} recordingId={p.recordingId} />
+                    )}
+                  </Route>
+                </>
+              )}
               <Route>
                 <NotFound>There is no such page in this space.</NotFound>
               </Route>

@@ -10,6 +10,7 @@
       "!**/dist",
       "!**/node_modules",
       "!**/drizzle",
+      "!**/__snapshots__",
       "!**/.claude",
       "!apps/stt",
       "!**/evals/results"
@@ -69,13 +70,98 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "@autologger/contract": "The kernel knows no variant: shared wire types go in packages/kernel/src/contract.ts.",
+                  "@nrvo/host": "The kernel never imports the host.",
+                  "@nrvo/knowledge": "The kernel knows no module.",
+                  "@nrvo/transcripts": "The kernel knows no module.",
+                  "@nrvo/media": "The kernel knows no module.",
+                  "@nrvo/documents": "The kernel knows no module.",
+                  "@autologger/contract": "The kernel never imports an app or a Worker.",
+                  "@autologger/server": "The kernel never imports an app or a Worker.",
+                  "@autologger/web": "The kernel never imports an app or a Worker.",
+                  "@nrvo/study-server": "The kernel never imports an app or a Worker.",
+                  "@nrvo/study-web": "The kernel never imports an app or a Worker.",
+                  "@nrvo/factory": "The kernel never imports an app or a Worker.",
+                  "@nrvo/kernel-pg": "The Postgres platform is frozen for AutoLogger and Study until they move: nothing new imports @nrvo/kernel-pg or @nrvo/host-node.",
+                  "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study until they move: nothing new imports @nrvo/kernel-pg or @nrvo/host-node.",
+                  "hono": "The kernel imports only its own files, zod, drizzle-orm, cloudflare:workers and node:* built-ins (nodejs_compat)."
+                },
+                "patterns": [
+                  {
+                    "group": ["**/workers/**", "**/apps/**"],
+                    "message": "The kernel never imports a Worker or an app."
+                  },
+                  {
+                    "group": ["../../**"],
+                    "message": "The kernel imports only its own files and packages."
+                  },
+                  {
+                    "group": ["@nrvo/**"],
+                    "message": "The kernel imports no other @nrvo package."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/host/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@nrvo/knowledge": "The host knows no module: it serves the ops registry, whatever registered.",
+                  "@nrvo/transcripts": "The host knows no module: it serves the ops registry, whatever registered.",
+                  "@nrvo/media": "The host knows no module: it serves the ops registry, whatever registered.",
+                  "@nrvo/documents": "The host knows no module: it serves the ops registry, whatever registered.",
+                  "@autologger/contract": "The host never imports an app or a Worker.",
+                  "@autologger/server": "The host never imports an app or a Worker.",
+                  "@autologger/web": "The host never imports an app or a Worker.",
+                  "@nrvo/study-server": "The host never imports an app or a Worker.",
+                  "@nrvo/study-web": "The host never imports an app or a Worker.",
+                  "@nrvo/factory": "The host never imports an app or a Worker.",
+                  "@nrvo/kernel-pg": "The Postgres platform is frozen for AutoLogger and Study until they move: nothing new imports @nrvo/kernel-pg or @nrvo/host-node.",
+                  "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study until they move: nothing new imports @nrvo/kernel-pg or @nrvo/host-node."
+                },
+                "patterns": [
+                  {
+                    "group": ["**/workers/**", "**/apps/**"],
+                    "message": "The host never imports a Worker or an app: the Worker passes its config and ops in."
+                  },
+                  {
+                    "group": ["../../**"],
+                    "message": "The host imports only its own files and packages."
+                  },
+                  {
+                    "group": ["@nrvo/**", "!@nrvo/kernel", "!@nrvo/kernel/**"],
+                    "message": "The host imports only @nrvo/kernel."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/kernel-pg/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@autologger/contract": "The kernel knows no variant: shared wire types go in packages/kernel-pg/src/contract.ts.",
                   "@autologger/server": "The kernel never imports a variant.",
                   "@autologger/web": "The kernel never imports a variant.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -94,7 +180,7 @@
       }
     },
     {
-      "includes": ["packages/host/**"],
+      "includes": ["packages/host-node/**"],
       "linter": {
         "rules": {
           "style": {
@@ -111,8 +197,7 @@
                   "@nrvo/media": "The host knows no module.",
                   "@nrvo/documents": "The host knows no module.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "The host never imports a variant.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "The host never imports a variant."
                 },
                 "patterns": [
                   {
@@ -146,8 +231,7 @@
                   "@nrvo/media": "Knowledge reaches sources through its host, not another module.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -160,7 +244,7 @@
                   },
                   {
                     "group": ["../../../**"],
-                    "message": "A module imports only its own files, @nrvo/kernel and libraries."
+                    "message": "A module imports only its own files, @nrvo/kernel-pg and libraries."
                   }
                 ]
               }
@@ -185,8 +269,7 @@
                   "@nrvo/media": "Transcripts reaches recordings through its host, not another module.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -199,7 +282,7 @@
                   },
                   {
                     "group": ["../../../**"],
-                    "message": "A module imports only its own files, @nrvo/kernel and libraries."
+                    "message": "A module imports only its own files, @nrvo/kernel-pg and libraries."
                   }
                 ]
               }
@@ -224,8 +307,7 @@
                   "@nrvo/transcripts": "Media never imports another module: tell the host (recordingsDeleted) instead.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -242,7 +324,7 @@
                   },
                   {
                     "group": ["../../../**"],
-                    "message": "A module imports only its own files, @nrvo/kernel and libraries."
+                    "message": "A module imports only its own files, @nrvo/kernel-pg and libraries."
                   }
                 ]
               }
@@ -268,8 +350,7 @@
                   "@nrvo/media": "Documents never imports another module: the variant links them through its hosts.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
@@ -287,7 +368,7 @@
                   },
                   {
                     "group": ["../../../**"],
-                    "message": "A module imports only its own files, @nrvo/kernel and libraries."
+                    "message": "A module imports only its own files, @nrvo/kernel-pg and libraries."
                   }
                 ]
               }
@@ -308,26 +389,25 @@
                   "@autologger/server": "packages/ui never imports a variant.",
                   "@autologger/contract": "@autologger/contract is AutoLogger's aggregate contract: import the module's /contract subpath (@nrvo/knowledge/contract, @nrvo/transcripts/contract).",
                   "@autologger/web": "packages/ui never imports a variant: the variant passes data in through UiProvider.",
-                  "@nrvo/kernel": "packages/ui is browser code: the kernel's root entry is server code (its /contract subpath is fine).",
+                  "@nrvo/kernel-pg": "packages/ui is browser code: the kernel's root entry is server code (its /contract subpath is fine).",
                   "@nrvo/knowledge": "packages/ui is browser code: import @nrvo/knowledge/contract, not the module's server entry.",
                   "@nrvo/transcripts": "packages/ui is browser code: import @nrvo/transcripts/contract, not the module's server entry.",
                   "@nrvo/media": "packages/ui is browser code: import @nrvo/media/contract, not the module's server entry.",
                   "@nrvo/documents": "packages/ui is browser code: import @nrvo/documents/contract, not the module's server entry.",
                   "@nrvo/study-server": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
                   "@nrvo/study-web": "A package never imports an app (Study included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-server": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API.",
-                  "@nrvo/factory-web": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
+                  "@nrvo/factory": "A package never imports an app (Factory included): code an app needs from it goes through the package's own API."
                 },
                 "patterns": [
                   {
                     "group": [
-                      "@nrvo/kernel/**",
+                      "@nrvo/kernel-pg/**",
                       "@nrvo/knowledge/**",
                       "@nrvo/transcripts/**",
                       "@nrvo/media/**",
                       "@nrvo/documents/**",
                       "@autologger/contract/**",
-                      "!@nrvo/kernel/contract",
+                      "!@nrvo/kernel-pg/contract",
                       "!@nrvo/knowledge/contract",
                       "!@nrvo/transcripts/contract",
                       "!@nrvo/media/contract",
@@ -359,10 +439,11 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "@nrvo/study-server": "Variants never import each other; move shared code into a package (packages/host, the kernel or a module).",
+                  "@nrvo/study-server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
                   "@nrvo/study-web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
-                  "@nrvo/factory-server": "Variants never import each other; move shared code into a package (packages/host, the kernel or a module).",
-                  "@nrvo/factory-web": "Variants never import each other; shared browser code lives in @nrvo/ui."
+                  "@nrvo/factory": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
+                  "@nrvo/study-worker": "Workers never import each other; move shared code into a package.",
+                  "@nrvo/markets-worker": "Workers never import each other; move shared code into a package."
                 },
                 "patterns": [
                   {
@@ -370,7 +451,7 @@
                     "message": "Variants never import each other; move shared code into a package."
                   },
                   {
-                    "group": ["**/apps/factory/**"],
+                    "group": ["**/workers/factory/**"],
                     "message": "Variants never import each other; move shared code into a package."
                   }
                 ]
@@ -390,10 +471,11 @@
               "options": {
                 "paths": {
                   "@autologger/contract": "Study is its own variant: @autologger/contract is AutoLogger's aggregate contract. Import the module's /contract subpath.",
-                  "@autologger/server": "Variants never import each other; move shared code into a package (packages/host, the kernel or a module).",
+                  "@autologger/server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
                   "@autologger/web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
-                  "@nrvo/factory-server": "Variants never import each other; move shared code into a package (packages/host, the kernel or a module).",
-                  "@nrvo/factory-web": "Variants never import each other; shared browser code lives in @nrvo/ui."
+                  "@nrvo/factory": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
+                  "@nrvo/study-worker": "Workers never import each other; move shared code into a package.",
+                  "@nrvo/markets-worker": "Workers never import each other; move shared code into a package."
                 },
                 "patterns": [
                   {
@@ -401,7 +483,7 @@
                     "message": "Variants never import each other; move shared code into a package."
                   },
                   {
-                    "group": ["**/apps/factory/**"],
+                    "group": ["**/workers/factory/**"],
                     "message": "Variants never import each other; move shared code into a package."
                   }
                 ]
@@ -412,7 +494,7 @@
       }
     },
     {
-      "includes": ["apps/factory/**"],
+      "includes": ["workers/factory/**"],
       "linter": {
         "rules": {
           "style": {
@@ -421,15 +503,251 @@
               "options": {
                 "paths": {
                   "@autologger/contract": "Factory is its own variant: @autologger/contract is AutoLogger's aggregate contract.",
-                  "@autologger/server": "Variants never import each other; move shared code into a package (packages/host, the kernel or a module).",
+                  "@autologger/server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
                   "@autologger/web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
-                  "@nrvo/study-server": "Variants never import each other; move shared code into a package (packages/host, the kernel or a module).",
-                  "@nrvo/study-web": "Variants never import each other; shared browser code lives in @nrvo/ui."
+                  "@nrvo/study-server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
+                  "@nrvo/study-web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
+                  "@nrvo/kernel-pg": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
+                  "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
+                  "@nrvo/study-worker": "Workers never import each other; move shared code into a package.",
+                  "@nrvo/markets-worker": "Workers never import each other; move shared code into a package."
                 },
                 "patterns": [
                   {
                     "group": ["**/apps/autologger/**", "**/apps/study/**"],
                     "message": "Variants never import each other; move shared code into a package."
+                  },
+                  {
+                    "group": ["**/workers/**"],
+                    "message": "Workers never import each other; move shared code into a package."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/documents/src/workers/**", "packages/documents/src/service/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@nrvo/kernel-pg": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files.",
+                  "@nrvo/host-node": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files.",
+                  "@nrvo/host": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "../schema.ts",
+                      "../documents.ts",
+                      "../anchors.ts",
+                      "../jobs.ts",
+                      "../net.ts",
+                      "../urls.ts",
+                      "../meaning.ts",
+                      "../config.ts",
+                      "../ops/**"
+                    ],
+                    "message": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files."
+                  },
+                  {
+                    "group": [
+                      "@nrvo/knowledge/**",
+                      "@nrvo/transcripts/**",
+                      "@nrvo/media/**",
+                      "**/apps/**",
+                      "**/workers/**",
+                      "../../../**"
+                    ],
+                    "message": "A module imports only its own files, @nrvo/kernel and libraries."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/knowledge/src/workers/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@nrvo/kernel-pg": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts, wikiText.ts, lintNarrow.ts, studyText.ts, studyCommunities.ts), never the Postgres files.",
+                  "@nrvo/host-node": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts, wikiText.ts, lintNarrow.ts, studyText.ts, studyCommunities.ts), never the Postgres files.",
+                  "@nrvo/host": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts, wikiText.ts, lintNarrow.ts, studyText.ts, studyCommunities.ts), never the Postgres files.",
+                  "@nrvo/documents": "Knowledge never imports another module: Study's host reaches documents for it.",
+                  "@nrvo/study-server": "A package never imports an app.",
+                  "@nrvo/factory": "A package never imports an app."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "../schema.ts",
+                      "../wiki.ts",
+                      "../study.ts",
+                      "../graph.ts",
+                      "../meaning.ts",
+                      "../sourceChanges.ts",
+                      "../config.ts",
+                      "../host.ts",
+                      "../cleanup.ts",
+                      "../moments.ts",
+                      "../exportGit.ts",
+                      "../ops/**"
+                    ],
+                    "message": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts, wikiText.ts, lintNarrow.ts, studyText.ts, studyCommunities.ts), never the Postgres files."
+                  },
+                  {
+                    "group": [
+                      "@nrvo/documents/**",
+                      "@nrvo/transcripts/**",
+                      "@nrvo/media/**",
+                      "**/apps/**",
+                      "**/workers/study/**",
+                      "**/workers/factory/**",
+                      "../../../**"
+                    ],
+                    "message": "A module imports only its own files, @nrvo/kernel and libraries."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["services/fetch/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@nrvo/kernel-pg": "services/fetch uses the documents module's pure files and @nrvo/documents/service, never the Postgres platform.",
+                  "@nrvo/host-node": "services/fetch uses the documents module's pure files and @nrvo/documents/service, never the Postgres platform.",
+                  "@nrvo/host": "services/fetch is not a Worker: it never imports the Workers host."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "**/apps/**",
+                      "**/workers/study/**",
+                      "**/workers/factory/**",
+                      "**/workers/markets/**",
+                      "@nrvo/study-*",
+                      "@nrvo/markets-worker",
+                      "@nrvo/factory",
+                      "@autologger/*"
+                    ],
+                    "message": "services/fetch never imports an app or a Worker: they call it over signed HTTP."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["workers/study/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@autologger/contract": "Study is its own variant: @autologger/contract is AutoLogger's aggregate contract.",
+                  "@autologger/server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
+                  "@autologger/web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
+                  "@nrvo/study-web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
+                  "@nrvo/kernel-pg": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
+                  "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
+                  "@nrvo/study-server": "Only @nrvo/study-server/contract (pure zod, the op inputs until plan 2b moves it here): never the Postgres server.",
+                  "@nrvo/factory": "Workers never import each other; move shared code into a package.",
+                  "@nrvo/documents": "The documents module's root is its Postgres half: Workers use @nrvo/documents/workers, /contract and /service."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "@nrvo/documents/**",
+                      "!@nrvo/documents/contract",
+                      "!@nrvo/documents/workers",
+                      "!@nrvo/documents/workers/jobsContract",
+                      "!@nrvo/documents/service"
+                    ],
+                    "message": "The documents module's root is its Postgres half: Workers use @nrvo/documents/workers, /contract and /service."
+                  },
+                  {
+                    "group": [
+                      "**/apps/autologger/**",
+                      "**/apps/study/server/**",
+                      "**/apps/study/web/**"
+                    ],
+                    "message": "Variants never import each other; move shared code into a package."
+                  },
+                  {
+                    "group": ["**/workers/factory/**", "**/workers/markets/**"],
+                    "message": "Workers never import each other; move shared code into a package."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["workers/markets/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@autologger/contract": "Markets is its own variant: @autologger/contract is AutoLogger's aggregate contract.",
+                  "@autologger/server": "Variants never import each other; move shared code into a package (the kernel, the host or a module).",
+                  "@autologger/web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
+                  "@nrvo/study-server": "Variants never import each other; move shared code into a package (the kernel, the host or a module).",
+                  "@nrvo/study-web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
+                  "@nrvo/kernel-pg": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
+                  "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
+                  "@nrvo/factory": "Workers never import each other; move shared code into a package.",
+                  "@nrvo/study-worker": "Workers never import each other; move shared code into a package."
+                },
+                "patterns": [
+                  {
+                    "group": ["**/apps/**"],
+                    "message": "Variants never import each other; move shared code into a package."
+                  },
+                  {
+                    "group": [
+                      "**/workers/factory/**",
+                      "**/workers/study/**",
+                      "../../factory/**",
+                      "../../study/**",
+                      "../../../factory/**",
+                      "../../../study/**"
+                    ],
+                    "message": "Workers never import each other; move shared code into a package."
+                  },
+                  {
+                    "group": ["**/services/**", "!**/services/analysis/contract-fixtures/*.json"],
+                    "message": "The Worker calls services over signed HTTP (src/analysis/client.ts); only tests read the analysis contract fixtures."
                   }
                 ]
               }

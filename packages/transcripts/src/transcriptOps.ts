@@ -12,7 +12,7 @@ import {
   type Surface,
   snapshot,
   users,
-} from '@nrvo/kernel';
+} from '@nrvo/kernel-pg';
 import { and, asc, eq, gt, gte, ilike, inArray, lt, lte, or, type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { secondsToClock } from './clock.ts';

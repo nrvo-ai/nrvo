@@ -10,8 +10,8 @@ vi.hoisted(() => {
   process.env.S3_ENDPOINT = 'http://127.0.0.1:9';
 });
 const puts: number[] = [];
-vi.mock('@nrvo/kernel/storage', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nrvo/kernel/storage')>()),
+vi.mock('@nrvo/kernel-pg/storage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nrvo/kernel-pg/storage')>()),
   presignUploadTarget: async (_key: string, contentType: string) => ({
     uploadUrl: 'http://upload.invalid/put',
     headers: { 'Content-Type': contentType },

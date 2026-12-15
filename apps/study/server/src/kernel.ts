@@ -7,8 +7,8 @@ import {
   publish,
   scopeTopic,
   useJobAnnouncer,
-} from '@nrvo/kernel';
-import { configureStorage } from '@nrvo/kernel/storage';
+} from '@nrvo/kernel-pg';
+import { configureStorage } from '@nrvo/kernel-pg/storage';
 import type { Sql } from 'postgres';
 import { type StudyCompactOpOutputs, type StudyOpOutputs, studyOpInputs } from './contract.ts';
 import type { Db } from './db.ts';
@@ -63,7 +63,7 @@ export type StudyBusMessage = {
   job?: JobAnnouncement;
 };
 
-declare module '@nrvo/kernel' {
+declare module '@nrvo/kernel-pg' {
   interface Names {
     changeEntity: ChangeEntity;
     jobKind: JobKind;

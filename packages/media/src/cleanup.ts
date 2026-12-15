@@ -3,7 +3,7 @@
 // foreign keys (they point down only, or within the module). Stored objects are the caller's
 // business (AutoLogger deletes a session's or show's whole prefix after commit).
 
-import type { DbOrTx } from '@nrvo/kernel';
+import type { DbOrTx } from '@nrvo/kernel-pg';
 import { inArray } from 'drizzle-orm';
 import { mediaHost } from './config.ts';
 import {

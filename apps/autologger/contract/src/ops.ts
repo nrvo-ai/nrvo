@@ -2,7 +2,7 @@
 // The server implements each op once; HTTP RPC, MCP tools and the Companion socket all
 // dispatch through it. Descriptions live with the server implementation.
 
-import type { UploadTarget } from '@nrvo/kernel/contract';
+import type { UploadTarget } from '@nrvo/kernel-pg/contract';
 import {
   type KnowledgeCompactOpOutputs,
   type KnowledgeOpOutputs,
@@ -870,7 +870,7 @@ export interface PlaylistImport {
   downloadCheck: { status: 'ok' | 'blocked' | 'skipped'; message: string };
 }
 
-export type { UploadPart, UploadTarget } from '@nrvo/kernel/contract';
+export type { UploadPart, UploadTarget } from '@nrvo/kernel-pg/contract';
 
 /** compilations.createUpload: what the local import helper downloads, and where it PUTs the MP4. */
 export interface CompilationUpload extends UploadTarget {
@@ -1045,4 +1045,4 @@ type _ExtraOutputs = Exclude<keyof OpOutputs, OpName>;
 const _check: [_MissingOutputs, _ExtraOutputs] extends [never, never] ? true : never = true;
 void _check;
 
-export type { RpcError, RpcResponse } from '@nrvo/kernel/contract';
+export type { RpcError, RpcResponse } from '@nrvo/kernel-pg/contract';

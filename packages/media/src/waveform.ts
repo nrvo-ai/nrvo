@@ -5,7 +5,7 @@
 // own media time, so it sits at session second `segment.startSec + i / PEAKS_PER_SEC`.
 
 import { spawn } from 'node:child_process';
-import { PermanentError } from '@nrvo/kernel';
+import { PermanentError } from '@nrvo/kernel-pg';
 
 export const PEAKS_PER_SEC = 20;
 /** Decode rate: plenty for a peak envelope, and 16 kB/s of PCM through the pipe. */
