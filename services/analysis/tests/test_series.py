@@ -85,6 +85,14 @@ def test_dividend_on_the_ex_date_of_a_split(con):
     assert daily(con, "split", "2024-01-03") == [25.0, 24.0]
 
 
+@pytest.mark.parametrize("ratio, close, amount", [(4.0, 25.0, 1.0), (0.1, 10.0, 5.0)])
+def test_dividend_after_a_split_with_no_close_between(con, ratio, close, amount):
+    bars(con, ("2024-01-02", close * ratio, 1), ("2024-01-04", close - amount, 1))
+    split(con, "2024-01-03", ratio)
+    dividend(con, "2024-01-04", amount)
+    assert daily(con, "full", "2024-01-04") == [close - amount, close - amount]
+
+
 def test_dividends_multiply_and_impossible_ones_are_left_out(con):
     bars(con, ("2024-01-02", 100.0, 1), ("2024-01-03", 50.0, 1), ("2024-01-04", 50.0, 1), ("2024-01-05", 1.0, 1))
     dividend(con, "2024-01-01", 5.0)  # no bar before it

@@ -44,8 +44,9 @@ WITH series_bars AS (
     coalesce(sum(amount) FILTER (kind = 'dividend'), 0) AS amount
   FROM {actions} WHERE ex_date <= {day} GROUP BY entity_id, ex_date
 ), series_steps AS (
-  -- The dividend is per share after a split of the same day, the close before it per share before that split.
-  SELECT a.entity_id, a.ex_date, a.ratio, a.amount * a.ratio AS paid, b.close AS prev_close
+  -- The dividend is per share of its own day, the close before it per share before every split since that close.
+  SELECT a.entity_id, a.ex_date, a.ratio, b.close AS prev_close, a.amount * product(a.ratio) OVER (
+      PARTITION BY a.entity_id, b.date ORDER BY a.ex_date ROWS UNBOUNDED PRECEDING) AS paid
   FROM series_actions a ASOF LEFT JOIN series_bars b ON a.entity_id = b.entity_id AND a.ex_date > b.date
 ), series_factors AS (
   SELECT s.entity_id, s.ex_date, product(s.ratio) OVER later AS shares,
