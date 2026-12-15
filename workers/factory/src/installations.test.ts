@@ -7,6 +7,7 @@ import { mcpTools, teamMembers } from '@nrvo/host';
 import { badRequest, changes, unavailable } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Env } from './env.ts';
 import { useGitHub } from './github/api.ts';
 import { type FakeGitHub, fakeGitHub } from './github/fake.ts';
 import { clearProtectionCache } from './github/protection.ts';
@@ -199,6 +200,25 @@ describe('installations', () => {
       { repoId: ids.www, protected: false, unknown: true, reason: 'GitHub: rules' },
     ]);
     expect(await codeOf(call(b.actor, 'repos.protection', { teamId: a.teamId }))).toBe('not_found');
+  });
+
+  it('refuses an installation on an account off FACTORY_GITHUB_ACCOUNTS', async () => {
+    const { actor, teamId } = await teamOf('offlist@x.io');
+    gh.userToken = 'tok';
+    gh.admins.add('tok:42');
+    gh.installationRepos.set('42', [{ id: '7', fullName: 'acme/web' }]);
+    const locked = (accounts: string) => ({ ...env, FACTORY_GITHUB_ACCOUNTS: accounts }) as Env;
+    const as = async (url: string, e: Env) =>
+      handleGitHubSetup(new Request(url, { headers: { cookie: await cookieOf(actor) } }), e);
+    expect(where(await as((await start(actor, teamId)).url, locked('nrvo-ai')))).toBe(
+      '/setup?error=account',
+    );
+    expect(
+      await inAccount((db) => db.select().from(installations).where(eq(installations.id, '42'))),
+    ).toEqual([]);
+    expect(where(await as((await start(actor, teamId)).url, locked('ACME')))).toBe(
+      '/setup?installed=42',
+    );
   });
 
   it('refuses a non-admin', async () => {

@@ -46,6 +46,7 @@ const INSTALL_ERRORS: Record<string, string> = {
     'No installation you administer is waiting to be connected. Install the GitHub App first.',
   already_connected:
     'This team already has the installation you administer. Nothing else to connect.',
+  account: "Factory doesn't accept installations on this GitHub account.",
 };
 
 export function Setup() {

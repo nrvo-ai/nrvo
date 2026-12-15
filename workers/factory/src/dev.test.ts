@@ -42,9 +42,14 @@ describe('dev.seed', () => {
     const admin = await superadmin();
     expect(await codeOf(call(admin, 'dev.seed', {}))).toBe('not_found');
     await setAccountSetting('DEV_LOGIN', '1');
+    // Production needs the lockdown lists (every request fails without them).
+    await setAccountSetting('FACTORY_GITHUB_ACCOUNTS', '*');
+    await setAccountSetting('FACTORY_GITHUB_USERS', '*');
     await setAccountSetting('NODE_ENV', 'production');
     expect(await codeOf(call(admin, 'dev.seed', {}))).toBe('not_found');
     await setAccountSetting('NODE_ENV', null);
+    await setAccountSetting('FACTORY_GITHUB_ACCOUNTS', null);
+    await setAccountSetting('FACTORY_GITHUB_USERS', null);
     const someone = await signUp('someone@x.io');
     expect(await codeOf(call(someone, 'dev.seed', {}))).toBe('forbidden');
     // Never for agents, and the team half is no client's.
