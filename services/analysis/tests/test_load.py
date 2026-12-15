@@ -9,7 +9,7 @@ from market_items import FILLER, NASDAQ_ROWS, D, World, chart, noon
 from analysis.ingest import nasdaq
 from analysis.ingest.load import GSCPI_ID, adoptions, stable_id
 from analysis.store.archive import Member
-from analysis.store.catalog import visible_attrs_sql
+from analysis.store.catalog import handovers_sql, visible_attrs_sql
 
 # File days: weekdays from Monday 2026-03-02 on.
 DAYS = [str(date(2026, 3, 2) + timedelta(days=7 * (i // 5) + i % 5)) for i in range(20)]
@@ -647,6 +647,54 @@ def test_an_asset_that_moves_to_a_used_symbol_waits_for_its_own_bars(w):
     assert put(w, OLD[39][0], own[:39], id=beta).status == "loaded"
     assert len(stored(w, beta)) == 39
     assert w.mkt("SELECT count(*) FROM bar_revisions") == [(2,)]
+
+
+@pytest.mark.parametrize(
+    "theirs", [{"splits": [(OLD[12][0], 2, 1)]}, {"splits": [(OLD[12][0], 21, 20)]}, {"dividends": [(OLD[12][0], 0.9)]}]
+)
+def test_a_former_holders_action_among_the_assets_own_bars_is_refused(w, theirs):
+    own = [(d, 50.0 + i / 10, 900 + i) for i, (d, _, _) in enumerate(OLD)]
+    listings(w, [A, B], [B], [B], [B], [B])
+    beta = w.ids()["BBB"]
+    put(w, OLD[TAKEN][0], own[:TAKEN], id=beta, symbol="BBB", dividends=[(OLD[8][0], 0.2)])
+    listings_from(w, 5, [("AAA", "Beta Inc")])
+    result = put(w, OLD[30][0], own[:30], id=beta, **theirs)
+    assert result.status == "failed" and "another asset's until" in result.error
+    assert put(w, OLD[31][0], own[:31], id=beta, dividends=[(OLD[8][0], 0.2)]).status == "loaded"
+    assert len(stored(w, beta)) == 31 and len(actions(w)) == 1
+
+
+def holders(w, day):
+    sql = f"SELECT entity_id, since, former_id, taken, seen FROM ({handovers_sql(D(day))})"
+    return {r[0]: (str(r[1]), r[2], {t["id"]: str(t["since"]) for t in r[3]}, r[4]) for r in w.cat(sql)}
+
+
+def test_who_took_which_symbol_when(w):
+    """Alpha's symbol goes to Beta and then to Delta; Beta goes on to one that Gamma had."""
+    ids = listings(w, [A, ("CCC", "Gamma Inc")])
+    alpha, gamma = ids["AAA"], ids["CCC"]
+    beta = listings_from(w, 1, [("AAA", "Beta Corp"), ("CCC", "Gamma Inc")])["AAA"]
+    delta = listings_from(w, 2, [("AAA", "Delta Corp"), ("BBB", "Beta Corp")])["AAA"]
+    listings_from(w, 3, [("AAA", "Delta Corp"), ("CCC", "Beta Corp")])
+    assert holders(w, next_day(DAYS[3])) == {
+        beta: (DAYS[3], gamma, {alpha: DAYS[1], gamma: DAYS[3]}, True),
+        delta: (DAYS[2], beta, {alpha: DAYS[2], beta: DAYS[2]}, True),
+    }
+
+
+def test_a_delisting_taken_back_is_no_new_handover(w):
+    listings(w, [A], [("AAA", "Beta Corp")], [], [], [], [], [])
+    beta = listings_from(w, 7, [("AAA", "Beta Corp")])["AAA"]
+    assert holders(w, next_day(DAYS[7]))[beta][0] == DAYS[1]
+
+
+def test_a_seed_takes_over_a_symbol_it_had_before_the_files(w):
+    """Its ticker is from long before, yet until that day the files showed the symbol as another asset's."""
+    alpha = listings(w, [A])["AAA"]
+    attrs = [{"attr": a, "value": v, "valid_from": "2000-01-01"} for a, v in (("ticker", "AAA"), ("name", "Beta Inc"))]
+    seed = w.catalog.add_entity("asset", attrs)
+    assert listings_from(w, 1, [("AAA", "Beta Inc")])["AAA"] == seed
+    assert holders(w, next_day(DAYS[1]))[seed] == (DAYS[1], alpha, {alpha: DAYS[1]}, True)
 
 
 def test_two_ids_with_one_symbol_and_one_history(w):

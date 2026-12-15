@@ -133,13 +133,13 @@ def handovers(catalog: Catalog, ids: Sequence[str], day: date) -> dict[str, dict
     rows = (
         catalog.cursor()
         .execute(
-            f"SELECT entity_id, since, others FROM ({handovers_sql(day)}) "
+            f"SELECT entity_id, since, taken FROM ({handovers_sql(day)}) "
             "WHERE seen AND entity_id IN (SELECT unnest(?::VARCHAR[])) ORDER BY entity_id",
             [list(ids)],
         )
         .fetchall()
     )
-    return {id: {"since": since.isoformat(), "from": others} for id, since, others in rows}
+    return {id: {"since": since.isoformat(), "from": [t["id"] for t in taken]} for id, since, taken in rows}
 
 
 class Loader:
@@ -701,7 +701,8 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
     The listings say since when the symbol is this asset's. Bars up to that day are its own only when they continue
     the ones stored for it: counted back from that day they have the same closes, and on three days (or all there
     are) the same volumes. Two days in a row with other closes end that, and nothing older than its first stored bar is
-    taken in either. Without that proof everything up to that day is left out, which costs a real bar of the day
+    taken in either. A split or dividend among them that is not stored may be the former holder's, which no bar shows:
+    then they prove nothing. Without that proof everything up to that day is left out, which costs a real bar of the day
     itself and the history an asset may have from another market.
 
     Returns ``{entity id: reason}`` of those whose stored bars all end before the change and are not continued.
@@ -734,7 +735,7 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
             ) GROUP BY entity_id
         ), judged AS (
             SELECT p.entity_id, p.since, x.last AS other_until, max(o.date) AS last,
-                min(o.date) FILTER (o.date <= p.since) AS first,
+                min(o.date) FILTER (o.date <= p.since) AS first, max(o.date) FILTER (o.date <= p.since) AS last_before,
                 count(*) FILTER (o.date <= p.since AND o.volume > 0) AS traded,
                 count(*) FILTER (NOT c.other AND c.same_volume AND (x.last IS NULL OR c.date > x.last)) AS same
             FROM passed p
@@ -742,11 +743,17 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
             LEFT JOIN compared c ON c.entity_id = o.entity_id AND c.date = o.date
             LEFT JOIN others x ON x.entity_id = p.entity_id
             GROUP BY ALL
+        ), stored_actions AS ({_OLD_ACTIONS}), strange AS (
+            SELECT DISTINCT j.entity_id FROM judged j
+            JOIN new_actions a ON a.entity_id = j.entity_id AND a.ex_date > greatest(j.first, j.other_until)
+                AND a.ex_date <= j.last_before
+            ANTI JOIN stored_actions s ON s.entity_id = a.entity_id AND s.ex_date = a.ex_date AND s.kind = a.kind
+                AND NOT s.voided
         )
-        SELECT entity_id, since, same > 0 AND same >= least(3, traded) AS proven,
+        SELECT j.entity_id, since, same > 0 AND same >= least(3, traded) AND x.entity_id IS NULL AS proven,
             CASE WHEN proven THEN greatest(first - 1, other_until) ELSE since END AS until,
             coalesce(last <= since, false) AS waits
-        FROM judged
+        FROM judged j LEFT JOIN strange x ON x.entity_id = j.entity_id
         """,
         [ids, since],
     )

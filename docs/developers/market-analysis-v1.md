@@ -271,7 +271,8 @@ data answers `422 no_market_data` (`permanent: false`).
 - an asset that took a symbol another one had before, as the listings files show, has nothing from up to the day of
   the first file with the new holder (its `symbolSince`): the source may go on giving the old company's bars and
   actions under that symbol, or carry them over to the next one. Bars from before are there only when they continue
-  the ones already stored for the asset. If its stored bars end before that day and the answer does not continue
+  the ones already stored for the asset: the same closes, the same volumes on three days with trading, and no split
+  or dividend among them that is not stored. If its stored bars end before that day and the answer does not continue
   them, the answer is not loaded, as above;
 - a driver is returned as one whole release (a **vintage**), the latest downloaded by D. Before the first
   download there are no rows: the index is revised, and what was published then is not known;
@@ -317,19 +318,20 @@ both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`):
     year, and how many of those are known by D to be delisted. `survivorsOnly` is true for every year before that of
     the first listings file, and for that year too when the file came after its first trading week.
   - `asset`: one row per id `{entityId, firstBar, lastBar, sessions, missingSessions, firstTradeDate, status,
-    symbolSince, formerHolder, nextHolder, lastFetchStatus, lastFetchAt, lastFetchError}`. `missingSessions` counts the days between the first and the last
-    bar on which some asset in the store traded and this one has no bar: with few assets in the store it can miss
-    gaps. `firstTradeDate` is the source's, as the run has it (null when after D). `status` is `listed`, `delisted`, or
-    `unknown` (no listings file has shown it, or its symbol has passed to another asset). `symbolSince` is the first
-    file day of the last symbol the asset took that another one had before, and `formerHolder` the id that had it;
-    `nextHolder` is the id that took a symbol over from this one. They are null when there is none. A new name on the
-    same symbol is taken for a rename only when just legal forms differ, or when it keeps more than half of the old
-    name's words, one of them in few names, and no other symbol came to as many of them in the same file. Any other
-    is a new asset. So the two can be one company under a new name, whose history then ends with the one id and
-    begins with the other; and when the change was before the first listings file, earlier bars may be the former
-    holder's. Look at both before you use a long history. An asset without bars has
-    `sessions` 0; one of which nothing was known by D has no row. The last fetch (`ok` or `failed`) is **live**, not
-    the run's: only the last attempt is kept, so it is null when that was after D.
+    symbolSince, formerHolder, nextHolder, lastFetchStatus, lastFetchAt, lastFetchError}`. `missingSessions` counts
+    the days between the first and the last bar on which some asset in the store traded and this one has no bar:
+    with few assets in the store it can miss gaps. `firstTradeDate` is the source's, as the run has it (null when
+    after D). `status` is `listed`, `delisted`, or `unknown` (no listings file has shown it, or its symbol has
+    passed to another asset). `symbolSince` is the first file day of the last symbol the asset took that another
+    one had before, and `formerHolder` the id that had it; `nextHolder` is the first id that took a symbol over
+    from this one. They are null when there is none. A new name on the same symbol is taken for a rename only
+    within 10 days of the last file, and when just legal forms differ or it keeps more than half of the old name's
+    words, one of them in few names, and no other symbol came to as many of them in the same file. Any other is a
+    new asset. So the two can be one company under a new name, whose history then ends with the one id and begins
+    with the other; and when the change was before the first listings file, earlier bars may be the former
+    holder's. Look at both before you use a long history. An asset without bars has `sessions` 0; one of which
+    nothing was known by D has no row. The last fetch (`ok` or `failed`) is **live**, not the run's: only the last
+    attempt is kept, so it is null when that was after D.
 - **`ingest.status`**: `params { last: 1..100 (default 5) }`, the newest ingests first, one row per ingest and source:
   `{ingestId, key, status, requestedAt, startedAt, finishedAt, source, sourceStatus, sourceStartedAt,
   sourceFinishedAt, message, requested, fetched, failed, rows}`, as under Ingests. It is the service's **live** state,

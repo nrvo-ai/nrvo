@@ -261,8 +261,9 @@ def _coverage_by_asset(ctx: ReadCtx, ids: list[str]) -> list[dict]:
             (SELECT count(*) FROM days WHERE date BETWEEN b.first_bar AND b.last_bar) - b.sessions AS missing_sessions,
             CASE WHEN source.first_trade_date <= ? THEN source.first_trade_date END AS first_trade_date,
             coalesce(s.status, 'unknown') AS status, h.since AS symbol_since, h.former_id AS former_holder,
-            (SELECT arg_min(n.entity_id, (n.since, n.entity_id)) FROM handovers n
-                WHERE list_contains(n.others, w.entity_id)) AS next_holder
+            (SELECT arg_min(n.entity_id, (n.former.since, n.entity_id))
+                FROM (SELECT entity_id, unnest(taken) AS former FROM handovers) n
+                WHERE n.former.id = w.entity_id) AS next_holder
         FROM wanted w
         LEFT JOIN spans b ON b.entity_id = w.entity_id
         LEFT JOIN source ON source.entity_id = w.entity_id

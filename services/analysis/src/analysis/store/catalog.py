@@ -60,12 +60,14 @@ def visible_attrs_sql(day: date, masked: bool = False, table: str = "entity_attr
 
 
 def handovers_sql(day: date, table: str = "entity_attrs") -> str:
-    """``(entity_id, since, former_id, others, seen)``: the entities that had, by ``day``, a symbol another one had
+    """``(entity_id, since, former_id, taken, seen)``: the entities that had, by ``day``, a symbol another one had
     before. Also after they left it: the source may carry the bars of a symbol over to the next one.
 
-    ``since`` is the first day of the last such symbol, ``former_id`` its last earlier holder and ``others`` the earlier
-    holders of them all. ``seen``: the listings files showed the change. Otherwise the symbol was already here in the
-    first file, and when it changed hands is not known. An id merged into this one by an alias is no other holder.
+    ``since`` is the day the last such symbol came to it and ``former_id`` who had it until then. ``taken`` lists every
+    earlier holder of its symbols as ``{id, since}``, with the first day that one's symbol was here. A seeded ticker may
+    be from long before the day another asset gave the symbol up: then that day counts. ``seen``: the listings files
+    showed the change. Otherwise the symbol was already here in the first file, and when it changed hands is not
+    known. An id merged into this one by an alias is no other holder.
     """
     aliases = table.rpartition(".")[0]
     aliases = f"{aliases}.aliases" if aliases else "aliases"
@@ -80,15 +82,20 @@ def handovers_sql(day: date, table: str = "entity_attrs") -> str:
             SELECT entity_id, value, valid_from, coalesce(valid_to, lead(valid_from) OVER (
                 PARTITION BY entity_id ORDER BY valid_from, recorded_at, src_seq NULLS FIRST)) AS until
             FROM changes
+        ), pairs AS (
+            -- Once per holding of the former one: the first day after it, also when a delisting is taken back later.
+            SELECT h.entity_id, f.entity_id AS former_id, f.until, min(greatest(h.valid_from, f.until)) AS since
+            FROM held h JOIN held f ON f.value = h.value AND f.entity_id <> h.entity_id
+                AND f.until < coalesce(h.until, DATE 'infinity')
+            WHERE NOT EXISTS (SELECT 1 FROM {aliases} a WHERE a.old_id = f.entity_id AND a.new_id = h.entity_id)
+            GROUP BY ALL
         )
-        SELECT h.entity_id, max(h.valid_from) AS since,
-            arg_max(f.entity_id, (h.valid_from, f.until, f.entity_id)) AS former_id,
-            list(DISTINCT f.entity_id ORDER BY f.entity_id) AS others,
-            coalesce(max(h.valid_from) > (
+        SELECT entity_id, max(since) AS since, arg_max(former_id, (since, until, former_id)) AS former_id,
+            list_sort(list(DISTINCT {{'id': former_id, 'since': first}})) AS taken,
+            coalesce(max(since) > (
                 SELECT min(valid_from) FROM {table} WHERE attr = 'ticker' AND src_seq IS NOT NULL), false) AS seen
-        FROM held h JOIN held f ON f.value = h.value AND f.entity_id <> h.entity_id AND f.until <= h.valid_from
-        WHERE NOT EXISTS (SELECT 1 FROM {aliases} a WHERE a.old_id = f.entity_id AND a.new_id = h.entity_id)
-        GROUP BY h.entity_id
+        FROM (SELECT *, min(since) OVER (PARTITION BY entity_id, former_id) AS first FROM pairs)
+        GROUP BY entity_id
     """
 
 
