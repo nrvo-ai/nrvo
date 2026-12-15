@@ -1286,5 +1286,324 @@
         }
       }
     }
+  },
+  {
+    "name": "wiki.createUpload",
+    "kind": "write",
+    "surfaces": [
+      "mcp"
+    ],
+    "description": "Send a long page body as a file instead of inlining it in a tool call (saves output tokens when you drafted the Markdown in a local file). spaceId = the space id (needs write access to the space), or teamId for a page of the team wiki. Returns { uploadId, uploadUrl, expiresAt, curl }: PUT the UTF-8 Markdown file to uploadUrl (a short Study URL; no sign-in or headers needed, the uploadId in it is the credential) within 2 hours — `curl` is that command ready to run, `curl -sfT FILE <uploadUrl>` with FILE replaced by your file's path — then pass uploadId as bodyUploadId to wiki_upsert (instead of bodyMd) or as appendUploadId to wiki_patch (instead of append) for a page of this wiki. A PUT may be repeated (the last one counts) until a save uses the upload. For several pages, pass `count` (up to 50): `uploads` then lists that many { uploadId, uploadUrl }, sharing expiresAt. The file is read exactly as bodyMd would be (at most 100000 characters, same citation forms) and deleted once a save uses it, so each uploadId works once; an unused upload is removed after a few hours. Writes nothing else.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      }
+    }
+  },
+  {
+    "name": "wiki.upsert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Create or update a wiki page in a space's wiki (spaceId = the space id from spaces_list) or in the team's shared wiki (teamId; rarely needed in Study: document citations work only on space pages). Without pageId, a page with the same title (or alias) in that wiki is updated — silently replacing its body — otherwise a new one is created; pass pageId to rename. create: true (optional; not with pageId or baseRevision) only creates: a page with that title or alias already in the wiki fails with conflict naming it and nothing is saved — pass it whenever you mean a new page, so a page another agent made in parallel is never overwritten. bodyMd is raw Markdown, stored as sent: write real newlines and quotes, not JSON escapes. For a long body drafted in a local file, pass bodyUploadId (from wiki_createUpload) instead of bodyMd. Link pages with [[Title]] or [[Title|label]]. sessionId (optional, a recording id rec_…) ties a page to a recording, e.g. the source page of a talk. Page kinds: \"hub\" (the space's main page, at most one per space, space wiki only; it lists the topic hubs), \"concept\" (a term, or a topic hub: one per topic-map entry, titled exactly as the entry), \"practice\", \"pattern\" and \"risk\" (fixed sections ## Summary then ## Claims), \"decision\" (a trade-off record), \"source\" (one per document or recording read: summary, credibility, what it covers, which claims it supports or contradicts), \"question\" (an answered question), \"theme\" (a summary of one wiki_communities community, written from its pages' claims: ## Summary, ## Key claims, ## Disagreements, ## Gaps, then ## Pages listing every page of the community as [[links]]; wiki_communities matches communities to their themes by those pages), \"skill\" and \"agent\" (the body is the SKILL.md or agent .md that will ship, frontmatter included, with the sections Instructions, Evals, Security review, Versions and Notes). A second hub in a space fails with conflict naming the first. Pages other than the hub and skill/agent pages start with a metadata line naming their topic hub: **Hub:** [[<topic title>]]. Citations: a document passage as [label](@doc:<documentId>#\"exact quote\") — documentId from documents_list, the quote copied character for character from documents_read (at most two sentences / about 50 words; paraphrase the rest), optionally followed by before=\"…\" after=\"…\" (a few words around it) when the phrase occurs more than once; documents_locate checks a quote. A moment of a recording as [label](@<recordingId>:<startSec>-<endSec>) (rec_… from recordings_list, seconds from the start of the recording as in recordings_transcript; -<endSec> optional and greater than the start), or [@<recordingId>:<startSec>-<endSec>] without a label; on a page tied to a recording (sessionId) the short form [label](@<startSec>-<endSec>) cites that recording. A recording range must end within the recording; a `to` up to 5 s past the end is clamped on save. Document citations work only on space pages, not in the team wiki. Claims: practice, pattern and risk pages list claims under ## Claims, one list item per claim on one line: \"- <claim> {#claim-N} — status: consensus|contested|superseded; applies: <models/versions>; checked: YYYY-MM-DD; tags: cost, latency; [cite](@doc:…)\" (tags only when it affects cost or latency); each needs a primary or reputable citation or two community ones (withdrawn documents count for nothing), and carries at most 3 citations; a superseded claim says \"superseded by [[Page#claim-M]]\". Link a claim with [[Page#claim-N]]; skill and agent lines end with such a link to a claim that is neither superseded nor weak, and every contested claim a skill cites is named with its link under ## Notes. Every save keeps a revision; to change a few lines or append a claim use wiki_patch instead of resending the body. baseRevision (optional; `revision` from wiki_get / wiki_list): when the page has moved on since (another save, or an undo) the call fails with conflict and nothing is saved — re-read, redo the edit, retry. strictCitations: true (optional) refuses the save when the saved body has a citation wiki_lint would flag: a bad recording citation (as badCitations below), a citation in double brackets, or a document quote not found word for word in an approved document of the space (status changed, gone, withdrawn, no_text or unknown_document, as in wiki_lint's docCitations; team_page: document citations on a team page) — bad_request lists each one and nothing is saved. Agents get { id, title, kind, revision, unresolvedLinks, citationCount, badCitations, clampedCitations, relabeledCitations } by default (compact; pass compact: false for the whole page). unresolvedLinks = [[link]] targets matching no page title or alias yet; badCitations = recording citations wiki_lint would flag ([{ sessionId (the recording), startSec, endSec?, label, problem }], problem \"unknown_session\" | \"bad_range\" | \"past_end\" | \"label_mismatch\"; the page is saved anyway); clampedCitations / relabeledCitations: recording citations whose stored end or timecode label differs from what you sent (a later wiki_patch `find` must use the stored form). Document citations, claims and skill gates are checked by wiki_lint (its study part). Run wiki_lint at the end as the final check. To change only aliases, use wiki_patch { pageId, aliases }; an alias another page of the wiki already carries fails with conflict naming it (merge duplicates with wiki_merge). Recorded in the space's change log (undo with changes_revert).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "concept",
+            "practice",
+            "pattern",
+            "risk",
+            "decision",
+            "source",
+            "question",
+            "theme",
+            "skill",
+            "agent"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "bodyMd": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "bodyUploadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "aliases": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "create": {
+          "type": "boolean"
+        },
+        "strictCitations": {
+          "type": "boolean"
+        },
+        "compact": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ]
+    }
+  },
+  {
+    "name": "wiki.patch",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Change part of a wiki page without resending its body (pageId from wiki_list / wiki_get; no need to read the page first to append). edits: [{ find, replace, all? }] are exact, case-sensitive replacements applied in order; each `find` must occur exactly once at that point (otherwise bad_request saying how often it matched; add surrounding text to make it unique), and nothing is saved unless every edit applies. all: true replaces every occurrence instead, except inside [[links]] and inside the labels of links and citations. Get a line's exact raw Markdown with wiki_list `find` (its `lines`). append (optional) adds Markdown on a new line at the end — on a practice, pattern or risk page ## Claims is the last section, so append adds a claim line there; appendUploadId (from wiki_createUpload) appends a long section from a file. aliases (optional) replaces the page's aliases ([] removes them all; it may be the only thing passed). To add a citation to a claim, find the end of its line and replace it with the line plus \" [label](@doc:<documentId>#\\\"exact quote\\\")\". Citation forms and claim lines are as in wiki_upsert. Saved as one new revision, undoable from the change log. baseRevision (optional, as in wiki_upsert): if the page has moved on since, conflict and nothing is saved. strictCitations: true (optional, as in wiki_upsert) refuses the save, listing them, when the patched body has a citation wiki_lint would flag — e.g. a new claim citation whose quote is not in the document, but also one already on the page (fix it too, or leave the flag out). Agents get { id, title, kind, revision, unresolvedLinks, citationCount, badCitations, clampedCitations, relabeledCitations } by default (pass compact: false for the page summary).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "edits": {
+          "default": [],
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "find": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10000
+              },
+              "replace": {
+                "type": "string",
+                "maxLength": 100000
+              },
+              "all": {
+                "default": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "find",
+              "replace"
+            ]
+          }
+        },
+        "append": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "appendUploadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "aliases": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "strictCitations": {
+          "type": "boolean"
+        },
+        "compact": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pageId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.delete",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Delete a wiki page of a space. It disappears from the wiki, search and links (and its claims stop resolving for [[Page#claim-N]] links), but keeps its revision history so the deletion can be undone from the space's change log (changes_revert).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "pageId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.revisions",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Revision history of a wiki page (pageId from wiki_list / wiki_get), newest first.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "pageId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.restore",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Restore an earlier revision of a wiki page (revision number from wiki_revisions) as a new revision; undoable from the change log.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "pageId",
+        "revision"
+      ]
+    }
+  },
+  {
+    "name": "wiki.merge",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Merge two pages of one wiki (a space's or the team's) that are about the same thing (a duplicate concept, practice or source page under another name): mergePageId is deleted, and its title and aliases become aliases of pageId, so [[links]] to either name reach the kept page. bodyMd is the kept page's new body: write it from both (wiki_get both first; nothing of the merged body is kept otherwise). On practice, pattern and risk pages keep every claim anchor the two pages' claims were linked by, or re-point those [[Page#claim-N]] links (wiki_list linksTo finds them; wiki_lint reports the broken ones). baseRevision (optional): the kept page's revision you read. Both pages must be in the same wiki; mergePageId may not be the hub (merge into it instead) or another recording's page, and the kept page may hold at most 50 aliases. Merging a skill or agent page drops its gates and approval with it: check wiki_lint's study part afterwards. Merge only when you are sure they are the same; pages that merely share a name get a more specific alias instead. Undo by reverting both change-log entries (the deletion and the edit). Returns the kept page as wiki_upsert does, plus merged { pageId, title } and aliasesAdded.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "mergePageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "bodyMd": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "compact": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pageId",
+        "mergePageId",
+        "bodyMd"
+      ]
+    }
   }
 ]

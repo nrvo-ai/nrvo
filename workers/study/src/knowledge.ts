@@ -2,22 +2,36 @@
 // access, the space's record, the team object (its index and view) and, for Study's extensions,
 // the documents of the same space object. Study's page kinds, layouts, extensions and op
 // descriptions are Postgres Study's (apps/study/server/src/hosts.ts STUDY_KNOWLEDGE_CONFIG).
+// Study has no recordings on Workers yet (plan 2b): no source functions, so every recording
+// citation is an unknown recording, and no uploads (as on Postgres Study).
 
+import { docSnapshots, documents, liveTrust, reanchor } from '@nrvo/documents/workers';
 import { enqueue } from '@nrvo/host';
-import { type ChangeEntity, registerChangeEntity } from '@nrvo/kernel';
+import { type ChangeEntity, registerChangeEntity, unavailable } from '@nrvo/kernel';
 import { SKILL_SECTIONS } from '@nrvo/knowledge/contract';
 import {
   configureKnowledgeWorkers,
+  type DocAnchor,
+  type IndexMessage,
   knowledgeChangeEntities,
   registerKnowledgeWorkerOps,
 } from '@nrvo/knowledge/workers';
 import { STUDY_KINDS } from '@nrvo/study-server/contract';
 import { STUDY_WIKI_DESCRIPTIONS } from '@nrvo/study-server/knowledgeDescriptions';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { currentObject } from './objects/current.ts';
 import { teamObject } from './objects/stubs.ts';
 import { spaces } from './schema/space.ts';
 import { requireSpace, requireTeamWiki } from './scopes.ts';
+
+/** The outbox message carrying a wiki index message to the space's team object. */
+export const TEAM_INDEX_MESSAGE = 'wiki.team';
+
+/** What a `wiki.team` outbox message holds. */
+export interface TeamIndexDelivery {
+  teamId: string;
+  message: IndexMessage;
+}
 
 /** Study's knowledge configuration, as Postgres Study's. */
 export const STUDY_KNOWLEDGE_CONFIG = {
@@ -42,6 +56,15 @@ export const STUDY_KNOWLEDGE_CONFIG = {
   descriptions: STUDY_WIKI_DESCRIPTIONS,
   // Source pages describe recordings and their transcripts on purpose (#476).
   toolWords: false,
+} as const;
+
+const noAnchor = {
+  snapshotId: null,
+  sectionPath: null,
+  title: null,
+  url: null,
+  trust: null,
+  changedAt: null,
 } as const;
 
 configureKnowledgeWorkers(
@@ -72,9 +95,87 @@ configureKnowledgeWorkers(
       if (!s) throw new Error('This space object holds no space.');
       return s.teamId;
     },
-    teamView: (teamId, q) => teamObject(currentObject().env, teamId).wikiView(q),
+    objectCtx(actor) {
+      const { db, role } = currentObject();
+      return { actor, db, role };
+    },
+    teamView: (teamId, q) => teamObject(currentObject().env, teamId).wikiView(teamId, q),
     async sendToTeam(ctx, message) {
-      await enqueue(ctx.db, { kind: message.kind, payload: message });
+      const [s] = await ctx.db.select({ teamId: spaces.teamId }).from(spaces).limit(1);
+      if (!s) throw new Error('This space object holds no space.');
+      const payload: TeamIndexDelivery = { teamId: s.teamId, message };
+      await enqueue(ctx.db, { kind: TEAM_INDEX_MESSAGE, payload });
+    },
+    uploadsUnavailable: () => unavailable('Wiki uploads are not available in Study yet.'),
+
+    // The quotes of @doc: citations, found in the newest snapshot of the space's documents (as
+    // Postgres Study's docAnchors).
+    async docAnchors(ctx, spaceId, refs) {
+      const ids = [...new Set(refs.map((r) => r.docId))];
+      const rows = [];
+      for (let i = 0; i < ids.length; i += 90)
+        rows.push(
+          ...(await ctx.db
+            .select({
+              id: documents.id,
+              spaceId: documents.spaceId,
+              title: documents.title,
+              url: documents.url,
+              sourceId: documents.sourceId,
+              status: documents.status,
+              latest: documents.latestSnapshotId,
+              fetchedAt: docSnapshots.fetchedAt,
+              chars: docSnapshots.chars,
+            })
+            .from(documents)
+            .leftJoin(docSnapshots, eq(docSnapshots.id, documents.latestSnapshotId))
+            .where(
+              and(eq(documents.spaceId, spaceId), inArray(documents.id, ids.slice(i, i + 90))),
+            )),
+        );
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      // The tier its allowlist entry has now (sources.save may have changed or removed it).
+      const trust = await liveTrust(ctx.db, rows);
+      const out: DocAnchor[] = [];
+      for (const ref of refs) {
+        const d = byId.get(ref.docId);
+        if (!d) {
+          out.push({ status: 'unknown_document', ...noAnchor });
+          continue;
+        }
+        const meta = {
+          title: d.title,
+          url: d.url,
+          trust: trust.get(d.id) ?? null,
+          changedAt: d.fetchedAt ?? null,
+        };
+        if (d.status !== 'approved') {
+          out.push({ status: 'withdrawn', snapshotId: null, sectionPath: null, ...meta });
+          continue;
+        }
+        if (!d.latest || d.chars == null) {
+          out.push({ status: 'no_text', snapshotId: null, sectionPath: null, ...meta });
+          continue;
+        }
+        const { status, match } = await reanchor(
+          ctx.db,
+          {
+            exact: ref.exact,
+            prefix: ref.prefix,
+            suffix: ref.suffix,
+            sectionPath: ref.sectionPath ?? null,
+            snapshotId: ref.snapshotId ?? undefined,
+          },
+          d.latest,
+        );
+        out.push({
+          status,
+          snapshotId: d.latest,
+          sectionPath: match?.sectionPath ?? null,
+          ...meta,
+        });
+      }
+      return out;
     },
   },
   STUDY_KNOWLEDGE_CONFIG,

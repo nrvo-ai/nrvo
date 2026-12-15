@@ -25,7 +25,12 @@ export const knowledgeWorkerConfig = (): KnowledgeConfig => current().config;
 export const knowledgeWorkerExtensions = (): KnowledgeExtensions | null =>
   current().config.extensions ?? null;
 
-/** An op's description in the variant's words, else the module's. */
-export function opDescription(name: string, moduleText: string): string {
-  return current().config.descriptions?.[name] ?? moduleText;
+/**
+ * An op's description, in the variant's words: on Workers every op takes its text from the
+ * variant's `descriptions` (Study's knowledgeDescriptions.ts), so a missing one fails at start.
+ */
+export function opDescription(name: string): string {
+  const text = current().config.descriptions?.[name];
+  if (!text) throw new Error(`The knowledge configuration has no description for ${name}.`);
+  return text;
 }

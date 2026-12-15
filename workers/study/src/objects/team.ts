@@ -12,13 +12,6 @@ import type { Env } from '../env.ts';
 import '../ops/index.ts';
 import { withCurrentObject } from './current.ts';
 
-/** The team a team object's name (`team:<teamId>`) names. */
-function teamRefOfName(name: string | undefined): ObjectRef {
-  const id = name?.startsWith('team:') ? name.slice('team:'.length) : '';
-  if (!id) throw new Error('This object is not a team object.');
-  return { kind: 'team', id };
-}
-
 export class TeamObject extends ScopedObjectBase<Env> {
   migrate(): Promise<void> {
     return migrate(this.db as never, migrations);
@@ -38,13 +31,12 @@ export class TeamObject extends ScopedObjectBase<Env> {
     );
   }
 
-  #ref(): ObjectRef {
-    return this.self ?? teamRefOfName((this.ctx.id as { name?: string }).name);
-  }
-
-  /** Internal op `name` run here as the system; answers its output, throws its error. */
-  async #system(name: string, input: unknown, client: string): Promise<unknown> {
-    const self = this.#ref();
+  /**
+   * Internal op `name` run here as the system; answers its output, throws its error. Callers
+   * name the team (an object reached by RPC first does not know its own name).
+   */
+  async #system(teamId: string, name: string, input: unknown, client: string): Promise<unknown> {
+    const self: ObjectRef = { kind: 'team', id: teamId };
     const out = await withCurrentObject({ env: this.env, db: this.db, role: null, self }, () =>
       this.runSystemOp(self, name, input, client),
     );
@@ -52,16 +44,17 @@ export class TeamObject extends ScopedObjectBase<Env> {
     return out.data;
   }
 
-  /** A space object's index message (its outbox delivers it here). Idempotent. */
-  async applyIndex(message: IndexMessage): Promise<void> {
-    await this.#system('wiki.applyIndex', { teamId: this.#ref().id, message }, 'outbox');
+  /** A space object's index message for team `teamId` (its outbox delivers it). Idempotent. */
+  async applyIndex(teamId: string, message: IndexMessage): Promise<void> {
+    await this.#system(teamId, 'wiki.applyIndex', { teamId, message }, 'outbox');
   }
 
-  /** What a space op needs of its team (called from the op's `prepare`). */
-  wikiView(q: TeamViewQuery): Promise<TeamView> {
+  /** What a space op needs of team `teamId` (called from the op's `prepare`). */
+  wikiView(teamId: string, q: TeamViewQuery): Promise<TeamView> {
     return this.#system(
+      teamId,
       'wiki.teamView',
-      { teamId: this.#ref().id, query: q },
+      { teamId, query: q },
       'space',
     ) as Promise<TeamView>;
   }

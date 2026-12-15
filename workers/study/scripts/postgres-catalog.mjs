@@ -40,6 +40,13 @@ export const PORTED_OPS = [
   'sources.poll',
   'sources.save',
   'wiki.list',
+  'wiki.createUpload',
+  'wiki.upsert',
+  'wiki.patch',
+  'wiki.delete',
+  'wiki.revisions',
+  'wiki.restore',
+  'wiki.merge',
 ];
 
 const here = dirname(fileURLToPath(import.meta.url));

@@ -4,7 +4,12 @@
 // (its wiki's names, a team page, backlinks from other spaces, team search hits) asks for a
 // TeamView in `prepare`, before its transaction.
 
+import type { Db } from '@nrvo/kernel';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { normTitle } from '../contract/index.ts';
 import type { WikiPage } from '../contract/types.ts';
+import { chunks, insertBatched } from './rows.ts';
+import { wikiIndexLinks, wikiIndexPages, wikiLinks, wikiPages, wikiUsers } from './schema.ts';
 
 /** A space page as the team index keeps it. */
 export interface IndexedPage {
@@ -28,12 +33,15 @@ export type IndexMessage =
   | { kind: 'wiki.resync'; spaceId: string; pages: IndexedPage[] }
   | { kind: 'wiki.resyncDone'; spaceId: string; pageIds: string[] };
 
-export const INDEX_MESSAGES = ['wiki.page', 'wiki.pageGone', 'wiki.resync', 'wiki.resyncDone'];
-
-/** What a space op asks its team for (all optional). */
+/**
+ * What a space op asks its team for (all optional). Names are asked one by one (the link targets
+ * of the bodies the op reads or writes), so the answer stays small however large the team is.
+ */
 export interface TeamViewQuery {
-  /** The asking space (its own pages are left out of `acrossNames`); null for none. */
+  /** The asking space; null for none. */
   spaceId: string | null;
+  /** Normalised names (linkNormOf) to resolve in the team wiki and across the team's spaces. */
+  names?: string[];
   /** A title to find in the team wiki (`teamPage`). */
   title?: string;
   /** A page id whose backlinks from the team wiki and other spaces are wanted. */
@@ -49,9 +57,12 @@ export interface BacklinkRef {
 }
 
 export interface TeamView {
-  /** The team wiki's names → page id. */
+  /** Of the names asked: those the team wiki has → page id. */
   teamNames: Record<string, string>;
-  /** Names exactly one space of the team uses (the asking space left out) → page id. */
+  /**
+   * Of the names asked: those exactly one space of the team uses (counting every space) → page
+   * id, the asking space's own pages left out (its own names win anyway).
+   */
   acrossNames: Record<string, string>;
   /** The team page `title` reaches, whole. */
   teamPage: WikiPage | null;
@@ -60,6 +71,8 @@ export interface TeamView {
   backlinkCount: number;
   /** Every space page named above, as the index has it. */
   pages: Record<string, IndexedPage>;
+  /** True when the team object could not be reached: everything above is empty. */
+  unreachable?: boolean;
 }
 
 export const EMPTY_TEAM_VIEW: TeamView = {
@@ -70,3 +83,102 @@ export const EMPTY_TEAM_VIEW: TeamView = {
   backlinkCount: 0,
   pages: {},
 };
+
+// ── Feeding and applying the index ───────────────────────────────────────
+
+/** A live space page of this object as the team index keeps it; null when deleted or absent. */
+export async function indexedPageOf(db: Db, pageId: string): Promise<IndexedPage | null> {
+  const [p] = await db
+    .select()
+    .from(wikiPages)
+    .where(and(eq(wikiPages.id, pageId), isNull(wikiPages.deletedAt)));
+  if (!p?.showId) return null;
+  const norms = await db
+    .select({ n: wikiLinks.targetNorm })
+    .from(wikiLinks)
+    .where(eq(wikiLinks.fromPageId, pageId));
+  const [user] = p.updatedBy
+    ? await db.select().from(wikiUsers).where(eq(wikiUsers.id, p.updatedBy))
+    : [];
+  return {
+    id: p.id,
+    spaceId: p.showId,
+    kind: p.kind,
+    title: p.title,
+    aliases: p.aliases,
+    sessionId: p.sessionId,
+    revision: p.revision,
+    updatedAt: p.updatedAt.toISOString(),
+    updatedBy: user ?? null,
+    linkNorms: norms.map((r) => r.n),
+  };
+}
+
+/** The message that brings the team index in step with space page `pageId` of this object. */
+export async function pageMessage(db: Db, spaceId: string, pageId: string): Promise<IndexMessage> {
+  const page = await indexedPageOf(db, pageId);
+  return page ? { kind: 'wiki.page', page } : { kind: 'wiki.pageGone', spaceId, pageId };
+}
+
+async function putPage(db: Db, p: IndexedPage): Promise<void> {
+  const row = {
+    spaceId: p.spaceId,
+    kind: p.kind,
+    title: p.title,
+    titleNorm: normTitle(p.title),
+    aliases: p.aliases,
+    sessionId: p.sessionId,
+    revision: p.revision,
+    updatedAt: new Date(p.updatedAt),
+    updatedBy: p.updatedBy?.id ?? null,
+  };
+  await db
+    .insert(wikiIndexPages)
+    .values({ id: p.id, ...row })
+    .onConflictDoUpdate({ target: wikiIndexPages.id, set: row });
+  if (p.updatedBy)
+    await db
+      .insert(wikiUsers)
+      .values(p.updatedBy)
+      .onConflictDoUpdate({ target: wikiUsers.id, set: { name: p.updatedBy.name } });
+  await db.delete(wikiIndexLinks).where(eq(wikiIndexLinks.fromPageId, p.id));
+  await insertBatched(
+    db,
+    wikiIndexLinks,
+    [...new Set(p.linkNorms)].map((targetNorm) => ({ fromPageId: p.id, targetNorm })),
+  );
+}
+
+async function dropPages(db: Db, ids: string[]): Promise<void> {
+  for (const batch of chunks(ids, 90)) {
+    await db.delete(wikiIndexLinks).where(inArray(wikiIndexLinks.fromPageId, batch));
+    await db.delete(wikiIndexPages).where(inArray(wikiIndexPages.id, batch));
+  }
+}
+
+/**
+ * Apply one index message in the team object. Idempotent: a page message replaces the page's
+ * rows; `wiki.resyncDone` drops the space's rows whose page the space no longer has.
+ */
+export async function applyIndexMessage(db: Db, m: IndexMessage): Promise<void> {
+  switch (m.kind) {
+    case 'wiki.page':
+      return putPage(db, m.page);
+    case 'wiki.pageGone':
+      return dropPages(db, [m.pageId]);
+    case 'wiki.resync':
+      for (const p of m.pages) await putPage(db, p);
+      return;
+    case 'wiki.resyncDone': {
+      const keep = new Set(m.pageIds);
+      const held = await db
+        .select({ id: wikiIndexPages.id })
+        .from(wikiIndexPages)
+        .where(eq(wikiIndexPages.spaceId, m.spaceId));
+      return dropPages(
+        db,
+        held.map((r) => r.id).filter((id) => !keep.has(id)),
+      );
+    }
+  }
+}

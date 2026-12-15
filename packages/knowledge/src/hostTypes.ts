@@ -112,3 +112,11 @@ export interface DocAnchor {
   /** When the document's text last changed (its newest snapshot with new content). */
   changedAt: Date | null;
 }
+
+/** One stretch of a source to read the words of (wiki.lint unheardLinks). */
+export interface TextRange {
+  i: number;
+  sourceId: string;
+  startSec: number;
+  endSec: number;
+}

@@ -1,9 +1,33 @@
 // The module's change-log entities on Workers, for the app to register:
 // `for (const [name, def] of Object.entries(knowledgeChangeEntities)) registerChangeEntity(name, def)`.
-// Filled as the write ops are ported (wiki_page: soft delete, reindex and the team index).
+// A wiki page is soft-deleted; an undo re-indexes its links and citations and, for a space page,
+// brings the team index in step (through the outbox, like every space write).
 
-import type { ChangeEntityDef } from '@nrvo/kernel';
+import type { ChangeEntityDef, Ctx } from '@nrvo/kernel';
+import { knowledgeWorkerHost } from './config.ts';
+import { wikiPages } from './schema.ts';
+import { pageMessage } from './view.ts';
+import { indexWikiLinks } from './wiki.ts';
+
+/** Send the team index the current state of space page `pageId` (a no-op for a team page). */
+export async function syncToTeam(
+  ctx: Ctx,
+  page: { id: string; showId: string | null },
+): Promise<void> {
+  if (!page.showId) return;
+  await knowledgeWorkerHost().sendToTeam(ctx, await pageMessage(ctx.db, page.showId, page.id));
+}
+
+const wikiPage: ChangeEntityDef = {
+  table: wikiPages,
+  softDelete: true,
+  reindex: (db, row) =>
+    indexWikiLinks(db, row.id as string, row.bodyMd as string, row.sessionId as string | null),
+  afterRevert: async (ctx, c) => {
+    if (c.showId) await syncToTeam(ctx, { id: c.entityId, showId: c.showId });
+  },
+};
 
 export const knowledgeChangeEntities: Partial<
   Record<'wiki_page' | 'wiki_gate_result' | 'wiki_approval', ChangeEntityDef>
-> = {};
+> = { wiki_page: wikiPage };

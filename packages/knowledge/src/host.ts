@@ -9,9 +9,15 @@
 
 import type { DbOrTx, ScopeCtx } from '@nrvo/kernel-pg';
 import type { Moment } from './contract/types.ts';
-import type { DocAnchor, DocAnchorRef, DocumentState, SpaceInfo } from './hostTypes.ts';
+import type { DocAnchor, DocAnchorRef, DocumentState, SpaceInfo, TextRange } from './hostTypes.ts';
 
-export type { DocAnchor, DocAnchorRef, DocumentState, SpaceInfo } from './hostTypes.ts';
+export type {
+  DocAnchor,
+  DocAnchorRef,
+  DocumentState,
+  SpaceInfo,
+  TextRange,
+} from './hostTypes.ts';
 
 /** A source pages can cite (AutoLogger: a session). */
 export interface SourceInfo {
@@ -24,14 +30,6 @@ export interface SourceInfo {
   /** Publication date (YYYY-MM-DD), else null (createdAt is used). */
   episodeDate: string | null;
   createdAt: Date;
-}
-
-/** One stretch of a source to read the words of (wiki.lint unheardLinks). */
-export interface TextRange {
-  i: number;
-  sourceId: string;
-  startSec: number;
-  endSec: number;
 }
 
 /** Object storage for page bodies sent as files (wiki.createUpload). */
