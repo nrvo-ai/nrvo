@@ -114,12 +114,17 @@ def test_readers_keep_their_generation(store):
     attached.close()
 
 
-def test_clear(store):
-    store.clear()
-    with store.writer(5) as con:
-        add(con, 5)
-    store.clear()
-    assert store.current() is None
-    with store.writer(5) as con:
-        add(con, 5)
-    assert seqs(store.current().path) == [5]
+def test_a_fresh_generation_replaces_every_other_once_it_is_whole(store):
+    for seq in (4, 5):
+        with store.writer(seq) as con:
+            add(con, seq)
+    with pytest.raises(RuntimeError), store.writer(5, fresh=True) as con:
+        raise RuntimeError
+    assert seqs(store.current().path) == [4, 5]
+    with store.writer(5, fresh=True) as con:
+        add(con, 3)
+    assert seqs(store.current().path) == [3]
+    assert len(list(store.directory.iterdir())) == 1
+    with store.writer(2, fresh=True) as con:
+        add(con, 2)
+    assert store.current().seq == 2

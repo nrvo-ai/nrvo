@@ -7,22 +7,25 @@ the item (``adoptions``, ``handovers``).
 
 An item goes into each store whole, in one transaction with its ledger row: ``loaded``, ``partial`` (some symbols of a
 pack rejected), ``failed`` (nothing loaded, ``error`` says why) or ``skipped`` (nothing in it for that store). Only a
-bad item is ``failed``. A full disk or a bug raises instead and leaves the item for the next load.
+bad item is ``failed``. A full disk, bytes that cannot be read or a bug raises instead and leaves the item for the next
+load.
 """
 
 import hashlib
 import logging
 import math
 import re
+import shutil
 import threading
 import zipfile
 import zlib
 from base64 import b32encode
 from collections import Counter
-from collections.abc import Callable, Sequence
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import astuple, dataclass, fields
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -30,7 +33,7 @@ import duckdb
 from ..store.archive import Archive, Item
 from ..store.catalog import AttrFact, Catalog, handovers_sql, insert_attrs, visible_attrs_sql
 from ..store.market import MarketStore
-from . import BadAnswer, gscpi, nasdaq, yahoo
+from . import BadAnswer, gscpi, nasdaq, storable, yahoo
 
 log = logging.getLogger("analysis.ingest")
 
@@ -39,8 +42,12 @@ COMMON = 20  # a word in more names of a file than this says nothing about which
 SETTLED = 7  # days after which the source is taken to give the new holder of a symbol
 ABSENT_DAYS = 5  # file days running without a symbol before it counts as delisted
 
-# What a bad item can raise. Any other database error is about us or the machine, not about the item.
+# What applying a bad item can raise. Any other database error is about us or the machine, not about the item.
 _BAD = (BadAnswer, duckdb.DataError, duckdb.IntegrityError)
+
+
+class ArchiveBehind(Exception):
+    """The catalog holds items that the archive does not have."""
 
 
 @dataclass(frozen=True)
@@ -157,24 +164,70 @@ class Loader:
             return self._load(seq_limit)
 
     def rebuild(self) -> list[Loaded]:
-        """Drop everything that was loaded and load the whole archive again: same rows, same ids.
+        """Load the whole archive again, with this code, in place of everything that was loaded: same rows, same ids.
 
-        Entities stay, with what was not ingested about them. The market store is empty until the load is done.
+        Entities stay, with what was not ingested about them. All of it is built aside and takes the old data's place
+        at the end, so a rebuild that fails changes nothing. Stopped between the two stores, it can be run again. An
+        item whose bytes are gone for good is recorded as failed here, and only here.
         """
         with self._lock:
-            self._market.clear()
-            with self._catalog.lock:
-                con = self._catalog.cursor()
-                con.begin()
-                try:
-                    con.execute("DELETE FROM entity_attrs WHERE src_seq IS NOT NULL")
-                    con.execute("DELETE FROM listing_state")
-                    con.execute("DELETE FROM catalog_loads")
-                    con.commit()
-                except BaseException:
-                    con.rollback()
-                    raise
-            return self._load(None)
+            items = self._archive.items()
+            aside = self._archive.root / ".rebuild"
+            shutil.rmtree(aside, ignore_errors=True)
+            aside.mkdir()
+            try:
+                self._copy_kept(aside / "catalog.duckdb")
+                with self._market.writer(items[-1].seq if items else 0, fresh=True) as market:
+                    catalog = Catalog(aside / "catalog.duckdb")
+                    try:
+                        loader = Loader(self._archive, catalog, self._market)
+                        results = [loader._load_item(i, catalog.cursor(), market, given_up=True) for i in items]
+                    finally:
+                        catalog.close()
+                    self._take_over(aside / "catalog.duckdb")
+            finally:
+                shutil.rmtree(aside, ignore_errors=True)
+            return results
+
+    def _copy_kept(self, path: Path) -> None:
+        """A new catalog at ``path`` with what a rebuild keeps."""
+        Catalog(path).close()
+        with self._attached(path) as con:
+            con.execute("INSERT INTO rebuilt.entities BY NAME SELECT * FROM main.entities")
+            con.execute(
+                "INSERT INTO rebuilt.entity_attrs BY NAME SELECT * FROM main.entity_attrs WHERE src_seq IS NULL"
+            )
+
+    def _take_over(self, path: Path) -> None:
+        """What was loaded into the catalog at ``path``, in place of what ours holds."""
+        with self._attached(path) as con:
+            con.begin()
+            try:
+                con.execute("DELETE FROM main.entity_attrs WHERE src_seq IS NOT NULL")
+                con.execute("DELETE FROM main.listing_state")
+                con.execute("DELETE FROM main.catalog_loads")
+                con.execute("INSERT INTO main.entities BY NAME SELECT * FROM rebuilt.entities ON CONFLICT DO NOTHING")
+                con.execute(
+                    "INSERT INTO main.entity_attrs BY NAME SELECT * FROM rebuilt.entity_attrs WHERE src_seq IS NOT NULL"
+                )
+                for table in ("listing_state", "catalog_loads"):
+                    con.execute(f"INSERT INTO main.{table} BY NAME SELECT * FROM rebuilt.{table}")
+                con.commit()
+            except BaseException:
+                con.rollback()
+                raise
+
+    @contextmanager
+    def _attached(self, path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
+        """Our catalog with the one at ``path`` beside it, as ``rebuilt``."""
+        with self._catalog.lock:
+            con = self._catalog.cursor()
+            quoted = str(path).replace("'", "''")
+            con.execute(f"ATTACH '{quoted}' AS rebuilt")
+            try:
+                yield con
+            finally:
+                con.execute("DETACH rebuilt")
 
     def _load(self, seq_limit: int | None) -> list[Loaded]:
         # Items are loaded in order and none is left out, so the last one in a ledger says which are missing.
@@ -182,6 +235,17 @@ class Loader:
         in_catalog = catalog.execute("SELECT coalesce(max(seq), 0) FROM catalog_loads").fetchone()[0]
         current = self._market.current()
         in_market = current.seq if current else 0
+        archived = self._archive.last_seq()
+        if in_catalog > archived:
+            raise ArchiveBehind(
+                f"the catalog holds archive items up to {in_catalog} and raw/ ends at {archived}: put back the raw/ "
+                "that belongs to the catalog, or stop the service and run `python -m analysis.ingest rebuild`"
+            )
+        # A store from after a backup of the archive that has been put back: new items would get the numbers it has.
+        stale = in_market > archived
+        if stale:
+            log.warning("market/ holds items up to %d and raw/ ends at %d: building it again", in_market, archived)
+            in_market = 0
         pending = [
             i for i in self._archive.items(min(in_catalog, in_market)) if seq_limit is None or i.seq <= seq_limit
         ]
@@ -189,27 +253,42 @@ class Loader:
             return []
         last = pending[-1].seq
         results = []
-        with self._market.writer(last) if last > in_market else nullcontext() as market:
+        with self._market.writer(last, fresh=stale) if last > in_market else nullcontext() as market:
             for item in pending:
-                result = self._load_item(
-                    item, catalog if item.seq > in_catalog else None, market if item.seq > in_market else None
+                results.append(
+                    self._load_item(
+                        item, catalog if item.seq > in_catalog else None, market if item.seq > in_market else None
+                    )
                 )
-                if result.error:
-                    log.warning("archive item %d (%s) %s: %s", item.seq, item.source, result.status, result.error)
-                results.append(result)
         return results
 
     def _load_item(
-        self, item: Item, catalog: duckdb.DuckDBPyConnection | None, market: duckdb.DuckDBPyConnection | None
+        self,
+        item: Item,
+        catalog: duckdb.DuckDBPyConnection | None,
+        market: duckdb.DuckDBPyConnection | None,
+        given_up: bool = False,
     ) -> Loaded:
-        """Apply ``item`` to the stores given, the ones that lack it."""
+        """Apply ``item`` to the stores given, the ones that lack it. ``given_up``: bytes that are gone stay gone."""
         read, to_catalog, to_market = _SOURCES.get((item.source, item.kind), (None, None, None))
         parsed, problem = None, None
         if read:
             try:
-                parsed = read(self._bodies(item), item)
+                bodies = self._bodies(item)
             except BadAnswer as e:
                 problem = e.reason
+            except FileNotFoundError:
+                if not given_up:
+                    raise
+                problem = "the archived bytes are gone"
+            else:
+                # Whatever goes wrong in reading them is the item's: only running out of memory is ours.
+                try:
+                    parsed = read(bodies, item)
+                except MemoryError:
+                    raise
+                except Exception as e:
+                    problem = _reason(e)
         outcomes = []
         if catalog:
             with self._catalog.lock:
@@ -218,6 +297,8 @@ class Loader:
             outcomes.append(_apply(market, "loads", item, to_market, parsed, problem))
         # The worse of the two; the market's when equal, because it alone compares answers with the stored bars.
         final = max(reversed(outcomes), key=lambda o: (_SEVERITY.index(o.status), o.error is not None))
+        if final.error:
+            log.warning("archive item %d (%s) %s: %s", item.seq, item.source, final.status, final.error)
         return Loaded(
             item.seq, item.source, item.kind, final.status, final.error, sum(o.rows for o in outcomes), final.rejected
         )
@@ -225,13 +306,17 @@ class Loader:
     def _bodies(self, item: Item) -> list[tuple[bytes, dict]]:
         """The item's bodies with their member entries; one with an empty entry when it is not a pack."""
         if not self._archive.verify(item):
-            raise BadAnswer("the archived bytes are gone or are not the ones recorded")
+            raise BadAnswer("the archived bytes are not the ones recorded")
         if "members" not in item.meta:
             return [(self._archive.read(item), {})]
         try:
             return [(body, member) for _, body, member in self._archive.members(item)]
         except (zipfile.BadZipFile, zlib.error, KeyError) as e:
             raise BadAnswer(f"not a readable pack: {type(e).__name__}: {e}") from e
+
+
+def _reason(e: Exception) -> str:
+    return storable(e if isinstance(e, BadAnswer | yahoo.NoData) else f"unreadable: {type(e).__name__}: {e}")
 
 
 def _apply(
@@ -256,7 +341,7 @@ def _apply(
             return outcome
         except _BAD as e:
             con.rollback()
-            outcome = _Outcome("failed", str(e))
+            outcome = _Outcome("failed", storable(e))
         except BaseException:
             con.rollback()
             raise
@@ -550,10 +635,12 @@ def _read_bars(bodies: list[tuple[bytes, dict]], item: Item) -> _Pack:
             chart = yahoo.parse_chart(body, fetched_at)
             if chart.symbol != yahoo.yahoo_symbol(symbol):
                 raise BadAnswer(f"the answer is about {chart.symbol}")
-            if any(v is not None and v >= 2**63 for v in chart.bars.volume):
-                raise BadAnswer("a volume that cannot be")
-        except (BadAnswer, yahoo.NoData) as e:
-            rejected.append(Rejected(symbol, id, str(e)))
+            if chart.bars.date and chart.currency != "USD":
+                raise BadAnswer(f"prices in {chart.currency or 'a currency it does not name'}, not USD")
+        except MemoryError:
+            raise
+        except Exception as e:
+            rejected.append(Rejected(symbol, id, _reason(e)))
             continue
         handover = (item.meta.get("handovers") or {}).get(id)
         series[id] = _Series(symbol, id, _utc_day(fetched_at), chart, handover)

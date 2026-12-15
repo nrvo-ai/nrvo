@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 from datetime import UTC, date, datetime, timedelta
@@ -7,7 +8,7 @@ import pytest
 from market_items import FILLER, NASDAQ_ROWS, D, World, chart, noon
 
 from analysis.ingest import nasdaq
-from analysis.ingest.load import GSCPI_ID, adoptions, stable_id
+from analysis.ingest.load import GSCPI_ID, ArchiveBehind, adoptions, stable_id
 from analysis.store.archive import Member
 from analysis.store.catalog import handovers_sql, visible_attrs_sql
 
@@ -873,7 +874,7 @@ def test_other_sources_count_as_seen(w):
 
 def test_seq_limit(w):
     fill(w)
-    w.loader._market.clear()
+    shutil.rmtree(w.market.directory)
     assert [r.seq for r in w.load(seq_limit=3)] == [1, 2, 3]
     assert w.market.current().seq == 3
     assert w.load(seq_limit=3) == []
@@ -925,6 +926,151 @@ def test_a_damaged_item_fails_and_the_rest_goes_on(w):
     first, second = w.load()
     assert first.status == "failed" and "not the ones recorded" in first.error
     assert (second.status, second.rows) == ("loaded", 3)
+
+
+def mutated(change):
+    """A good answer with one thing changed in its JSON."""
+    answer = json.loads(chart("BAD", WEEK))
+    change(answer["chart"]["result"][0])
+    return json.dumps(answer).encode()
+
+
+def volumes(value):
+    return lambda r: r["indicators"]["quote"][0].update(volume=[1000, value, 1200, 1300])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"chart":' + b"[" * 200_000,
+        b'{"chart":{"result":null,"error":{"code":"Not Found","description":"\\ud800"}}}',
+        b'{"chart":{"result":null,"error":"\\ud800"}}',
+        mutated(lambda r: r["meta"].update(currency="\ud800")),
+        mutated(volumes(-1e60)),
+        mutated(volumes(-5)),
+        chart("BAD", [(d, 1e308, 1) for d, _, _ in WEEK]).replace(
+            b'"splits": {}', b'"splits": {"a": {"date": 1767800000, "numerator": 9, "denominator": 1}}'
+        ),
+        mutated(lambda r: r["events"].update(splits={"a": {"date": 1, "numerator": 1e308, "denominator": 1e-308}})),
+    ],
+)
+def test_a_malformed_answer_fails_alone(w, body):
+    w.put_bars("2026-01-09", ("BAD", E2, body), ("AAA", E1, chart("AAA", WEEK)))
+    w.put_bars("2026-01-12", ("AAA", E1, chart("AAA", [*WEEK, ("2026-01-09", 104.0, 5)])))
+    first, second = w.load()
+    assert [first.status, second.status] == ["partial", "loaded"]
+    assert [r.symbol for r in first.rejected] == ["BAD"]
+    assert len(first.error) < 400 and first.error.encode()
+    assert len(closes(w)) == 5
+
+
+@pytest.mark.parametrize("currency", ["CAD", "GBp", None])
+def test_only_prices_in_dollars_are_loaded(w, currency):
+    w.put_bars("2026-01-09", ("BAD", E1, mutated(lambda r: r["meta"].update(currency=currency))))
+    (result,) = w.load()
+    assert result.status == "failed" and "not USD" in result.error
+    assert closes(w) == []
+
+
+def test_any_failure_of_a_parse_is_the_items_but_not_running_out_of_memory(w, monkeypatch):
+    from analysis.ingest import gscpi
+
+    def fails(error):
+        def parse(_):
+            raise error
+
+        return parse
+
+    w.put_gscpi("2026-01-09", MONTHS)
+    with monkeypatch.context() as m:
+        m.setattr(gscpi, "parse_gscpi", fails(MemoryError()))
+        with pytest.raises(MemoryError):
+            w.load()
+        m.setattr(gscpi, "parse_gscpi", fails(AssertionError("odd \ud800")))
+        (result,) = w.load()
+    assert result.status == "failed" and "AssertionError" in result.error
+
+
+def test_an_unreadable_item_waits_for_the_next_load(w):
+    """A disk that is away for a while must not cost the item: a rebuild would have it."""
+    put(w, "2026-01-09", WEEK)
+    item = w.put_bars("2026-01-12", ("AAA", E1, chart("AAA", [*WEEK, ("2026-01-09", 104.0, 5)])))
+    path = w.archive.path(item)
+    path.rename(path.with_suffix(".away"))
+    with pytest.raises(OSError, match="bars.zip"):
+        w.load()
+    assert w.market.current().seq == 1
+    path.with_suffix(".away").rename(path)
+    assert [r.status for r in w.load()] == ["loaded"]
+    before = w.dump()
+    w.loader.rebuild()
+    assert w.dump() == before
+
+
+def test_a_rebuild_gives_up_an_item_that_is_gone(w):
+    item = w.put_gscpi("2026-01-09", MONTHS)
+    w.put_gscpi("2026-01-10", MONTHS)
+    w.archive.path(item).unlink()
+    first, second = w.loader.rebuild()
+    assert first.status == "failed" and "are gone" in first.error
+    assert second.status == "loaded"
+
+
+def test_a_rebuild_that_fails_changes_nothing(w, monkeypatch):
+    from analysis.ingest import load
+
+    fill(w)
+    before, real = w.dump(), load._write_bars
+
+    def full(con, seq):
+        if seq == w.archive.items()[-2].seq:
+            raise duckdb.IOException("disk full")
+        return real(con, seq)
+
+    with monkeypatch.context() as m:
+        m.setattr(load, "_write_bars", full)
+        with pytest.raises(duckdb.IOException):
+            w.loader.rebuild()
+    assert w.dump() == before
+    w.loader.rebuild()
+    assert w.dump() == before
+    assert sorted(p.name for p in w.root.iterdir()) == ["catalog.duckdb", "market", "raw"]
+    assert len(list((w.root / "market").iterdir())) == 1
+
+
+def restore(w, keep):
+    """The archive as a backup of after item ``keep`` has it."""
+    for item in w.archive.items(keep):
+        w.archive.path(item).unlink()
+        (w.root / "raw" / "_index" / f"{item.seq:010d}.json").unlink()
+
+
+def test_an_archive_older_than_the_market_store_rebuilds_the_store(w):
+    put(w, "2026-01-09", WEEK[:2])
+    backup = w.root / "backup.duckdb"
+    w.catalog.cursor().execute("CHECKPOINT")
+    shutil.copy(w.root / "catalog.duckdb", backup)
+    for day in ("2026-01-12", "2026-01-13"):
+        put(w, day, WEEK)
+    restore(w, 1)
+    w.catalog.close()
+    backup.rename(w.root / "catalog.duckdb")
+    restored = World(w.root)
+    restored.load()
+    assert len(closes(restored)) == 2
+    assert put(restored, "2026-01-14", WEEK[:3]).status == "loaded"
+    assert len(closes(restored)) == 3
+    restored.catalog.close()
+
+
+def test_an_archive_older_than_the_catalog_is_refused(w):
+    put(w, "2026-01-09", WEEK)
+    put(w, "2026-01-12", WEEK)
+    restore(w, 1)
+    with pytest.raises(ArchiveBehind, match="rebuild"):
+        w.load()
+    w.loader.rebuild()
+    assert put(w, "2026-01-13", WEEK).status == "loaded"
 
 
 def test_trouble_of_our_own_is_not_the_items_fault(w, monkeypatch):

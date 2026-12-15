@@ -11,6 +11,13 @@ class BadAnswer(Exception):
         self.reason = reason
 
 
+def storable(text: object) -> str:
+    """``text`` as a reason to keep and show: short, and without the lone surrogates that JSON can carry and neither
+    DuckDB nor UTF-8 can."""
+    text = str(text).encode("utf-8", "replace").decode()
+    return text if len(text) <= 300 else text[:299] + "…"
+
+
 def item_name(fetched_at: datetime, what: str) -> str:
     """An archive name that is unique within its day and sorts by time: ``213305123Z-listings.zip``."""
     t = fetched_at.astimezone(UTC)

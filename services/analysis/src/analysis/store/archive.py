@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import uuid
 import zipfile
 from collections.abc import Iterable, Iterator
@@ -27,6 +28,7 @@ from typing import BinaryIO
 _SOURCE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*")
 _RECORD = re.compile(r"\d{10}\.json")
 _CHUNK = 1024 * 1024
+_LEFTOVER_S = 3600  # no put takes this long
 # Zip members carry no time of their own (it is in the record), so the same bodies give the same pack.
 _ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 
@@ -287,7 +289,7 @@ class Archive:
     def _record(self, item: Item) -> Item:
         """Write the commit record under the next free ``seq``; another process may take one first."""
         _make_dir(self._index)
-        seq = max(self._seqs(), default=0) + 1
+        seq = self.last_seq() + 1
         while True:
             item = Item(**{**vars(item), "seq": seq})
             tmp = self._tmp / uuid.uuid4().hex
@@ -303,7 +305,19 @@ class Archive:
             finally:
                 tmp.unlink(missing_ok=True)
 
+    def clean(self) -> None:
+        """Remove what crashed puts left in ``raw/_tmp``. A put of another process may be under way: only old files."""
+        if self._tmp.is_dir():
+            for path in self._tmp.iterdir():
+                with contextlib.suppress(FileNotFoundError):  # that put has just ended
+                    if time.time() - path.stat().st_mtime > _LEFTOVER_S:
+                        path.unlink()
+
     # -- reading -----------------------------------------------------------------------------
+
+    def last_seq(self) -> int:
+        """The ``seq`` of the newest item; 0 without any."""
+        return max(self._seqs(), default=0)
 
     def _seqs(self) -> list[int]:
         if not self._index.is_dir():
@@ -328,6 +342,5 @@ class Archive:
                 yield m["name"], z.read(m["name"]), m
 
     def verify(self, item: Item) -> bool:
-        """Whether the bytes on disk are still the ones recorded (False also when they are gone)."""
-        path = self.path(item)
-        return path.is_file() and _digest(path) == (item.sha256, item.size)
+        """Whether the bytes on disk are still the ones recorded; an ``OSError`` when they cannot be read."""
+        return _digest(self.path(item)) == (item.sha256, item.size)

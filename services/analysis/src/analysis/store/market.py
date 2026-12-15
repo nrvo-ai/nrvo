@@ -82,7 +82,7 @@ class MarketStore:
         """Oldest first."""
         try:
             found = [(m, p) for p in self.directory.iterdir() if (m := _GENERATION.fullmatch(p.name))]
-        except FileNotFoundError:  # none yet, or a rebuild has just removed them
+        except FileNotFoundError:  # none yet
             return []
         return sorted((Generation(p, int(m[1])) for m, p in found), key=lambda g: g.seq)
 
@@ -90,13 +90,14 @@ class MarketStore:
         return max(self._generations(), key=lambda g: g.seq, default=None)
 
     @contextlib.contextmanager
-    def writer(self, seq: int) -> Iterator[duckdb.DuckDBPyConnection]:
+    def writer(self, seq: int, fresh: bool = False) -> Iterator[duckdb.DuckDBPyConnection]:
         """A connection to a copy of the latest generation, published as generation ``seq`` when the block ends.
 
+        ``fresh`` starts from empty tables instead, for a rebuild: what it publishes replaces every generation there is.
         If the block raises, nothing is published. Do not keep the connection or a cursor of it after the block.
         """
         with self._lock:
-            latest = self.current()
+            latest = None if fresh else self.current()
             if latest and seq <= latest.seq:
                 raise ValueError(f"generation {seq} is not after the current one, {latest.seq}")
             self.directory.mkdir(parents=True, exist_ok=True)
@@ -112,11 +113,11 @@ class MarketStore:
                     con.execute("CHECKPOINT")
                 finally:
                     con.close()
-                self._publish(seq)
+                self._publish(seq, fresh)
             finally:
                 self._remove_build()
 
-    def _publish(self, seq: int) -> None:
+    def _publish(self, seq: int, fresh: bool) -> None:
         wal = self._build.with_name(self._build.name + ".wal")
         if wal.exists() and wal.stat().st_size:
             raise RuntimeError(f"{wal} is not empty after the checkpoint: the build file is not whole")
@@ -124,7 +125,8 @@ class MarketStore:
         _fsync(self._build)
         os.rename(self._build, self.directory / f"g{seq:010d}.duckdb")
         _fsync(self.directory)
-        for old in self._generations()[:-_KEPT]:
+        others = [g for g in self._generations() if g.seq != seq]
+        for old in others if fresh else others[: 1 - _KEPT]:
             old.path.unlink()
 
     def _remove_build(self) -> None:
@@ -134,12 +136,6 @@ class MarketStore:
                 shutil.rmtree(path)  # what DuckDB spilled to disk
             else:
                 path.unlink()
-
-    def clear(self) -> None:
-        """Remove every generation, for a rebuild from the archive."""
-        with self._lock:
-            if self.directory.is_dir():
-                shutil.rmtree(self.directory)
 
 
 def _fsync(path: Path) -> None:

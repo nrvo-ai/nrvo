@@ -1,6 +1,7 @@
 """The market reads, over stores loaded from synthetic archive items as the ingest would load them."""
 
 import json
+import shutil
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
@@ -627,7 +628,7 @@ def test_a_store_being_rebuilt_is_not_permanent(apple):
     apple.put_gscpi("2020-09-02", [("31-Jan-2020", 1.0)])
     apple.load()
     apple.run()  # reads item 2
-    apple.market.clear()
+    shutil.rmtree(apple.market.directory)
     for _ in range(2):  # without a generation, then with one that is too old
         assert apple.refused("bars.series", {"ids": [A]}) == ("read_failed", False, 503)
         with pytest.raises(ReadError) as e:

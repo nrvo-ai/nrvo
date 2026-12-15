@@ -122,7 +122,8 @@ def test_verify_notices_changed_or_missing_bytes(tmp_path):
     a.path(item).write_bytes(b"abd")
     assert not a.verify(item)
     a.path(item).unlink()
-    assert not a.verify(item)
+    with pytest.raises(FileNotFoundError):
+        a.verify(item)
 
 
 # A put killed after its bytes are in place and before its record.
@@ -192,3 +193,15 @@ def test_a_taken_seq_is_stepped_over(tmp_path, monkeypatch):
     second = a.put("s", DAY, "y", b"y", kind="k")
     monkeypatch.undo()
     assert second.seq == 2 and a.items() == [first, second]
+
+
+def test_leftovers_of_a_crash_are_removed_once_they_are_old(tmp_path):
+    archive = Archive(tmp_path)
+    archive.put("nasdaq", DAY, "a", b"1", kind="k")
+    old, young = (tmp_path / "raw" / "_tmp" / name for name in ("old", "young"))
+    for path in (old, young):
+        path.write_bytes(b"half")
+    os.utime(old, (0, 0))
+    archive.clean()
+    assert [p.name for p in old.parent.iterdir()] == ["young"]
+    assert len(archive.items()) == 1
