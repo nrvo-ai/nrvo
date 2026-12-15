@@ -15,6 +15,8 @@ in-object realtime bus and the per-object op queue. The Postgres twin is `packag
   `run` is one storage transaction: await only `ctx.db` there; external I/O goes in `prepare` or
   `afterCommit`. `createOpQueue` serialises op transactions per object, so an op never calls
   `executeOp` on its own object.
+- **Signing:** `sign.ts` (`@nrvo/kernel/sign`) signs and verifies HMAC requests between a Worker and
+  its services (`services/fetch`, `services/analysis`); WebCrypto only.
 - **Ids:** `newScopedId(prefix, home)` / `homeOfId(id)` make ids that name their home object.
 - **`changes` comes from `src/schema.ts` through generated migrations:** every Workers app's
   Drizzle config includes it, so each object's set creates it. A change here regenerates every

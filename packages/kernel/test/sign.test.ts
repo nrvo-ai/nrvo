@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SIGN_SKEW_MS, signRequest, verifyRequest } from './sign.ts';
+import { SIGN_SKEW_MS, signRequest, verifyRequest } from '../src/sign.ts';
 
 const body = new TextEncoder().encode('{"url":"https://example.com/"}');
 const now = 1_800_000_000_000;
@@ -43,5 +43,18 @@ describe('signed requests', () => {
     const h = await signed();
     h.set('x-nrvo-sig', 'zz');
     expect(await verifyRequest('s3cret', 'POST', '/fetch', body, h, now)).toBe(false);
+  });
+
+  it('matches the cross-language vector', async () => {
+    const h = await signRequest(
+      'test-secret',
+      'POST',
+      '/runs',
+      new TextEncoder().encode('{"a":1}'),
+      1700000000000,
+    );
+    expect(h['x-nrvo-sig']).toBe(
+      'd145f6f58e676b7fafdd4e69fe44aac3302caf4a886a6b90fad9d412a62f63e3',
+    );
   });
 });
