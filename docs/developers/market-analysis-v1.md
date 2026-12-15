@@ -159,7 +159,11 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, columns: [string
   - defence in depth: both files are attached `READ_ONLY`; `threads = 2`, `memory_limit = '1GB'`,
     external access (files, URLs, `read_csv` and friends) and extension auto-install/auto-load are off,
     and the configuration is locked before the SQL runs;
-  - a timer interrupts the query at `timeoutMs`;
+  - a timer interrupts the query at `timeoutMs` (DuckDB checks between vectors, so one value built in a
+    single step, such as `range(20000000)`, can overrun it by seconds);
+  - the rows are sized inside DuckDB, under the memory limit, before they reach the service; a query that
+    needs more than the memory limit fails with `query_invalid` (an out-of-memory message);
+  - at most two queries run at once in the service: a third waits up to 1 s, then `503 query_busy`;
   - at most `limit` rows and 256 KiB of compact JSON in `rows`, cut from the end with `truncated: true`;
     values are JSON-safe as for `/read`.
 - **`mask`:** `/query` is never available in a replay window: any `mask` is `422 query_not_in_replay`
@@ -168,7 +172,7 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, columns: [string
   `422 query_invalid` (permanent; a parse, binder or runtime error, with DuckDB's message),
   `422 query_timeout` (`permanent: false`; retry with a cheaper query or a longer `timeoutMs`),
   `422 query_not_in_replay`, `422 unknown_run`, `422 no_run` (not permanent), `422 invalid_request`
-  (bad body or bounds), `503 read_failed` (not permanent).
+  (bad body or bounds), `503 query_busy` and `503 read_failed` (not permanent).
 
 ## Errors
 

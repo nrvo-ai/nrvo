@@ -12,7 +12,7 @@ import duckdb
 
 from .config import Settings
 from .contract import QueryRequest, QueryResult
-from .reads import ReadError, cap, json_safe, open_run_view
+from .reads import MAX_BYTES, ReadError, cap, json_safe, open_run_view
 from .runs import RunManager
 
 # Order matters: locked last, after which none of them can be changed.
@@ -26,7 +26,19 @@ _GUARDS = (
 )
 
 
-def _check(con: duckdb.DuckDBPyConnection, sql: str) -> None:
+def _trimmed(sql: str) -> str:
+    """``sql`` without trailing comments and ``;`` (a relation splices the text into a larger query)."""
+    cut = len(sql)
+    for offset, kind in reversed(duckdb.tokenize(sql)):
+        if kind == duckdb.token_type.comment or sql[offset] == ";":
+            cut = offset
+        else:
+            break
+    return sql[:cut]
+
+
+def _check(con: duckdb.DuckDBPyConnection, sql: str) -> str:
+    """The SQL to run if it is exactly one SELECT; else a ``ReadError``."""
     try:
         statements = con.extract_statements(sql)
     except duckdb.Error as e:
@@ -35,36 +47,70 @@ def _check(con: duckdb.DuckDBPyConnection, sql: str) -> None:
         raise ReadError("query_refused", "One statement only.")
     if statements[0].type != duckdb.StatementType.SELECT:
         raise ReadError("query_refused", "Read-only SELECT only.")
+    return _trimmed(sql)
+
+
+# At most two queries at once in the process (it also executes runs); a third waits this long, then is refused.
+_SLOTS = threading.BoundedSemaphore(2)
+SLOT_WAIT_S = 1.0
+
+
+def _sized(ncols: int, limit: int) -> str:
+    """SQL over the user's relation ``q``: DuckDB itself keeps the rows within ``limit`` and about ``MAX_BYTES``.
+
+    A row's size is the length of its text form; running totals pick the rows that fit. Python only ever
+    receives those rows, plus the first row that did not fit with every value NULLed (the last column, ``keep``,
+    is false for it). The exact 256 KiB cap is then applied to the kept rows. All of it runs under
+    ``memory_limit`` and the timer.
+    """
+    values = ", ".join(f"CASE WHEN __nrvo_keep THEN #{i} END" for i in range(1, ncols + 1))
+    return (
+        f"SELECT {values}, __nrvo_keep FROM ("
+        f"SELECT *, (__nrvo_tot <= {MAX_BYTES - 2} AND __nrvo_rn <= {limit}) AS __nrvo_keep FROM ("
+        "SELECT *, sum(__nrvo_len) OVER (ORDER BY __nrvo_rn) AS __nrvo_tot FROM ("
+        "SELECT *, row_number() OVER () AS __nrvo_rn, strlen(q::VARCHAR) + 1 AS __nrvo_len "
+        f"FROM q LIMIT {limit + 1})))"
+        f" WHERE __nrvo_tot - __nrvo_len <= {MAX_BYTES - 2} ORDER BY __nrvo_rn"
+    )
 
 
 def execute_query(settings: Settings, runs: RunManager, req: QueryRequest) -> QueryResult:
     if req.mask:
         raise ReadError("query_not_in_replay", "Ad-hoc SQL is not available in a replay window.")
-    with open_run_view(settings, runs, req.run_id) as (run, con):
-        for guard in _GUARDS:
-            con.execute(guard)
-        _check(con, req.sql)
-        timed_out = threading.Event()
+    if not _SLOTS.acquire(timeout=SLOT_WAIT_S):
+        raise ReadError("query_busy", "Too many queries are running; retry shortly.", permanent=False, status=503)
+    try:
+        with open_run_view(settings, runs, req.run_id) as (run, con):
+            for guard in _GUARDS:
+                con.execute(guard)
+            sql = _check(con, req.sql)
+            timed_out = threading.Event()
 
-        def interrupt() -> None:
-            timed_out.set()
-            con.interrupt()
+            def interrupt() -> None:
+                timed_out.set()
+                con.interrupt()
 
-        timer = threading.Timer(req.timeout_ms / 1000, interrupt)
-        timer.start()
-        try:
-            cur = con.execute(req.sql)
-            columns = [d[0] for d in cur.description]
-            fetched = cur.fetchmany(req.limit + 1)
-        except duckdb.Error as e:
-            if timed_out.is_set():
-                raise ReadError("query_timeout", "The query ran past its timeout.", permanent=False) from None
-            if "external access" in str(e).lower() or "permission" in str(e).lower():
+            timer = threading.Timer(req.timeout_ms / 1000, interrupt)
+            timer.start()
+            try:
+                # The checked statement becomes a relation (DuckDB handles a trailing ``;`` or comment); the
+                # sizing query runs over it, so nothing is spliced into SQL text.
+                rel = con.sql(sql)
+                columns = list(rel.columns)
+                fetched = rel.query("q", _sized(len(columns), req.limit)).fetchall()
+            except duckdb.PermissionException as e:
                 raise ReadError("query_refused", f"External access is disabled: {e}") from None
-            raise ReadError("query_invalid", str(e)) from None
-        finally:
-            timer.cancel()
-    rows, truncated = cap([json_safe(list(r)) for r in fetched], req.limit)
+            except duckdb.Error as e:
+                if timed_out.is_set():
+                    raise ReadError("query_timeout", "The query ran past its timeout.", permanent=False) from None
+                raise ReadError("query_invalid", str(e)) from None
+            finally:
+                timer.cancel()
+    finally:
+        _SLOTS.release()
+    truncated = not all(r[-1] for r in fetched)
+    rows, cut = cap([json_safe(list(r[:-1])) for r in fetched if r[-1]], req.limit)
+    truncated = truncated or cut
     return QueryResult(
         run_id=run.run_id,
         base_run_id=run.base_run_id,

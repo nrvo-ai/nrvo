@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from analysis import query as query_mod
 from analysis.app import create_app
 from analysis.config import Settings
 from analysis.contract import RunRequest
@@ -149,3 +150,57 @@ def test_bounds(client):
     assert query(client, sql="SELECT 1", limit=2001).json()["code"] == "invalid_request"
     assert query(client, sql="SELECT 1", timeoutMs=30001).json()["code"] == "invalid_request"
     assert query(client, sql="").json()["code"] == "invalid_request"
+
+
+def test_huge_single_value_is_truncated_without_blowup(app, client):
+    start(app)
+    t0 = time.monotonic()
+    res = query(client, sql="SELECT repeat('x', 400000000) AS big")
+    elapsed = time.monotonic() - t0
+    assert res.status_code == 200, res.text
+    got = res.json()
+    assert got["rows"] == [] and got["truncated"] is True and got["columns"] == ["big"]
+    assert elapsed < 3
+
+
+def test_duplicate_column_names(app, client):
+    start(app)
+    got = query(client, sql="SELECT 1 AS a, 2 AS a").json()
+    assert got["columns"] == ["a", "a"] and got["rows"] == [[1, 2]]
+
+
+def test_wide_range_respects_timeout(app, client):
+    start(app)
+    t0 = time.monotonic()
+    res = query(client, sql="SELECT range(20000000)", timeoutMs=2000)
+    assert time.monotonic() - t0 < 10  # one value is built in one uninterruptible step
+    assert res.status_code == 422 and res.json()["code"] in {"query_timeout", "query_invalid"}
+
+
+def test_trailing_semicolon_and_comment(app, client):
+    start(app)
+    for sql, want in [
+        ("SELECT 1 AS a; -- done", [[1]]),
+        ("SELECT 'x--y' /* c */ ;", [["x--y"]]),
+        ("/* lead */ SELECT 1 -- c", [[1]]),
+    ]:
+        assert query(client, sql=sql).json()["rows"] == want, sql
+
+
+def test_busy_when_two_queries_run(app, client, monkeypatch):
+    start(app)
+    monkeypatch.setattr(query_mod, "SLOT_WAIT_S", 0.05)
+    assert query_mod._SLOTS.acquire(timeout=1) and query_mod._SLOTS.acquire(timeout=1)
+    try:
+        res = query(client, sql="SELECT 1")
+        assert res.status_code == 503
+        assert (res.json()["code"], res.json()["permanent"]) == ("query_busy", False)
+    finally:
+        query_mod._SLOTS.release()
+        query_mod._SLOTS.release()
+    assert query(client, sql="SELECT 1").status_code == 200
+
+
+def test_error_text_with_permission_is_invalid(app, client):
+    start(app)
+    refused(query(client, sql="SELECT CAST('permission denied' AS INT)"), "query_invalid")
