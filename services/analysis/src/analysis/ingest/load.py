@@ -125,8 +125,8 @@ def _begins(short: str, long: str) -> bool:
 
 
 def handovers(catalog: Catalog, ids: Sequence[str], day: date) -> dict[str, dict]:
-    """``{entity id: {"since", "from"}}`` of the assets whose symbol the files showed passing to them: the first file
-    day here and the ids that had it before.
+    """``{entity id: {"since", "from"}}`` of the assets that the files showed taking a symbol another one had: the
+    first file day of the last such symbol, and the ids that had any of them before.
 
     Call it when the bars are fetched and archive the answer with them; the loader only looks at the archived one.
     """
@@ -347,7 +347,7 @@ _FORMS = frozenset(
 
 
 def _words(name: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", name.casefold()) if len(w) > 1} - _FORMS
+    return set(re.findall(r"[a-z0-9]+", name.casefold())) - _FORMS
 
 
 class _ListingStep:
@@ -366,7 +366,7 @@ class _ListingStep:
         self._ids = {s.entity_id for s in states}
         self._holder = {s.symbol: s for s in states if s.symbol}
         self._words: Counter[str] | None = None  # in how many names of the file each word is
-        self._newcomers: list[set[str]] = []
+        self._arrived: list[tuple[str, set[str]]] = []  # each name that is new at its symbol, and its new words
         # As the last file had it.
         self._before = [s for s in states if s.last_day == last and s.symbol]
 
@@ -431,16 +431,27 @@ class _ListingStep:
                     self._absent(state)
 
     def _same_company(self, before: str, row: nasdaq.Listing) -> bool:
-        """Whether a new name on the same symbol can be taken for a rename: it keeps a word of the old one that few
-        names have, and no symbol that is new in this file keeps as many. Anything less may be a takeover of the
-        symbol, which the files do not show in any other way."""
+        """Whether a new name on the same symbol can be taken for a rename: only legal forms differ, or it keeps more
+        than half of the old one's words, one of them in few names of the file. And no other symbol has come to as
+        many of those words in this file. Anything less may be a takeover of the symbol, which the files do not show
+        in any other way."""
         if self._words is None:
-            known = {s.symbol for s in self._before}
+            known = {s.symbol: s.name for s in self._before}
             self._words = Counter(w for r in self._file.rows for w in _words(r.name))
-            self._newcomers = [_words(r.name) for r in self._file.rows if r.symbol not in known]
-        old = {w for w in _words(before) if self._words[w] <= COMMON}
-        kept = len(old & _words(row.name))
-        return kept > 0 and all(len(old & other) < kept for other in self._newcomers)
+            changed = [r for r in self._file.rows if known.get(r.symbol) != r.name]
+            self._arrived = [(r.name, _words(r.name) - _words(known.get(r.symbol, ""))) for r in changed]
+        old, new = _words(before), _words(row.name)
+        if any(name == before for name, _ in self._arrived):
+            return False
+        if old and old == new:
+            return True
+        old = {w for w in old if len(w) > 1}
+        kept = old & new
+        return (
+            2 * len(kept) > len(old)
+            and any(self._words[w] <= COMMON for w in kept)
+            and all(len(old & words) < len(kept) for _, words in self._arrived)
+        )
 
     def _refuse_short(self) -> None:
         """Each file by itself: the smaller one could be all but empty and leave more than half of the sum."""
@@ -570,7 +581,10 @@ def _bars_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) ->
     facts = [
         AttrFact(s.entity_id, "listed", first.isoformat(), first, src_seq=item.seq)
         for s in pack.series
-        if s.entity_id not in listed and (first := s.chart.first_trade_date)
+        if s.entity_id not in listed
+        and (first := s.chart.first_trade_date)
+        # One from before the symbol came to this asset may be the former holder's.
+        and not (s.handover and first.isoformat() <= s.handover["since"])
     ]
     if facts:
         insert_attrs(con, facts, _naive(item.fetched_at))
@@ -578,8 +592,8 @@ def _bars_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) ->
 
 
 def _bars_to_market(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> _Outcome:
-    _stage(con, pack.series)
-    reasons = _disagreements(con)
+    refused = _stage(con, pack.series)
+    reasons = _disagreements(con) | refused
     if reasons:
         for table in ("new_series", "new_bars", "new_actions"):
             con.execute(f"DELETE FROM {table} WHERE entity_id IN (SELECT unnest(?::VARCHAR[]))", [list(reasons)])
@@ -603,8 +617,9 @@ def _bars_to_market(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> 
     return _pack_outcome(pack, [*pack.rejected, *disagreed], rows)
 
 
-def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> None:
+def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> dict[str, str]:
     """The pack as temporary tables, and ``old_bars``: the latest version of the stored bars in each answer's span.
+    Returns the answers that cannot be loaded, ``{entity id: reason}``.
 
     The ``slack`` of a volume or an amount is what the source's own rounding of adjusted values can be worth in raw
     ones: after a 1:100 reverse split an old volume comes in hundreds.
@@ -654,7 +669,7 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> None:
                 "unnest(?::DOUBLE[]), unnest(?::DOUBLE[])",
                 [s.entity_id, days, kinds, ratios, amounts, slacks],
             )
-    _cut_former_holders(con, series)
+    refused = _cut_former_holders(con, series)
     latest = ", ".join(
         f"CASE WHEN r.entity_id IS NULL THEN b.{c} ELSE r.{c} END AS {c}"
         for c in ("open", "high", "low", "close", "volume")
@@ -669,62 +684,88 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> None:
             QUALIFY row_number() OVER (PARTITION BY entity_id, date ORDER BY known_on DESC, src_seq DESC) = 1
         ) r ON r.entity_id = b.entity_id AND r.date = b.date
     """)
+    return refused
 
 
-def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> None:
+def _allowed(column: str) -> str:
+    """How far a value of the answer (``n``) may be from the stored one (``o``) and still be the same: relative, and
+    one step of our rounding."""
+    if column == "volume":
+        return "greatest(0.005 * o.volume, n.slack)"
+    return f"greatest(1e-4 * o.{column}, CASE WHEN o.{column} >= 1 THEN 1.5e-4 ELSE 1.5e-6 END)"
+
+
+def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> dict[str, str]:
     """Take out of an answer what may be another company's: the source may go on giving a symbol's old bars.
 
-    The listings say from which day on the symbol is this asset's. Once it has bars of its own from that day or
-    before, only what is older than those is left out. Until then everything up to that day is, which costs a real bar
-    of the day itself when there is one. The only proof that older bars are its own (an asset that comes from another
-    market has some) is that each former holder has stored bars on three or more of the same days, most of them
-    different.
+    The listings say since when the symbol is this asset's. Bars up to that day are its own only when they continue
+    the ones stored for it: counted back from that day they have the same closes, and on three days (or all there
+    are) the same volumes. Two days in a row with other closes end that, and nothing older than its first stored bar is
+    taken in either. Without that proof everything up to that day is left out, which costs a real bar of the day
+    itself and the history an asset may have from another market.
+
+    Returns ``{entity id: reason}`` of those whose stored bars all end before the change and are not continued.
     """
-    passed = [(s.entity_id, s.handover["since"], former) for s in series if s.handover for former in s.handover["from"]]
+    passed = [(s.entity_id, s.handover["since"]) for s in series if s.handover]
     if not passed:
-        return
-    ids, since, formers = map(list, zip(*passed, strict=True))
+        return {}
+    ids, since = map(list, zip(*passed, strict=True))
     con.execute(
-        """
+        f"""
         CREATE TEMP TABLE cuts AS
         WITH passed AS (
-            SELECT unnest(?::VARCHAR[]) AS entity_id, unnest(?::DATE[]) AS since, unnest(?::VARCHAR[]) AS former_id
+            SELECT unnest(?::VARCHAR[]) AS entity_id, unnest(?::DATE[]) AS since
         ), own AS (
-            SELECT entity_id, min(date) AS first FROM bars
-            WHERE entity_id IN (SELECT entity_id FROM passed) GROUP BY entity_id
-        ), theirs AS (
-            SELECT entity_id, date, close FROM (
-                SELECT entity_id, date, close, date AS known_on, src_seq FROM bars
-                WHERE entity_id IN (SELECT former_id FROM passed)
+            SELECT v.* FROM (
+                SELECT entity_id, date, close, volume, date AS known_on, src_seq FROM bars
                 UNION ALL
-                SELECT entity_id, date, close, known_on, src_seq FROM bar_revisions
-                WHERE entity_id IN (SELECT former_id FROM passed)
-            ) QUALIFY row_number() OVER (PARTITION BY entity_id, date ORDER BY known_on DESC, src_seq DESC) = 1
+                SELECT entity_id, date, close, volume, known_on, src_seq FROM bar_revisions
+            ) v WHERE entity_id IN (SELECT entity_id FROM passed)
+            QUALIFY row_number() OVER (PARTITION BY entity_id, date ORDER BY known_on DESC, src_seq DESC) = 1
         ), compared AS (
-            SELECT p.entity_id, p.since, p.former_id, count(t.date) AS days,
-                count(t.date) FILTER (abs(n.close - t.close) <= 0.001 * t.close) AS same
+            SELECT o.entity_id, o.date, abs(n.close - o.close) > {_allowed("close")} AS other,
+                n.volume > 0 AND o.volume > 0 AND abs(n.volume - o.volume) <= {_allowed("volume")} AS same_volume
+            FROM own o JOIN new_bars n ON n.entity_id = o.entity_id AND n.date = o.date
+            JOIN passed p ON p.entity_id = o.entity_id AND o.date <= p.since
+        ), others AS (
+            SELECT entity_id, max(date) AS last FROM (
+                SELECT * FROM compared
+                QUALIFY other AND lag(other) OVER (PARTITION BY entity_id ORDER BY date)
+            ) GROUP BY entity_id
+        ), judged AS (
+            SELECT p.entity_id, p.since, x.last AS other_until, max(o.date) AS last,
+                min(o.date) FILTER (o.date <= p.since) AS first,
+                count(*) FILTER (o.date <= p.since AND o.volume > 0) AS traded,
+                count(*) FILTER (NOT c.other AND c.same_volume AND (x.last IS NULL OR c.date > x.last)) AS same
             FROM passed p
-            LEFT JOIN new_bars n ON n.entity_id = p.entity_id AND n.date <= p.since
-            LEFT JOIN theirs t ON t.entity_id = p.former_id AND t.date = n.date
+            LEFT JOIN own o ON o.entity_id = p.entity_id
+            LEFT JOIN compared c ON c.entity_id = o.entity_id AND c.date = o.date
+            LEFT JOIN others x ON x.entity_id = p.entity_id
             GROUP BY ALL
         )
-        SELECT c.entity_id,
-            CASE WHEN any_value(o.first) <= c.since THEN any_value(o.first) - 1 ELSE c.since END AS until
-        FROM compared c LEFT JOIN own o ON o.entity_id = c.entity_id
-        GROUP BY c.entity_id, c.since
-        HAVING any_value(o.first) <= c.since OR NOT bool_and(c.days >= 3 AND 2 * c.same < c.days)
+        SELECT entity_id, since, same > 0 AND same >= least(3, traded) AS proven,
+            CASE WHEN proven THEN greatest(first - 1, other_until) ELSE since END AS until,
+            coalesce(last <= since, false) AS waits
+        FROM judged
         """,
-        [ids, since, formers],
+        [ids, since],
     )
     con.execute("DELETE FROM new_bars n USING cuts c WHERE c.entity_id = n.entity_id AND n.date <= c.until")
     con.execute("DELETE FROM new_actions a USING cuts c WHERE c.entity_id = a.entity_id AND a.ex_date <= c.until")
+    # The first trade date may be the other company's too: one from before the change is not taken over.
     con.execute("""
         UPDATE new_series SET first = (SELECT min(date) FROM new_bars b WHERE b.entity_id = new_series.entity_id),
             last = (SELECT max(date) FROM new_bars b WHERE b.entity_id = new_series.entity_id),
-            first_trade_date = CASE WHEN first_trade_date > c.until THEN first_trade_date END
+            first_trade_date = CASE WHEN first_trade_date > c.since THEN first_trade_date ELSE (
+                SELECT arg_max(s.first_trade_date, s.src_seq) FROM series s WHERE s.entity_id = c.entity_id) END
         FROM cuts c WHERE c.entity_id = new_series.entity_id
     """)
+    waiting = con.execute("SELECT entity_id, since FROM cuts WHERE waits AND NOT proven").fetchall()
     con.execute("DROP TABLE temp.cuts")
+    return {
+        id: f"the symbol was another asset's until {since}, and the bars from before do not continue the stored ones"
+        for id, since in waiting
+    }
 
 
 # The latest version of each action of the pack's assets.
@@ -794,15 +835,11 @@ def _disagreements(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
 
 def _write_bars(con: duckdb.DuckDBPyConnection, seq: int) -> int:
     """Days not stored yet, then corrections. A correction changes only the values that differ; a value the source
-    no longer gives is not one. Below the tolerances (relative, and one step of our rounding) it is noise."""
+    no longer gives is not one. Below ``_allowed`` it is noise."""
 
     def differs(column: str) -> str:
-        if column == "volume":
-            allowed = "greatest(0.005 * o.volume, n.slack)"
-        else:
-            step = f"CASE WHEN o.{column} >= 1 THEN 1.5e-4 ELSE 1.5e-6 END"
-            allowed = f"greatest(1e-4 * o.{column}, {step})"
-        return f"(n.{column} IS NOT NULL AND (o.{column} IS NULL OR abs(n.{column} - o.{column}) > {allowed}))"
+        changed = f"abs(n.{column} - o.{column}) > {_allowed(column)}"
+        return f"(n.{column} IS NOT NULL AND (o.{column} IS NULL OR {changed}))"
 
     columns = ("open", "high", "low", "close", "volume")
     values = ", ".join(f"CASE WHEN {differs(c)} THEN n.{c} ELSE o.{c} END" for c in columns)

@@ -17,6 +17,7 @@ import argparse
 import bisect
 import hashlib
 import io
+import itertools
 import math
 import re
 import statistics
@@ -217,7 +218,8 @@ def steps(ours: dict[date, float], theirs: dict[date, float], raw: dict[date, fl
     common = sorted(ours.keys() & theirs.keys())
     ratio = [theirs[d] / ours[d] for d in common]
     found = []
-    for day, kind, value in events:
+    closes = sorted(raw)
+    for day, of_day in itertools.groupby(events, key=lambda e: e[0]):
         at = bisect.bisect_left(common, day)
         before, after = ratio[max(0, at - _AROUND) : at], ratio[at : at + _AROUND]
         if len(before) < _AROUND or len(after) < _AROUND:
@@ -226,8 +228,13 @@ def steps(ours: dict[date, float], theirs: dict[date, float], raw: dict[date, fl
         noise = max(max(x) / min(x) - 1 for x in (before, after))
         if abs(change - 1) <= max(_STEP, 2 * noise):
             continue
-        cut = value / raw[common[at - 1]] if kind == "dividend" else 0.0
-        found.append(Step(day, f"{kind} {value:g}", cut, 1 - (1 - cut) * change))
+        actions = [(kind, value) for _, kind, value in of_day]
+        # As in ``daily_sql``: the dividend is per share of its day, the close before it per share before the split.
+        paid = sum(v for k, v in actions if k == "dividend") * math.prod(v for k, v in actions if k == "split")
+        share = paid / raw[closes[bisect.bisect_left(closes, day) - 1]]
+        cut = share if share < 1 else 0.0
+        what = ", ".join(f"{k} {v:g}" for k, v in sorted(actions, reverse=True))
+        found.append(Step(day, what, cut, 1 - (1 - cut) * change))
     return sorted(found, key=lambda s: (-abs(s.theirs - s.ours), s.day))
 
 
@@ -242,13 +249,16 @@ def explain(ours: dict[date, float], theirs: dict[date, float], own: "_Own") -> 
             [d for d in ours if d in theirs and abs(theirs[d] / ours[d] - 1) > CLOSE_ENOUGH],
         ),
     ):
-        if untraded := sum(d in own.untraded for d in days):
+        if untraded := [d for d in days if d in own.untraded]:
             lines.append(
-                f"{untraded} of {len(days)} {what} have volume 0: our source reports no trading and repeats a price"
+                f"{len(untraded)} of {len(days)} {what} have volume 0 in our source, "
+                f"{sum(own.untraded[d] for d in untraded)} of them with the close of the day before"
             )
     found = steps(ours, theirs, own.raw, own.events)
     if found:
-        lines.append(f"the ratio steps at {len(found)} of our {len(own.events)} dividends and splits. Taken out there:")
+        lines.append(
+            f"the ratio steps at {len(found)} of our {len({e[0] for e in own.events})} ex-dates. Taken out there:"
+        )
         lines += [f"  {s.day} {s.what}: ours {s.ours:.2%}, Stooq {s.theirs:.2%}" for s in found[:_SHOWN]]
     return lines
 
@@ -483,17 +493,18 @@ def _our_closes(con: duckdb.DuckDBPyConnection, entity_id: str, as_of: date) -> 
 
 @dataclass(frozen=True)
 class _Own:
-    """Our side as traded: closes, the days without volume, and the dividends and splits by day."""
+    """Our side as traded: closes, the days with volume 0, and the dividends and splits by day."""
 
     raw: dict[date, float]
-    untraded: set[date]
+    untraded: dict[date, bool]  # whether the close is that of the day before
     events: list[tuple[date, str, float]]
 
 
 def _own(con: duckdb.DuckDBPyConnection, entity_id: str, as_of: date) -> _Own:
     params = {"id": entity_id, "day": as_of}
-    rows = con.execute(f"SELECT date, close, volume FROM {_BARS}", params).fetchall()
+    rows = con.execute(f"SELECT date, close, volume FROM {_BARS} ORDER BY date", params).fetchall()
     events = con.execute(
         f"SELECT ex_date, kind, coalesce(ratio, amount) FROM {_ACTIONS} ORDER BY ex_date, kind", params
     ).fetchall()
-    return _Own({d: c for d, c, _ in rows}, {d for d, _, v in rows if v == 0}, events)
+    untraded = {d: i > 0 and rows[i - 1][1] == c for i, (d, c, v) in enumerate(rows) if v == 0}
+    return _Own({d: c for d, c, _ in rows}, untraded, events)

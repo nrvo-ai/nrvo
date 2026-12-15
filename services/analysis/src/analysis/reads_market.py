@@ -239,8 +239,9 @@ def _first_week_end(year: int) -> date:
 
 def _coverage_by_asset(ctx: ReadCtx, ids: list[str]) -> list[dict]:
     """One row per id with a bar or an attribute by the day: an asset without bars says so, and one that came later
-    is as unknown as any other id. ``formerHolder`` had the same symbol before ``symbolSince``: the two may be one
-    company that the files did not show to be, and bars from before that day may be missing here."""
+    is as unknown as any other id. ``formerHolder`` had a symbol of this asset before ``symbolSince``, and
+    ``nextHolder`` is the first that took one over from it: the two may be one company that the files did not show to
+    be, and bars from before that day may be missing here."""
     visible = visible_attrs_sql(ctx.day, table="cat.entity_attrs")
     mine = _want(ctx, ids)
     rows = _rows(
@@ -254,17 +255,19 @@ def _coverage_by_asset(ctx: ReadCtx, ids: list[str]) -> list[dict]:
         ), source AS (
             SELECT entity_id, first_trade_date FROM mkt.series WHERE {mine}
             QUALIFY row_number() OVER (PARTITION BY entity_id ORDER BY src_seq DESC) = 1
-        )
+        ), handovers AS ({handovers_sql(ctx.day, "cat.entity_attrs")})
         SELECT w.asked AS entity_id, w.entity_id AS live_id, b.first_bar, b.last_bar,
             coalesce(b.sessions, 0) AS sessions,
             (SELECT count(*) FROM days WHERE date BETWEEN b.first_bar AND b.last_bar) - b.sessions AS missing_sessions,
             CASE WHEN source.first_trade_date <= ? THEN source.first_trade_date END AS first_trade_date,
-            coalesce(s.status, 'unknown') AS status, h.since AS symbol_since, h.former_id AS former_holder
+            coalesce(s.status, 'unknown') AS status, h.since AS symbol_since, h.former_id AS former_holder,
+            (SELECT arg_min(n.entity_id, (n.since, n.entity_id)) FROM handovers n
+                WHERE list_contains(n.others, w.entity_id)) AS next_holder
         FROM wanted w
         LEFT JOIN spans b ON b.entity_id = w.entity_id
         LEFT JOIN source ON source.entity_id = w.entity_id
         LEFT JOIN statuses s ON s.entity_id = w.entity_id
-        LEFT JOIN ({handovers_sql(ctx.day, "cat.entity_attrs")}) h ON h.entity_id = w.entity_id
+        LEFT JOIN handovers h ON h.entity_id = w.entity_id
         WHERE b.entity_id IS NOT NULL OR w.entity_id IN (SELECT entity_id FROM ({visible}))
         ORDER BY w.asked
         """,

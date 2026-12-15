@@ -56,8 +56,9 @@ store/   archive.py                       the raw archive: bytes, then a commit 
   work round it. Yahoo's endpoint is unofficial and may go away: it is one adapter behind `bars`.
 - **Identity.** When the files do not prove that two listings are one company, they are two entities (an
   alias can join them later, nothing can split them): a new name on the same symbol is a rename only when it
-  keeps a telling word of the old one. A symbol that passed to another asset brings the old one's bars with it at
-  the source: `handovers` is decided at fetch time, archived, and cuts them. Absence from a file is not a reason for a delisting.
+  keeps most of the old one's words. A symbol that passed to another asset brings the old one's bars with it at the
+  source: `handovers` is decided at fetch time and archived, and only bars that continue the asset's own stored ones
+  are loaded from before. That they differ from the former holder's proves nothing. Absence from a file is not a reason for a delisting.
 - **The market store is written as a copy:** DuckDB will not open a file for writing while this process
   has it attached, so never open a generation for writing. A run keeps `market_seq`; reads stop there.
 - `GET /schema` is built from the DDL (`src/analysis/schema.py`). The Worker commits its answer as

@@ -60,11 +60,12 @@ def visible_attrs_sql(day: date, masked: bool = False, table: str = "entity_attr
 
 
 def handovers_sql(day: date, table: str = "entity_attrs") -> str:
-    """``(entity_id, since, former_id, others, seen)``: the entities whose symbol another one had before, by ``day``.
+    """``(entity_id, since, former_id, others, seen)``: the entities that had, by ``day``, a symbol another one had
+    before. Also after they left it: the source may carry the bars of a symbol over to the next one.
 
-    ``since`` is the first day of the symbol here, ``former_id`` its last earlier holder and ``others`` all of them.
-    ``seen``: the listings files showed the change. Otherwise the symbol was already here in the first file, and when
-    it changed hands is not known. An id merged into this one by an alias is no other holder.
+    ``since`` is the first day of the last such symbol, ``former_id`` its last earlier holder and ``others`` the earlier
+    holders of them all. ``seen``: the listings files showed the change. Otherwise the symbol was already here in the
+    first file, and when it changed hands is not known. An id merged into this one by an alias is no other holder.
     """
     aliases = table.rpartition(".")[0]
     aliases = f"{aliases}.aliases" if aliases else "aliases"
@@ -80,14 +81,14 @@ def handovers_sql(day: date, table: str = "entity_attrs") -> str:
                 PARTITION BY entity_id ORDER BY valid_from, recorded_at, src_seq NULLS FIRST)) AS until
             FROM changes
         )
-        SELECT h.entity_id, h.valid_from AS since, arg_max(f.entity_id, (f.until, f.entity_id)) AS former_id,
+        SELECT h.entity_id, max(h.valid_from) AS since,
+            arg_max(f.entity_id, (h.valid_from, f.until, f.entity_id)) AS former_id,
             list(DISTINCT f.entity_id ORDER BY f.entity_id) AS others,
-            coalesce(h.valid_from > (SELECT min(valid_from) FROM {table} WHERE attr = 'ticker' AND src_seq IS NOT NULL),
-                false) AS seen
+            coalesce(max(h.valid_from) > (
+                SELECT min(valid_from) FROM {table} WHERE attr = 'ticker' AND src_seq IS NOT NULL), false) AS seen
         FROM held h JOIN held f ON f.value = h.value AND f.entity_id <> h.entity_id AND f.until <= h.valid_from
-        WHERE h.value IS NOT NULL AND h.until IS NULL
-            AND NOT EXISTS (SELECT 1 FROM {aliases} a WHERE a.old_id = f.entity_id AND a.new_id = h.entity_id)
-        GROUP BY h.entity_id, h.valid_from
+        WHERE NOT EXISTS (SELECT 1 FROM {aliases} a WHERE a.old_id = f.entity_id AND a.new_id = h.entity_id)
+        GROUP BY h.entity_id
     """
 
 

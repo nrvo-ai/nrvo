@@ -179,6 +179,25 @@ def test_a_symbol_taken_over_by_the_next_file_is_a_new_asset(w, name, others):
     assert w.facts(old)[3:] == [("ticker", None, DAYS[1], next_day(DAYS[1]))]
 
 
+def test_a_name_that_only_gains_common_words_is_the_same(w):
+    crowd = [(f"G{a}{b}", f"Global Partners {a}{b}") for a in "ABCDE" for b in "ABCDE"]
+    old = listings(w, [("GLP", "Global Partners LP"), *crowd])["GLP"]
+    assert listings_from(w, 1, [("GLP", "Global Partners LP Common Units"), *crowd])["GLP"] == old
+
+
+def test_all_securities_of_a_company_are_renamed_at_once(w):
+    old = listings(w, [A, ("AAAW", "Alpha Inc Warrants"), ("AAAU", "Alpha Inc Units")])
+    rows = [("AAA", "Alpha Gold Corp"), ("AAAW", "Alpha Gold Corp Warrants"), ("AAAU", "Alpha Gold Corp Units")]
+    assert listings_from(w, 1, rows) == old
+
+
+@pytest.mark.parametrize("name", ["Alpha Gold Corp", "Alpha Corp"])
+def test_no_rename_when_the_old_name_is_at_another_known_symbol(w, name):
+    old = listings(w, [A, B])
+    ids = listings_from(w, 1, [("AAA", name), ("BBB", "Alpha Inc")])
+    assert old["AAA"] not in ids.values()
+
+
 def test_two_assets_that_trade_symbols_are_not_renamed_into_each_other(w):
     old = listings(w, [A, B])
     ids = listings_from(w, 1, [("AAA", "Beta Inc"), ("BBB", "Alpha Inc")])
@@ -578,13 +597,26 @@ def test_a_late_first_download_after_a_takeover(w, passed_on):
     assert stored(w, beta) == [(d, c) for d, c, _ in NEW[TAKEN + 1 : 39]]
 
 
-def test_bars_that_are_shown_to_be_the_new_holders_own_are_kept(w, passed_on):
-    """It comes from another market and has a history; the former holder's stored bars are other ones."""
+@pytest.mark.parametrize("older", [NEW[:TAKEN], OLD[:12] + NEW[12:TAKEN], [(d, c / 4, v) for d, c, v in OLD[:TAKEN]]])
+def test_bars_that_only_differ_from_the_former_holders_are_no_proof(w, passed_on, older):
+    """They may be its own from another market, a mix, or the former holder's without a split that is gone."""
     alpha, beta = passed_on
     put(w, OLD[TAKEN][0], OLD[:TAKEN], id=alpha)
-    for n in (30, 39):
-        assert put(w, OLD[n][0], NEW[:n], id=beta).status == "loaded"
-    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[:39]]
+    put(w, OLD[39][0], older + NEW[TAKEN:39], id=beta, first="1985-01-02")
+    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[TAKEN + 1 : 39]]
+    assert w.mkt("SELECT first_trade_date FROM series WHERE entity_id = ?", beta) == [(None,)]
+
+
+@pytest.mark.parametrize("before", [0, 28])
+def test_a_later_symbol_does_not_bring_the_former_holders_bars(w, passed_on, before):
+    """The source moves the whole series of a symbol, also what the last company left in it."""
+    alpha, beta = passed_on
+    if before:
+        put(w, OLD[before][0], answer(before - 1, full=True), id=beta)
+    listings_from(w, 8, [("CCC", "Beta Corp")])
+    assert w.ids()["CCC"] == beta
+    assert put(w, OLD[39][0], answer(38, full=True), id=beta, symbol="CCC").status == "loaded"
+    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[TAKEN + 1 : 39]]
 
 
 def test_an_asset_that_moves_to_a_used_symbol_keeps_its_history(w):
@@ -598,24 +630,30 @@ def test_an_asset_that_moves_to_a_used_symbol_keeps_its_history(w):
     assert stored(w, beta) == [(d, c) for d, c, _ in NEW[5:31]]
 
 
+def test_an_asset_that_moves_to_a_used_symbol_waits_for_its_own_bars(w):
+    """While the source still gives the former holder's, at much the same price, they are no corrections of its own.
+    Its first trade date is not taken from them either."""
+    near = [(d, 100.3 + i, 1000) for i, (d, _, _) in enumerate(OLD)]
+    listings(w, [A, B], [B], [B], [B], [B])
+    beta = w.ids()["BBB"]
+    put(w, OLD[TAKEN][0], near[:TAKEN], id=beta, symbol="BBB", first=None)
+    listings_from(w, 5, [("AAA", "Beta Inc")])
+    for n in (TAKEN + 1, 32, 38):
+        result = put(w, OLD[n][0], OLD[:TAKEN] + near[TAKEN:n], id=beta, first="1985-01-02")
+        assert result.status == "failed" and "another asset's until 2026-03-09" in result.error
+    assert "listed" not in {f[0] for f in w.facts(beta)}
+    # The last stored volume is corrected and one close too: the bars are its own all the same.
+    own = [(d, c + (i == 20), v + 500 * (i == TAKEN - 1)) for i, (d, c, v) in enumerate(near)]
+    assert put(w, OLD[39][0], own[:39], id=beta).status == "loaded"
+    assert len(stored(w, beta)) == 39
+    assert w.mkt("SELECT count(*) FROM bar_revisions") == [(2,)]
+
+
 def test_two_ids_with_one_symbol_and_one_history(w):
     """Without a takeover in the files neither is the former holder, and neither loses its bars."""
     put(w, "2026-01-09", WEEK)
     put(w, "2026-01-12", WEEK, id=E2)
     assert len(stored(w, E1)) == len(stored(w, E2)) == 4
-
-
-def test_the_former_holders_corrected_bars_are_the_ones_compared(w, passed_on):
-    """Most of its bars were corrected since, so the first versions would pass for another company's."""
-    alpha, beta = passed_on
-    bars = OLD[:9]
-    put(w, OLD[9][0], bars, id=alpha)
-    for at, corrected in ((10, (1, 2, 3)), (11, (4, 5, 6))):
-        bars = [(d, c * 1.05 if i in corrected else c, v) for i, (d, c, v) in enumerate(bars)]
-        assert put(w, OLD[at][0], bars, id=alpha).status == "loaded"
-    assert w.mkt("SELECT count(*) FROM bar_revisions") == [(6,)]
-    put(w, OLD[30][0], bars + NEW[TAKEN:30], id=beta)
-    assert stored(w, beta)[0][0] == OLD[TAKEN + 1][0]
 
 
 def test_an_action_that_moves_past_the_stored_days_is_not_there_twice(w):

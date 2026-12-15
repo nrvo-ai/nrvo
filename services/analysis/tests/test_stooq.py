@@ -195,11 +195,21 @@ def test_what_the_differences_go_with(check):
         },
     )
     report = out[out.index("Look wrong: 3") :]
-    assert "the ratio steps at 1 of our 1 dividends and splits" in report
+    assert "the ratio steps at 1 of our 1 ex-dates" in report
     assert f"{ex} dividend 10: ours 10.00%, Stooq 0.00%" in report
     assert f"{ex} dividend 10: ours 10.00%, Stooq 20.00%" in report
     missing = sum(v == 0 for _, _, v in untraded[1:])
-    assert f"{missing} of {missing} days only ours have volume 0" in report
+    assert f"{missing} of {missing} days only ours have volume 0 in our source, {missing} of them" in report
+
+
+def test_a_dividend_and_a_split_on_one_day_are_one_step(check):
+    """The dividend is per new share: 10 after a 2:1 split is 10% of a close of 200."""
+    days = [str(date(2026, 9, 7) + timedelta(days=i)) for i in range(99) if (i % 7) < 5]
+    ex = days[40]
+    ours = ([(d, 200.0 if d < ex else 100.0, 1000) for d in days], [(ex, 2, 1)], [(ex, 10.0)])
+    out = check({"BOTH": ours}, {"both.us.txt": member("BOTH.US", [(d, 100.0) for d in days])})
+    assert "the ratio steps at 1 of our 1 ex-dates" in out
+    assert f"{ex} split 2, dividend 10: ours 10.00%, Stooq 0.00%" in out
 
 
 def test_report(check):

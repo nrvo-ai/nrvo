@@ -477,8 +477,13 @@ class IngestManager:
             return _Bars(targets, why)
         if req.all_symbols:
             return _Bars({id: s for s, id in listed.items()}, {})
-        stored = {id for (id,) in self._market_rows("SELECT DISTINCT entity_id FROM bars", [])}
-        return _Bars({id: s for s, id in listed.items() if id in stored}, {})
+        tracked = {id for (id,) in self._market_rows("SELECT DISTINCT entity_id FROM bars", [])}
+        # One may have no bars yet that are surely its own, or be the tracked company itself under a new name.
+        answered = self._catalog.cursor().execute("SELECT entity_id FROM fetch_state WHERE last_ok_at IS NOT NULL")
+        tracked |= {id for (id,) in answered.fetchall()}
+        passed = handovers(self._catalog, list(listed.values()), self._clock().date())
+        tracked |= {id for id, h in passed.items() if not tracked.isdisjoint(h["from"])}
+        return _Bars({id: s for s, id in listed.items() if id in tracked}, {})
 
     def _take_up(self, job: _Job, b: _Bars) -> None:
         """What was done before the restart: the archived answers, and the symbols that gave none."""

@@ -454,6 +454,7 @@ def test_coverage(full):
     fetch = {
         "symbolSince": None,
         "formerHolder": None,
+        "nextHolder": None,
         "lastFetchStatus": None,
         "lastFetchAt": None,
         "lastFetchError": None,
@@ -496,6 +497,8 @@ def test_coverage_shows_a_symbol_that_changed_hands(desk):
 
     assert seen() == ("2026-03-04", old, "2026-03-05", 1)
     assert desk.read("ingest.coverage", {"by": "asset", "ids": [new]}, asOf="2026-03-04") == []
+    (row,) = desk.read("ingest.coverage", {"by": "asset", "ids": [old]})
+    assert (row["symbolSince"], row["formerHolder"], row["nextHolder"]) == (None, None, new)
     desk.catalog.add_alias(old, new)
     desk.run()
     assert seen() == (None, None, "2026-03-05", 0)

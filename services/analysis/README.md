@@ -37,7 +37,7 @@ python -m analysis.ingest start --all                            # every listed 
 python -m analysis.ingest status <ingest id>
 ```
 
-A symbol is tracked once it has bars: every later ingest updates it. A run shows the data that was there when
+A symbol is tracked once the source has answered for it: every later ingest updates it. A run shows the data that was there when
 it started, so start a run after an ingest to see its data.
 
 **The whole market** (`--all`) is about 13,300 symbols at one request a second (`INGEST_INTERVAL_S`): some 4
