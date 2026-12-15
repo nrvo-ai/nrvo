@@ -603,8 +603,9 @@ def test_repeated_closes_before_the_new_holders_first_trade_are_not_its_bars(w, 
     repeated = [(d, OLD[TAKEN][1], 0) for d, _, _ in OLD[TAKEN + 1 : 35]]
     put(w, OLD[35][0], OLD[: TAKEN + 1] + repeated, id=beta)
     assert stored(w, beta) == []
-    put(w, OLD[39][0], OLD[: TAKEN + 1] + repeated + NEW[35:39], id=beta)
-    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[35:39]]
+    for n in (37, 39):  # nor in the next answer
+        assert put(w, OLD[n][0], OLD[: TAKEN + 1] + repeated + NEW[35:n], id=beta).status == "loaded"
+        assert stored(w, beta) == [(d, c) for d, c, _ in NEW[35:n]]
 
 
 def test_a_late_first_download_after_a_takeover(w, passed_on):

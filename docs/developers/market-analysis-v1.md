@@ -74,7 +74,7 @@ IngestRequest { key: string, sources: ["listings"|"drivers"|"bars"] | null (defa
 `symbols` and `allSymbols` say which symbols `bars` covers; they change nothing for the other sources.
 
 - `symbols`: tickers as the listings files spell them (`BRK.B`, `ABR$D`). The full history of each is fetched
-  the first time, and once the source has answered for it, it is tracked: every later ingest keeps it up to date.
+  the first time, and once an answer was loaded, it is tracked: every later ingest keeps it up to date.
   So is an asset that takes the symbol of a tracked one.
 - `allSymbols: true`: the same for every listed symbol. Sent together with `symbols` it is
   `422 invalid_request`.

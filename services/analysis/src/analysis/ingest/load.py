@@ -707,7 +707,7 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
 
     The source may switch a symbol some days late and repeat the old one's last close until the new one trades. So the
     first bars of an asset without any are taken ``SETTLED`` days after the change, from its first day with trading
-    on.
+    on, and nothing older later.
 
     Returns ``{entity id: reason}`` of those that wait for that, or whose stored bars end before the change and are
     not continued.
@@ -739,7 +739,8 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
                 QUALIFY other AND lag(other) OVER (PARTITION BY entity_id ORDER BY date)
             ) GROUP BY entity_id
         ), judged AS (
-            SELECT p.entity_id, p.since, p.known_on, x.last AS other_until, max(o.date) AS last,
+            SELECT p.entity_id, p.since, p.known_on, x.last AS other_until,
+                min(o.date) AS earliest, max(o.date) AS last,
                 min(o.date) FILTER (o.date <= p.since) AS first, max(o.date) FILTER (o.date <= p.since) AS last_before,
                 count(*) FILTER (o.date <= p.since AND o.volume > 0) AS traded,
                 count(*) FILTER (NOT c.other AND c.same_volume AND (x.last IS NULL OR c.date > x.last)) AS same,
@@ -760,7 +761,8 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
         )
         SELECT j.entity_id, since, same > 0 AND same >= least(3, traded) AND x.entity_id IS NULL AS proven,
             CASE WHEN proven THEN greatest(first - 1, other_until)
-                WHEN last IS NULL THEN coalesce(first_trade - 1, DATE 'infinity') ELSE since END AS until,
+                WHEN last IS NULL THEN coalesce(first_trade - 1, DATE 'infinity')
+                WHEN first IS NULL THEN earliest - 1 ELSE since END AS until,
             last <= since AND NOT proven AS not_continued, last IS NULL AND known_on <= since + ? AS too_early,
             last_before
         FROM judged j LEFT JOIN strange x ON x.entity_id = j.entity_id
