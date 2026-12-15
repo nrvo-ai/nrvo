@@ -32,6 +32,15 @@ import {
   wikiRevisions as revisions,
 } from './schema.ts';
 import { indexStudy, linkNorm } from './study.ts';
+import { BACKLINK_LIMIT, EPISODE_REF } from './wikiText.ts';
+
+export {
+  BACKLINK_LIMIT,
+  EPISODE_REF,
+  firstParagraph,
+  hubLineTitle,
+  METADATA_LINE,
+} from './wikiText.ts';
 
 /** The hub line's target, as a Postgres regular expression (newline-sensitive). */
 const HUB_LINE_RE = String.raw`(?n)^\*\*Hub:\*\*\s*\[\[([^][|#\n]+)`;
@@ -40,11 +49,6 @@ const SPACES_RE = String.raw`\s+`;
 export const hubLineSql = sql<
   string | null
 >`btrim(substring(${pages.bodyMd} from ${HUB_LINE_RE}::text))`;
-/** The same hub line in JavaScript. */
-const HUB_LINE = /^\*\*Hub:\*\*\s*\[\[([^[\]|#\n]+)/m;
-/** The title a page's `**Hub:** [[…]]` line names, trimmed; null without one. */
-export const hubLineTitle = (bodyMd: string): string | null =>
-  HUB_LINE.exec(bodyMd)?.[1]?.trim() ?? null;
 /**
  * The normalized title (normTitle) a page's `**Hub:** [[…]]` line names, as SQL: the hub line is a
  * convention of variants with topic hubs (Study). Whitespace runs collapse to one space before
@@ -351,9 +355,6 @@ export function checkShortCitations(bodyMd: string, sessionId: string | null) {
     );
 }
 
-/** `<show code>-<episode>`, e.g. `HH-28`: a session named by its show's code and episode number. */
-export const EPISODE_REF = /^([A-Za-z0-9]{1,16})-([0-9]{1,6})$/;
-
 /**
  * The body with short citations that name a session by show code and episode
  * (`[label](@HH-28:3173-3228)`) rewritten to its session id (`@ses_…:3173-3228`), when exactly one
@@ -452,31 +453,6 @@ export async function unresolvedTargets(
   const byName = await wikiNames(db, layer, false, reader);
   return targets.filter((t) => !byName.has(linkNorm(t)));
 }
-
-/** First paragraph of a body, skipping headings, capped at 400 characters. */
-/**
- * A metadata line, which a summary skips like a heading (#430): it starts with a bold label,
- * e.g. `**Show:** Your Mom's House · **Host:** …` or `- **Date:** 2024-03-01`.
- */
-export const METADATA_LINE = /^\s*(?:[-*+]\s+)?(\*\*|__)[^*_\n]{1,40}?(?::\1|\1\s*:)/;
-
-export function firstParagraph(bodyMd: string): string {
-  for (const block of bodyMd.split(/\n\s*\n/)) {
-    const text = block
-      .split('\n')
-      .filter(
-        (l) => !/^\s*#/.test(l) && !METADATA_LINE.test(l) && !/^\s*(?:-{3,}|\*{3,})\s*$/.test(l),
-      )
-      .join(' ')
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .trim();
-    if (text) return text.length > 400 ? `${text.slice(0, 399)}…` : text;
-  }
-  return '';
-}
-
-/** At most this many backlinks are listed on a page; backlinkCount has the full number. */
-export const BACKLINK_LIMIT = 50;
 
 export async function fullPage(
   ctx: Ctx,
