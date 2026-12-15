@@ -13,6 +13,63 @@ npm run dev -w @nrvo/markets-worker      # cf dev, http://localhost:5186
 npm run db:generate -w @nrvo/markets-worker
 ```
 
+## Run it locally
+
+The analysis service in Docker, seeded with the fixture entities, and the Worker under `cf dev`,
+then the end-to-end check. From the repo root:
+
+1. Secrets, once, without printing them (`.env.market` and `.dev.vars` are git-ignored):
+
+   ```
+   umask 077
+   S=$(openssl rand -hex 32)
+   printf 'ANALYSIS_SECRET=%s\nANALYSIS_MASK_KEY=%s\n' "$S" "$(openssl rand -hex 32)" > .env.market
+   printf 'ANALYSIS_SECRET=%s\n' "$S" > workers/markets/.dev.vars
+   unset S
+   ```
+
+   Under `cf dev` the Worker reads `ANALYSIS_SECRET` from `workers/markets/.dev.vars` (it is
+   declared as a secret only in dev, `cloudflare.config.ts`); it must equal the service's.
+
+2. Seed the catalog with `services/analysis/contract-fixtures/entities.json` (ZIM, WMT, Freight
+   PPI, Meta, BBBY), then start the service on `127.0.0.1:8791`. Seed while the service is
+   stopped (DuckDB lets one process open the catalog), and only once per volume (the fixture ids
+   are fixed):
+
+   ```
+   docker compose -f compose.market.yaml --env-file .env.market run --rm \
+     -v "$PWD/services/analysis/contract-fixtures:/fixtures:ro" \
+     analysis /app/.venv/bin/python -m analysis.seed /fixtures/entities.json
+   docker compose -f compose.market.yaml --env-file .env.market up -d
+   curl http://127.0.0.1:8791/healthz      # {"ok":true}
+   ```
+
+3. The Worker on `http://localhost:5186`, with the dev sign-in and open sign-up (text bindings,
+   read from the environment):
+
+   ```
+   DEV_LOGIN=1 MARKETS_REQUIRE_APPROVAL=0 ANALYSIS_URL=http://127.0.0.1:8791 \
+     npm run dev -w @nrvo/markets-worker
+   ```
+
+4. The end-to-end check (`scripts/e2e.ts`; `-- --url <worker> --analysis <service>` to point it
+   elsewhere):
+
+   ```
+   npm run e2e -w @nrvo/markets-worker
+   ```
+
+   It signs in a fresh account with the dev sign-in and drives the Worker's HTTP RPC
+   (`/api/rpc/<op>`): `desks.list`, two exposures and a label with two members on the fixture
+   entities, `runs.start full`, `runs.get` until the service's run is `done` (60 s at most),
+   `market.read run.orphans` empty, the label undone (its memberships, then its creation), and
+   `runs.start authored`, built on that full run with a higher `snapshotSeq`. It prints one
+   `ok`/`FAIL` line per check and exits 1 on any failure. Each run leaves one account and desk
+   behind.
+
+5. Tear down: stop `cf dev`, then `docker compose -f compose.market.yaml --env-file .env.market
+   down -v` (the volume holds the catalog and runs).
+
 ## Settings
 
 Text bindings, read from the build's environment: `MARKETS_PUBLIC_URL` (required in production),

@@ -9,7 +9,8 @@
     "deploy": "ocd cf --system deploy --prebuilt --mode production",
     "db:generate": "MARKETS_DB=account drizzle-kit generate && MARKETS_DB=desk drizzle-kit generate",
     "typecheck": "cf workers types --mode production && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "node scripts/e2e.ts"
   },
   "dependencies": {
     "@nrvo/host": "*",

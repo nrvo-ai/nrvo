@@ -31,6 +31,7 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
   snapshot.ts     authored snapshots as of a change sequence, rebuilt from the change log
   test/           helpers (sign-up, call through the router, a fake service over the fixtures)
 drizzle/        account/ and desk/: one migration set per kind of object
+scripts/e2e.ts  the end-to-end check against the real service (npm run e2e; README, Run it locally)
 ```
 
 ## Rules
@@ -81,5 +82,9 @@ service): `src/test/setup.ts` resets the analysis client; tests stub it with
 desk's `outbox.next_at` to 0 and `runDurableObjectAlarm` (`src/runs.test.ts`); the cron by
 calling the default export's `scheduled` with `createScheduledController`. Also `npm run typecheck -w
 @nrvo/markets-worker` and `npm run lint` from the root.
+
+End to end, against the real service and `cf dev` (not in CI): `npm run e2e -w
+@nrvo/markets-worker`, set up as `README.md` (Run it locally) says. It only speaks HTTP RPC to the
+Worker; it never imports Worker code.
 
 Run and deploy: `README.md`. Design notes: `ARCHITECTURE.md`.
