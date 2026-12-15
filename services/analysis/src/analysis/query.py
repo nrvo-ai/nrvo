@@ -1,9 +1,10 @@
 """Guarded ad-hoc SQL over one run: ``POST /query``.
 
 The statement runs on a fresh in-memory connection with the run (``run``) and its frozen catalog (``cat``)
-attached READ_ONLY (see ``reads.open_run_view``). Layers, outermost first: the statement must parse as exactly
-one SELECT; external access, extension auto-install and auto-load are off; the configuration is locked before
-the user's SQL runs; a timer interrupts the query at ``timeoutMs``; at most ``limit`` rows and 256 KiB come back.
+attached READ_ONLY, and with views of the market data the run sees (``mkt``; see ``reads.open_run_view``). Layers,
+outermost first: the statement must parse as exactly one SELECT; external access, extension auto-install and
+auto-load are off; the configuration is locked before the user's SQL runs; a timer interrupts the query at
+``timeoutMs``; at most ``limit`` rows and 256 KiB come back.
 """
 
 import threading
@@ -14,6 +15,7 @@ from .config import Settings
 from .contract import QueryRequest, QueryResult
 from .reads import MAX_BYTES, ReadError, cap, json_safe, open_run_view
 from .runs import RunManager
+from .store.market import ATTACHED
 
 # Order matters: locked last, after which none of them can be changed.
 _GUARDS = (
@@ -47,6 +49,8 @@ def _check(con: duckdb.DuckDBPyConnection, sql: str) -> str:
         raise ReadError("query_refused", "One statement only.")
     if statements[0].type != duckdb.StatementType.SELECT:
         raise ReadError("query_refused", "Read-only SELECT only.")
+    if ATTACHED in sql.lower():  # it holds rows of later ingests than the run's
+        raise ReadError("query_refused", f"{ATTACHED} is not part of the run: read the market data through mkt.*.")
     return _trimmed(sql)
 
 
@@ -85,7 +89,7 @@ def execute_query(settings: Settings, runs: RunManager, req: QueryRequest) -> Qu
     if not _SLOTS.acquire(timeout=SLOT_WAIT_S):
         raise ReadError("query_busy", "Too many queries are running; retry shortly.", permanent=False, status=503)
     try:
-        with open_run_view(settings, runs, req.owner, req.run_id) as (run, con):
+        with open_run_view(settings, runs, req.owner, req.run_id) as (run, con, _):
             for guard in _GUARDS:
                 con.execute(guard)
             sql = _check(con, req.sql)

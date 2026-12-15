@@ -10,7 +10,8 @@
 // full → runs.get until the service run is done (owned by the desk) → market.read run.orphans is
 // empty and names the run's snapshotAt → undo the label
 // (its memberships, then its creation) → runs.start authored, built on the full run, with a higher
-// snapshotSeq. Prints ok/FAIL lines; exits 0 when every check passes, else 1.
+// snapshotSeq. With market data for WMT on the service (README) it also checks the market reads as of a
+// past day; without, it prints a skip line. Prints ok/FAIL lines; exits 0 when every check passes, else 1.
 
 const arg = (name: string, fallback: string) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -204,6 +205,74 @@ check(
     orphans.snapshotAt === fullDone.service?.snapshotAt,
   orphans,
 );
+
+// ── market data, when the service has any for WMT ──
+{
+  type Row = Record<string, string | number | null>;
+  const read = async (name: string, params: unknown, asOf?: string) =>
+    rpc<{ rows: Row[] }>('market.read', {
+      deskId,
+      name,
+      params,
+      asOf,
+      limit: 500,
+      runId: fullDone.run.serviceRunId,
+    });
+  const rows = async (name: string, params: unknown, asOf?: string) => {
+    const a = await read(name, params, asOf);
+    if (!a.ok) check(`market.read ${name}`, false, a.error);
+    return a.ok ? a.data.rows : [];
+  };
+  // Walmart split 3 for 1 on 2024-02-26.
+  const D = '2024-02-23';
+  const around = { ids: [WMT], from: D, to: D };
+  const probe = await read('bars.series', { ...around, adjust: 'none' });
+  if (!probe.ok || probe.data.rows.length === 0) {
+    console.log('skip market reads: the service has no bars of WMT (services/analysis/README.md)');
+  } else {
+    const raw = Number(probe.data.rows[0]!.close);
+    const before = Number((await rows('bars.series', around, D))[0]?.close);
+    const after = Number((await rows('bars.series', around))[0]?.close);
+    check(
+      'bars.series: a split adjusts earlier prices only from its ex-date on',
+      Math.abs(before / raw - 1) < 1e-6 && Math.abs((after * 3) / raw - 1) < 1e-6,
+      { raw, before, after },
+    );
+    for (const interval of ['1d', '1w', '1mo']) {
+      const got = await rows('bars.series', { ids: [WMT], interval, last: 5 }, D);
+      check(
+        `bars.series ${interval} as of ${D} returns nothing later`,
+        got.length === 5 && got.every((r) => String(r.through ?? r.date) <= D),
+        got,
+      );
+    }
+    const actions = await rows('actions.list', { ids: [WMT] }, D);
+    check(
+      `actions.list as of ${D} has dividends and not the later split`,
+      actions.length > 0 && actions.every((r) => String(r.exDate) <= D),
+      actions.at(-1),
+    );
+    check(
+      'ingest.coverage by year marks the early years as survivors only',
+      (await rows('ingest.coverage', { by: 'year' }))[0]?.survivorsOnly,
+    );
+    check('ingest.status lists the ingests', (await rows('ingest.status', {})).length > 0);
+    const found = await rpc<{ id: string; ticker: string | null; name: string }[]>(
+      'market.entities',
+      { deskId, q: 'Supply Chain Pressure' },
+    );
+    const gscpi = found.ok ? found.data[0]?.id : undefined;
+    if (check('market.entities finds GSCPI', gscpi, found)) {
+      const now = await rows('drivers.series', { ids: [gscpi] });
+      const then = await rows('drivers.series', { ids: [gscpi] }, D);
+      check(
+        'drivers.series has GSCPI now, and nothing from before its first download',
+        now.length > 300 && then.length === 0,
+        { now: now.length, then: then.length },
+      );
+    }
+  }
+}
 
 // ── undo the label: its memberships first (a label with members cannot be un-created) ──
 {

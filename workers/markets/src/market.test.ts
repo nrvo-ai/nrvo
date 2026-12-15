@@ -84,6 +84,28 @@ describe('market reads', () => {
     ).toBe('bad_request');
   });
 
+  it('market.read answers an outsider not_found for every market read', async () => {
+    const spies = stubService();
+    const owner = await signUp('mia@markets.test', 'mcp');
+    const stranger = await signUp('ned@markets.test', 'mcp');
+    const deskId = await personalDesk(owner);
+    const names = {
+      'bars.series': { ids: [ZIM] },
+      'actions.list': { ids: [ZIM] },
+      'drivers.series': { ids: [ZIM] },
+      'ingest.coverage': {},
+      'ingest.status': {},
+    };
+    for (const [name, params] of Object.entries(names))
+      expect(
+        await codeOf(call(stranger, 'market.read', { deskId, name, params }, 'mcp')),
+        name,
+      ).toBe('not_found');
+    expect(spies.read).not.toHaveBeenCalled();
+    await call(owner, 'market.read', { deskId, name: 'ingest.status' }, 'mcp');
+    expect(spies.read).toHaveBeenCalledOnce();
+  });
+
   it('market.query refuses for a non-member with not_found', async () => {
     const spies = stubService();
     const owner = await signUp('owen@markets.test', 'mcp');

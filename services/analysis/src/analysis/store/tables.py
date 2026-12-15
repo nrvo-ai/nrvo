@@ -87,6 +87,13 @@ RUN_INFO_DDL = (
 SNAPSHOT_DDL = "CREATE TABLE snapshot (snapshot JSON)"
 
 
+def market_seq_of(con: duckdb.DuckDBPyConnection, run_info: str = "run_info") -> int | None:
+    """``market_seq`` of a run file's ``run_info``; None also when the run is from before the column."""
+    info = con.execute(f"SELECT * FROM {run_info}")
+    columns = [c[0] for c in info.description]
+    return dict(zip(columns, info.fetchone(), strict=True)).get("market_seq")
+
+
 def run_file(data_dir: str | Path, run_id: str) -> Path:
     """``<data_dir>/runs/<run_id>.duckdb``; creates the ``runs`` directory."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):

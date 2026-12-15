@@ -34,8 +34,7 @@ then the end-to-end check. From the repo root:
 2. Seed the catalog with `services/analysis/contract-fixtures/entities.json` (ZIM, WMT, Freight
    PPI, Meta, BBBY), then start the service on `127.0.0.1:8791`. Seed while the service is
    stopped (DuckDB lets one process open the catalog), and only once per volume (the fixture ids
-   are fixed). A catalog made before runs had owners (desks) is refused at start: take the volume
-   down (`down -v`) and seed again:
+   are fixed). The service upgrades an older catalog when it starts and keeps its data:
 
    ```
    docker compose -f compose.market.yaml --env-file .env.market run --rm \
@@ -64,7 +63,9 @@ then the end-to-end check. From the repo root:
    (`/api/rpc/<op>`): `desks.list`, two exposures and a label with two members on the fixture
    entities, `runs.start full`, `runs.get` until the service's run is `done` (60 s at most) and
    owned by the desk, `market.read run.orphans` empty and naming the run's `snapshotAt`, the label undone (its memberships, then its creation), and
-   `runs.start authored`, built on that full run with a higher `snapshotSeq`. It prints one
+   `runs.start authored`, built on that full run with a higher `snapshotSeq`. When the service has
+   market data for WMT it also reads its bars (daily and monthly, as traded and adjusted), its
+   dividends, GSCPI and the coverage; otherwise it says that it skipped them. It prints one
    `ok`/`FAIL` line per check and exits 1 on any failure. Each run leaves one account and desk
    behind.
 

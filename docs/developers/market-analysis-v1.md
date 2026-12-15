@@ -223,7 +223,9 @@ ReadResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: strin
   - `run.orphans`: rows `{source, id, entityId}`, the run's orphans.
   - `entity.attrs`: `params.ids` (`[string]`, required); rows `{entityId, attr, value,
     knownAt, knownBasis}`, the attributes valid on `asOf` and known by then, as under Known time (`ticker`, `name`, `sic`, `exchange`, `listed`, `delisted`, `delist_reason`).
-    `knownAt` is an ISO time, null exactly when `knownBasis` is `backfilled`. Unknown ids give no rows.
+    `knownAt` is an ISO time, null when `knownBasis` is `backfilled`, and in every row of a masked read: the exact
+    time of a publication can identify the entity. Unknown ids give no rows.
+- **Market reads:** see Market reads below.
 - **Caps:** at most `limit` rows and 256 KiB of compact JSON; rows are cut from the end and
   `truncated` is `true`. A `limit` above 2000 or below 1 is `422 invalid_request`. Rows are JSON-safe
   (dates are `YYYY-MM-DD` strings).
@@ -236,10 +238,80 @@ ReadResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: strin
   Request `params` still carry **real** ids (they are matched before masking), so a replaying caller
   sends real ids and receives masked ones. `/query` is never available with `mask`.
   **Masked reads fail closed on hindsight:** a request with `mask` and no `asOf`, or whose run's
-  `snapshotAt` falls on a day after `asOf`, is refused with `422 hindsight` (`permanent: true`).
+  `snapshotAt` falls on a day after `asOf`, is refused with `422 hindsight` (`permanent: true`). So is any masked
+  `ingest.coverage` or `ingest.status`: they describe the service as it is today.
 - **Errors:** `422 unknown_read` (permanent; the message lists the known names), `422 unknown_run`,
-  `422 no_run` (not permanent), `422 hindsight` (permanent), `422 invalid_request` (bad body, or `params` that do not fit the read),
-  `503 read_failed` (`permanent: false`; the run's files exist but could not be opened).
+  `422 no_run` (not permanent), `422 no_market_data` (not permanent; a market read of a run made without market
+  data: start a new full run), `422 hindsight` (permanent), `422 invalid_request` (bad body, or `params` that do not fit the read),
+  `503 read_failed` (`permanent: false`; the run's files exist but could not be opened, or the market store is being
+  rebuilt and does not yet hold what the run read).
+
+### Market reads
+
+Reads of prices, splits and dividends, economic drivers, and of what the service has collected.
+
+**Which data.** A run records how far the market data went when it executed (`run.run_info.market_seq`; an authored
+run takes its base's). Its reads never look past that, so a run gives the same answers however much is ingested
+later, and after a rebuild of the store. To see newer data, start a new full run. A run from before there was market
+data answers `422 no_market_data` (`permanent: false`).
+
+**What was known by `asOf` D** (the end of UTC day D; today when absent), the same for every read:
+
+- a bar is public on its own date, a split or dividend on its ex-date, whenever the service downloaded it;
+- a correction (another price or amount, an action that was taken back) is known on the day the service downloaded
+  it: before that the earlier version is returned;
+- a driver is returned as one whole release (a **vintage**), the latest downloaded by D. Before the first
+  download there are no rows: the index is revised, and what was published then is not known;
+- prices are adjusted only for splits and dividends with an ex-date on or before D.
+
+**Ids.** `ids` are entity ids, 1 to 20. One that was merged into another is read as the live one, as the catalog
+frozen in the run knows it, and its rows carry the id **asked for**. Unknown ids give no rows.
+
+Rows are ordered by `entityId` and then by date, ascending. Days are `YYYY-MM-DD`; `from` and `to` are optional and
+both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`): ask for fewer ids, or go on with
+`from` set to the day after the last one returned for an id. Unknown params are `422 invalid_request`.
+
+- **`bars.series`**: `params { ids, interval: "1d"|"1w"|"1mo" (default "1d"), adjust: "none"|"split"|"full" (default
+  "split"), from, to, last: 1..2000 }`; rows `{entityId, date, open, high, low, close, volume}`, for `1w` and `1mo`
+  also `{through, sessions, complete}`. Prices are USD per share, `volume` is in shares; `open`, `high`, `low` and
+  `volume` can be null.
+  - `last` keeps the newest n rows of each id, after `from` and `to`.
+  - `adjust`: `none` is as traded; `split` divides prices and multiplies volumes by the later splits, up to D;
+    `full` also takes the later dividends out of the prices, so a change between two days is the total return.
+    Adjusted prices therefore depend on D: never mix rows of two `asOf` days.
+  - `1w` and `1mo` are made from the adjusted daily bars: `date` is the period's first day (a Monday, or the 1st),
+    `through` its last session so far, `sessions` their number. `from` and `to` compare with that `date`, so a
+    period is never cut in two. `complete` is true once no more sessions can come: the period's last weekday is
+    neither after D nor after the last session known by D of any asset. A period that ends on a holiday is
+    therefore complete only once a later session is there.
+- **`actions.list`**: `params { ids, kinds: ["split"|"dividend"] (default both), from, to }` (by ex-date); rows
+  `{entityId, exDate, kind, ratio, amount, knownOn}`. `ratio` (splits) is new shares per old one; `amount`
+  (dividends) is USD per share as paid, not adjusted for later splits; the other one is null. `knownOn` is the
+  ex-date, or the download day of a corrected version.
+- **`drivers.series`**: `params { ids, from, to }`; rows `{entityId, date, value, vintage, knownBasis}`. `vintage` is the
+  day the release was downloaded. The one driver today is the NY Fed Global Supply Chain Pressure Index (GSCPI):
+  monthly, dated on the month's last day, in standard deviations from its average.
+- **`ingest.coverage`**: `params { by: "summary"|"year"|"asset" (default "summary"), ids (with "asset", and only then) }`.
+  It says counts, never a share alone. Never masked (`hindsight`).
+  - `summary`: one row `{assets, listed, delisted, unknown, listedInFiles, bars, firstBar, lastBar, listingsSince,
+    note}`. `assets` have bars, and `listed`, `delisted` and `unknown` divide them; `listedInFiles` counts the assets
+    the listings files show as listed, with or without bars here. `listingsSince` is the day of the first listings
+    file (null: none by D), and `note` says in words what that means: companies delisted before it have no price
+    history here.
+  - `year`: one row per calendar year with bars `{year, assets, delisted, survivorsOnly}`: assets with bars in that
+    year, and how many of those are known by D to be delisted. `survivorsOnly` is true for every year before that of
+    the first listings file, and for that year too when the file came after its first trading week.
+  - `asset`: one row per id `{entityId, firstBar, lastBar, sessions, missingSessions, firstTradeDate, status,
+    lastFetchStatus, lastFetchAt, lastFetchError}`. `missingSessions` counts the days between the first and the last
+    bar on which some asset in the store traded and this one has no bar: with few assets in the store it can miss
+    gaps. `firstTradeDate` is the source's, as the run has it (null when after D). `status` is `listed`, `delisted`, or
+    `unknown` (no listings file has shown it, or its symbol has passed to another asset). An asset without bars has
+    `sessions` 0; one of which nothing was known by D has no row. The last fetch (`ok` or `failed`) is **live**, not
+    the run's: only the last attempt is kept, so it is null when that was after D.
+- **`ingest.status`**: `params { last: 1..100 (default 5) }`, the newest ingests first, one row per ingest and source:
+  `{ingestId, key, status, requestedAt, startedAt, finishedAt, source, sourceStatus, sourceStartedAt,
+  sourceFinishedAt, message, requested, fetched, failed, rows}`, as under Ingests. It is the service's **live** state,
+  whatever the run and `asOf`, and needs no market data. Never masked (`hindsight`).
 
 ### GET /entities
 
@@ -281,7 +353,8 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
 
 - **Which run:** as for `/read` (`runId` of `owner`, else the owner's latest `done` run; `unknown_run`,
   `no_run`). `runId`, `baseRunId`, `snapshotSeq` and `snapshotAt` name the run the SQL saw.
-- **Tables:** the SQL runs on a fresh in-memory connection with two sealed files attached read-only.
+- **Tables:** the SQL runs on a fresh in-memory connection with the run's two sealed files attached read-only, and
+  with views of the market data (`mkt.*`, below).
   `run.*` is the run file: its computed tables, `run.run_info` (`run_id`, `scope`, `base_run_id`,
   `snapshot_seq`, `snapshot_at`: the snapshot's `at` as a UTC `TIMESTAMP`, `market_seq`: the last raw archive item
   in the market data the run is built on, an authored run's being its base's; null when there was none) and `run.snapshot` (one JSON column holding the authored snapshot the run
@@ -291,10 +364,28 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
   (a UTC `TIMESTAMP`), `known_basis`, `recorded_at` (when the row was written) and `src_seq` (the raw archive item
   it came from, null for a seed): SQL that wants a day's answer applies the rules of Known time. A run frozen
   before those columns existed shows them too.
+- **Market tables:** `mkt.*` are views of the market data up to the run's `market_seq`, all empty for a run without
+  market data. Prices and amounts are as traded, not adjusted.
+  - `mkt.bars`: one row per entity and date, the latest version, with the day it became known (`known_on`: the
+    bar's date, or the download day of a correction).
+  - `mkt.bar_revisions`: for each bar that was ever corrected, every version, the first included, with `known_on`.
+  - `mkt.corporate_actions`: every version of each split and dividend; a `voided` one says there was no such action.
+  - `mkt.driver_values`: every vintage, whole; the rows of one `src_seq` are one release.
+  - `mkt.series`: what the source says about an asset's series; the row with the greatest `src_seq` holds.
+
+  `asOf` is not applied here either. For what was known by day D (what the market reads do):
+  - bars: `SELECT * FROM (SELECT * FROM mkt.bars UNION ALL SELECT * FROM mkt.bar_revisions) WHERE known_on <= D
+    QUALIFY row_number() OVER (PARTITION BY entity_id, date ORDER BY known_on DESC, src_seq DESC) = 1` (name the
+    entities, or it sorts every bar);
+  - actions: the same over `mkt.corporate_actions` by `entity_id, ex_date, kind`, then drop the `voided` ones;
+  - drivers: of the rows with `known_on <= D`, those of the entity's `src_seq` with the latest `known_on`, then
+    `src_seq`.
+
+  SQL that names the attached file behind these views (`mkt_file`) is `query_refused`: it can hold later data.
 - **Guards:**
   - exactly one statement, and it must be a `SELECT` (so no `INSERT`, `CREATE`, `SET`, `ATTACH`,
     `INSTALL`, `LOAD`, `PRAGMA`, `COPY` or `EXPORT`);
-  - defence in depth: both files are attached `READ_ONLY`; `threads = 2`, `memory_limit = '1GB'`,
+  - defence in depth: the files are attached `READ_ONLY`; `threads = 2`, `memory_limit = '1GB'`,
     external access (files, URLs, `read_csv` and friends) and extension auto-install/auto-load are off,
     and the configuration is locked before the SQL runs;
   - a timer interrupts the query at `timeoutMs` (DuckDB checks between vectors, so one value built in a
@@ -319,7 +410,7 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
 Empty body, signed (path `/schema`). Answers `200`:
 
 ```
-{ tables: [ { name: string, schema: 'run'|'cat', kind: 'causal'|'windowed'|'metadata'|'catalog',
+{ tables: [ { name: string, schema: 'run'|'cat'|'mkt', kind: 'causal'|'windowed'|'metadata'|'catalog'|'market',
               columns: [ { name: string, type: string } ] } ] }
 ```
 
@@ -331,7 +422,8 @@ column order:
   columns followed by `run_id`, `data_through` (and `pit_date` when windowed);
 - `run.run_info` and `run.snapshot`, `kind` `metadata`;
 - `cat.entities`, `cat.entity_attrs` and `cat.aliases`, `kind` `catalog` (the frozen catalog; the live
-  catalog's bookkeeping, such as `runs`, is not visible).
+  catalog's bookkeeping, such as `runs`, is not visible);
+- `mkt.bars`, `mkt.bar_revisions`, `mkt.corporate_actions`, `mkt.driver_values` and `mkt.series`, `kind` `market`.
 
 The Worker commits this answer as `workers/markets/src/analysis/schema.json` for `market.query`'s
 description (ops are static; the service is not called at build time). A service test fails when the
@@ -346,10 +438,10 @@ file differs; regenerate it from `services/analysis` with
 the status. A caller retries an error with `permanent: false`, and a 5xx without an error body; it
 never retries one with `permanent: true`.
 
-| Status | Meaning                                                                                                                                                                                                                 |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 401    | `bad_signature`: headers missing, malformed, outside the window, or not matching                                                                                                                                        |
-| 404    | `unknown_run` on `GET /runs/{runId}`, `unknown_ingest` on `GET /ingests/{ingestId}` (`permanent: true`)                                                                                                                 |
-| 422    | a refusal: `invalid_request`, `unknown_read`, `unknown_run`, `unknown_ingest`, `hindsight`, `query_refused`, `query_invalid`, `query_not_in_replay` (`permanent: true`); `no_run`, `query_timeout` (`permanent: false`) |
-| 500    | `mask_leak` (`permanent: true`: a masked read that would return a real entity id)                                                                                                                                       |
-| 503    | `read_failed`, `query_busy`: a transient failure (`permanent: false`), retry later                                                                                                                                      |
+| Status | Meaning                                                                                                                                                                                                                                   |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 401    | `bad_signature`: headers missing, malformed, outside the window, or not matching                                                                                                                                                          |
+| 404    | `unknown_run` on `GET /runs/{runId}`, `unknown_ingest` on `GET /ingests/{ingestId}` (`permanent: true`)                                                                                                                                   |
+| 422    | a refusal: `invalid_request`, `unknown_read`, `unknown_run`, `unknown_ingest`, `hindsight`, `query_refused`, `query_invalid`, `query_not_in_replay` (`permanent: true`); `no_run`, `no_market_data`, `query_timeout` (`permanent: false`) |
+| 500    | `mask_leak` (`permanent: true`: a masked read that would return a real entity id)                                                                                                                                                         |
+| 503    | `read_failed`, `query_busy`: a transient failure (`permanent: false`), retry later                                                                                                                                                        |

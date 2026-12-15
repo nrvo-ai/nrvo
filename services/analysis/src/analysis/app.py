@@ -11,6 +11,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from . import reads_market  # noqa: F401  (registers the market reads)
 from .config import Settings
 from .contract import Day, EntityHit, Ingest, IngestRequest, QueryRequest, ReadRequest, Run, RunRequest
 from .ingest.fetch import SourceRefused
@@ -122,7 +123,7 @@ def create_app(
     @app.post("/read")
     def read(req: ReadRequest):
         try:
-            result = execute_read(settings, runs, req)
+            result = execute_read(settings, runs, catalog, req)
         except ReadError as e:
             return error_response(e.status, e.code, str(e), e.permanent)
         return JSONResponse(result.model_dump(mode="json", by_alias=True))

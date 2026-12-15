@@ -190,10 +190,10 @@ export const EntityHit = z.strictObject({
 });
 
 export const SchemaTable = z.strictObject({
-  /** Qualified as a query writes it: `run.<table>` or `cat.<table>`. */
+  /** Qualified as a query writes it: `run.<table>`, `cat.<table>` or `mkt.<table>`. */
   name: z.string(),
-  schema: z.enum(['run', 'cat']),
-  kind: z.enum(['causal', 'windowed', 'metadata', 'catalog']),
+  schema: z.enum(['run', 'cat', 'mkt']),
+  kind: z.enum(['causal', 'windowed', 'metadata', 'catalog', 'market']),
   columns: z.array(z.strictObject({ name: z.string(), type: z.string() })),
 });
 

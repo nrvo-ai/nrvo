@@ -452,7 +452,7 @@ def test_no_as_of_day_sees_a_fact_known_later(app, client, tmp_path):
             body = {"name": "entity.attrs", "params": {"ids": [LATE, GONE]}, "asOf": day.isoformat(), "mask": mask}
             rows = read(client, **body).json()["rows"]
             expected = [
-                (a, v, known.isoformat(timespec="milliseconds") + "Z" if known else None, basis)
+                (a, v, known.isoformat(timespec="milliseconds") + "Z" if known and mask is None else None, basis)
                 for _, a, v, known, basis in answers(told if mask is None else scored, day, masked=mask is not None)[
                     0 if mask is None else slice(None)
                 ]
@@ -462,7 +462,8 @@ def test_no_as_of_day_sees_a_fact_known_later(app, client, tmp_path):
                 expected, key=lambda r: r[:2]
             ), (day, mask)
             for r in rows:
-                assert (r["knownAt"] is None) == (r["knownBasis"] == "backfilled")
+                # A masked row never says when: the exact time of a publication can identify the entity.
+                assert (r["knownAt"] is None) == (mask is not None or r["knownBasis"] == "backfilled")
                 assert r["knownAt"] is None or r["knownAt"][:10] <= day.isoformat()
                 assert mask is None or r["knownBasis"] != "backfilled"
                 seen.add((mask, r["attr"], r["value"], r["knownBasis"]))
@@ -545,7 +546,7 @@ def test_a_foundation_run_reads_with_the_same_classification(app, client):
     assert attrs("2022-01-04") == [names[0], ("sic", "1000", None, "backfilled"), names[1]]
     assert attrs("2022-01-05") == [names[0], observed, names[1]]
     assert attrs("2022-01-04", mask="w1") == []
-    assert attrs("2022-01-05", mask="w1") == [observed]
+    assert attrs("2022-01-05", mask="w1") == [("sic", "2000", None, "observed")]
 
     # Ad-hoc SQL sees the same columns.
     sql = "SELECT a.value, a.known_basis FROM cat.entity_attrs a JOIN cat.entities e ON e.id = a.entity_id ORDER BY ALL"

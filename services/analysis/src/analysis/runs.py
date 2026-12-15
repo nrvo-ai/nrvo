@@ -34,6 +34,7 @@ from .store.tables import (
     SNAPSHOT_DDL,
     cat_file,
     create_tables,
+    market_seq_of,
     run_file,
     seal_run_file,
 )
@@ -312,9 +313,7 @@ class RunManager:
             return current.seq if current else None
         con = duckdb.connect(str(run_file(self._settings.data_dir, base)), read_only=True)
         try:
-            info = con.execute("SELECT * FROM run_info")
-            columns = [c[0] for c in info.description]
-            return dict(zip(columns, info.fetchone(), strict=True)).get("market_seq")
+            return market_seq_of(con)
         finally:
             con.close()
 

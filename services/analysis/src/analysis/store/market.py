@@ -7,7 +7,8 @@ and on disk. A crash leaves at worst a build file, which the next writer removes
 the newest two generations stay, so a reader that has just looked one up can still open it.
 
 All tables are append-only and every row names the archive item it came from (``src_seq``): a reader that keeps to
-``src_seq <= n`` gets the same rows from every later generation.
+``src_seq <= n`` gets the same rows from every later generation. The SQL at the end of this file does that, and says
+what was known by a day; every reader goes through it.
 """
 
 import contextlib
@@ -17,6 +18,7 @@ import shutil
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -78,9 +80,10 @@ class MarketStore:
 
     def _generations(self) -> list[Generation]:
         """Oldest first."""
-        if not self.directory.is_dir():
+        try:
+            found = [(m, p) for p in self.directory.iterdir() if (m := _GENERATION.fullmatch(p.name))]
+        except FileNotFoundError:  # none yet, or a rebuild has just removed them
             return []
-        found = [(m, p) for p in self.directory.iterdir() if (m := _GENERATION.fullmatch(p.name))]
         return sorted((Generation(p, int(m[1])) for m, p in found), key=lambda g: g.seq)
 
     def current(self) -> Generation | None:
@@ -145,3 +148,96 @@ def _fsync(path: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+# -- reading a generation --------------------------------------------------------------------
+
+# A reader attaches a generation under this name. Its tables hold rows of later ingests than a run may see, so they are
+# read only through the SQL below, which cuts them at the run's archive item.
+ATTACHED = "mkt_file"
+_VALUES = ("open", "high", "low", "close", "volume")
+
+
+def attach_empty(con: duckdb.DuckDBPyConnection) -> None:
+    """In place of a generation, for a run without market data: the same tables with no rows."""
+    con.execute(f"ATTACH ':memory:' AS {ATTACHED}")
+    con.execute(f"USE {ATTACHED}")
+    create_market_tables(con)
+    con.execute("USE memory")
+
+
+def create_views(con: duckdb.DuckDBPyConnection, seq: int | None) -> None:
+    """The schema ``mkt`` of the in-memory database: the attached tables as a run at archive item ``seq`` sees them.
+
+    ``mkt.bars`` is the latest version of each bar. ``mkt.bar_revisions`` has every version of the bars that were ever
+    corrected, the first one too: without it nothing would say what was known before the correction.
+    """
+    cut = -1 if seq is None else int(seq)
+    values = ", ".join(_VALUES)
+    later = f"SELECT * FROM {ATTACHED}.bar_revisions WHERE src_seq <= {cut}"
+    con.execute("CREATE SCHEMA mkt")
+    con.execute(f"CREATE VIEW mkt.bars AS {known_bars_sql(cut)}")
+    con.execute(f"""
+        CREATE VIEW mkt.bar_revisions AS
+        SELECT entity_id, date, {values}, date AS known_on, src_seq
+        FROM ({first_bars_sql(cut)}) SEMI JOIN ({later}) USING (entity_id, date)
+        UNION ALL SELECT entity_id, date, {values}, known_on, src_seq FROM ({later})
+    """)
+    for table in ("corporate_actions", "driver_values", "series"):
+        con.execute(f"CREATE VIEW mkt.{table} AS SELECT * FROM {ATTACHED}.{table} WHERE src_seq <= {cut}")
+
+
+# What was known by the end of ``day``, of the archive items up to ``seq``. The one rule of every read.
+
+
+def first_bars_sql(seq: int, day: date | None = None) -> str:
+    """The bars as first downloaded: enough to say on which days an asset traded. A bar is public on its own date,
+    whenever we downloaded it."""
+    return f"SELECT * FROM {ATTACHED}.bars WHERE src_seq <= {int(seq)}{_until('date', day)}"
+
+
+def known_bars_sql(seq: int, day: date | None = None) -> str:
+    """One row per entity and date: the latest version known by ``day`` (of all without one), and since when it was.
+
+    Corrections are few, so only they are ranked and then joined to the bars; ranking every bar would take a sort of
+    the whole table.
+    """
+    # Whole rows: a value that a correction has as NULL is NULL.
+    values = ", ".join(f"CASE WHEN r.entity_id IS NULL THEN b.{c} ELSE r.{c} END AS {c}" for c in _VALUES)
+    return f"""
+        SELECT b.entity_id, b.date, {values}, coalesce(r.known_on, b.date) AS known_on,
+            coalesce(r.src_seq, b.src_seq) AS src_seq
+        FROM ({first_bars_sql(seq, day)}) b LEFT JOIN (
+            SELECT * FROM {ATTACHED}.bar_revisions WHERE src_seq <= {int(seq)}{_until("known_on", day)}
+            QUALIFY row_number() OVER (PARTITION BY entity_id, date ORDER BY known_on DESC, src_seq DESC) = 1
+        ) r ON r.entity_id = b.entity_id AND r.date = b.date
+    """
+
+
+def known_actions_sql(seq: int, day: date) -> str:
+    """Splits and dividends with an ex-date by ``day``, each in the latest version known by then; not voided ones."""
+    return f"""
+        SELECT * EXCLUDE (voided) FROM (
+            SELECT * FROM {ATTACHED}.corporate_actions
+            WHERE src_seq <= {int(seq)}{_until("known_on", day)}{_until("ex_date", day)}
+            QUALIFY row_number() OVER (
+                PARTITION BY entity_id, ex_date, kind ORDER BY known_on DESC, src_seq DESC) = 1
+        ) WHERE NOT voided
+    """
+
+
+def known_drivers_sql(seq: int, day: date, masked: bool = False) -> str:
+    """The latest release of each driver known by ``day``, whole: values of two releases never mix.
+
+    ``masked`` leaves out backfilled ones, as for entity attributes.
+    """
+    dated = " AND known_basis <> 'backfilled'" if masked else ""
+    return f"""
+        SELECT * FROM {ATTACHED}.driver_values
+        WHERE src_seq <= {int(seq)}{_until("known_on", day)}{_until("date", day)}{dated}
+        QUALIFY dense_rank() OVER (PARTITION BY entity_id ORDER BY known_on DESC, src_seq DESC) = 1
+    """
+
+
+def _until(column: str, day: date | None) -> str:
+    return "" if day is None else f" AND {column} <= DATE '{day.isoformat()}'"

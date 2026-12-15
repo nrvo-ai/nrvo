@@ -210,8 +210,8 @@ class SchemaColumn(Wire):
 
 class SchemaTable(Wire):
     name: str
-    schema_: Literal["run", "cat"] = Field(alias="schema")
-    kind: Literal["causal", "windowed", "metadata", "catalog"]
+    schema_: Literal["run", "cat", "mkt"] = Field(alias="schema")
+    kind: Literal["causal", "windowed", "metadata", "catalog", "market"]
     columns: list[SchemaColumn]
 
 
