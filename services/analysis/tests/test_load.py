@@ -459,6 +459,68 @@ def test_actions_changed_gone_and_back(w):
     assert actions(w)[:3] == first
 
 
+@pytest.mark.parametrize("event", ["split", "dividend"])
+def test_an_action_that_moves_to_another_day_is_learned_on_the_download_day(w, event):
+    """A past day keeps the one version it had: not both, and not the one nobody knew yet."""
+    key = {"split": "splits", "dividend": "dividends"}[event]
+    what = {"split": (2, 1), "dividend": (0.5,)}[event]
+    before = [(d, 100.0 if event == "dividend" or d < "2026-01-06" else 50.0, v) for d, _, v in WEEK]
+    after = [(d, 100.0 if event == "dividend" or d < "2026-01-07" else 50.0, v) for d, _, v in WEEK]
+    put(w, "2026-01-09", before, **{key: [("2026-01-06", *what)]})
+    assert put(w, "2026-01-12", after, **{key: [("2026-01-07", *what)]}).status == "loaded"
+    value = 2.0 if event == "split" else 0.5
+    assert actions(w) == [
+        ("2026-01-06", event, value, False, "2026-01-06"),
+        ("2026-01-06", event, value, True, "2026-01-12"),
+        ("2026-01-07", event, value, False, "2026-01-12"),
+    ]
+
+
+def test_actions_outside_the_stored_days_are_known_on_their_ex_date(w):
+    put(w, "2026-01-08", WEEK[1:3])
+    put(w, "2026-01-09", WEEK, dividends=[("2026-01-06", 0.1), ("2026-01-07", 0.2), ("2026-01-08", 0.3)])
+    # The stored days began on the 6th, perhaps during it; the 7th was covered, the 8th was not.
+    assert [(a[0], a[4]) for a in actions(w)] == [
+        ("2026-01-06", "2026-01-06"),
+        ("2026-01-07", "2026-01-09"),
+        ("2026-01-08", "2026-01-08"),
+    ]
+
+
+def test_an_answer_without_events_takes_nothing_back(w):
+    put(w, "2026-01-09", WEEK, dividends=[("2026-01-07", 0.5)])
+    assert put(w, "2026-01-12", WEEK).status == "loaded"
+    assert len(actions(w)) == 1
+
+
+@pytest.mark.parametrize("adjusted", [False, True])
+def test_an_answer_without_a_stored_split_is_refused(w, adjusted):
+    bars = [(d, 100.0 if d < "2026-01-07" else 80.0, 1000) for d, _, _ in WEEK]
+    put(w, "2026-01-09", bars, splits=[("2026-01-07", 5, 4)])
+    bars = [(d, 80.0, 1000) for d, _, _ in WEEK] if adjusted else bars
+    result = put(w, "2026-01-12", bars)
+    assert (result.status, "split of 2026-01-07 is missing" in result.error) == ("failed", True)
+    assert len(actions(w)) == 1 and w.mkt("SELECT * FROM bar_revisions") == []
+
+
+def test_the_former_holders_bars_stay_out_of_a_symbols_new_history(w):
+    """Every time they come, not only in the first answer."""
+    put(w, "2026-01-09", WEEK, dividends=[("2026-01-07", 0.5)])
+    new = [("2026-01-12", 7.0, 5), ("2026-01-13", 7.1, 5)]
+    for at, bars in (("2026-01-13", new[:1]), ("2026-01-14", new)):
+        assert put(w, at, WEEK + bars, id=E2, dividends=[("2026-01-07", 0.5)]).status == "loaded"
+    rows = w.mkt("SELECT date, close FROM bars WHERE entity_id = ? ORDER BY date", E2)
+    assert [(str(d), c) for d, c in rows] == [(d, c) for d, c, _ in new]
+    assert {r[0] for r in w.mkt("SELECT entity_id FROM corporate_actions")} == {E1}
+
+
+def test_earlier_bars_that_are_not_the_former_holders_are_kept(w):
+    """An asset that comes from another market has a history from before it took the symbol."""
+    put(w, "2026-01-09", WEEK)
+    put(w, "2026-01-13", [(d, 7.0, 5) for d, _, _ in WEEK] + [("2026-01-12", 7.0, 5)], id=E2)
+    assert w.mkt("SELECT count(*) FROM bars WHERE entity_id = ?", E2) == [(5,)]
+
+
 def test_a_shorter_window_voids_nothing_before_it(w):
     put(w, "2026-01-09", WEEK, dividends=[("2026-01-06", 0.5)])
     put(w, "2026-01-12", WEEK[2:])

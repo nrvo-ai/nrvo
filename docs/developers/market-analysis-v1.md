@@ -258,7 +258,10 @@ data answers `422 no_market_data` (`permanent: false`).
 **What was known by `asOf` D** (the end of UTC day D; today when absent), the same for every read:
 
 - a bar is public on its own date, a split or dividend on its ex-date, whenever the service downloaded it;
-- a correction (another price or amount, an action that was taken back) is known on the day the service downloaded
+  such rows carry no `backfilled` label, unlike the catalog's: that the date itself says when they were public is the
+  rule, and masked reads return them;
+- a correction (another price or amount, an action that was taken back, moved to another day, or missing from an
+  earlier download that covered its day) is known on the day the service downloaded
   it: before that the earlier version is returned;
 - a driver is returned as one whole release (a **vintage**), the latest downloaded by D. Before the first
   download there are no rows: the index is revised, and what was published then is not known;
