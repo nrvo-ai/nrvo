@@ -130,8 +130,13 @@ def _known_time(con: duckdb.DuckDBPyConnection) -> None:
 
 
 def _ingest(con: duckdb.DuckDBPyConnection) -> None:
-    """The bookkeeping of ingests. Times that go on the wire are ISO text, as in ``runs``."""
+    """The bookkeeping of ingests. Times that go on the wire are ISO text, as in ``runs``.
+
+    A run that waits for an ingest keeps its ``request`` until it executes, so that it survives a restart.
+    """
     con.execute("""
+        ALTER TABLE runs ADD COLUMN after_ingest VARCHAR;
+        ALTER TABLE runs ADD COLUMN request JSON;
         CREATE TABLE listing_state (
             entity_id VARCHAR PRIMARY KEY,
             symbol VARCHAR NOT NULL,

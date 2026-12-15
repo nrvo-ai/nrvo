@@ -101,7 +101,7 @@ def chart_url(symbol: str, now: datetime, window: Window) -> str:
     return f"https://query1.finance.yahoo.com/v8/finance/chart/{path}?{period}&interval=1d&events=div,splits"
 
 
-def archive_bars(archive: Archive, answers: Sequence[tuple[str, str, Answer]]) -> Item:
+def archive_bars(archive: Archive, answers: Sequence[tuple[str, str, Answer]], meta: dict | None = None) -> Item:
     """Archive up to ``PACK`` answers, as received, in one pack: ``(symbol, entity id, answer)``, the symbol as in
     the listings files."""
     if not 1 <= len(answers) <= PACK:
@@ -109,7 +109,7 @@ def archive_bars(archive: Archive, answers: Sequence[tuple[str, str, Answer]]) -
     at = max(a.fetched_at for _, _, a in answers)
     members = [Member(f"{id}.json", a.body, a.url, a.fetched_at, symbol, id) for symbol, id, a in answers]
     day, name = at.astimezone(UTC).date(), item_name(at, "bars.zip")
-    return archive.put_pack(SOURCE, day, name, members, kind=KIND, fetched_at=at)
+    return archive.put_pack(SOURCE, day, name, members, kind=KIND, fetched_at=at, meta=meta)
 
 
 def parse_chart(body: bytes, fetched_at: datetime) -> Chart:

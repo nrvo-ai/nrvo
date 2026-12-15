@@ -34,6 +34,7 @@ def app(tmp_path):
     app = create_app(Settings(secret=SECRET, data_dir=tmp_path, mask_key="mask-key"))
     seed(app.state.catalog, FIXTURES / "entities.json")
     yield app
+    app.state.ingests.close()
     app.state.runs.close()
     app.state.catalog.close()
 

@@ -28,6 +28,17 @@ def noon(day):
     return datetime.combine(D(day), time(12), UTC)
 
 
+def listing_files(day, other, nasdaq_rows=NASDAQ_ROWS, at="21:30"):
+    """Both files of ``day``, made ``at`` New York time, and that time."""
+    made = datetime.combine(D(day), time.fromisoformat(at), NEW_YORK)
+    trailer = f"File Creation Time: {made:%m%d%Y%H:%M}"
+    rows = [r if len(r) == 3 else (*r, False) for r in [*nasdaq_rows, *FILLER, *other]]
+    n = len(nasdaq_rows)
+    a = [nasdaq._NASDAQ_HEADER, *(f"{s}|{name}|Q|N|N|100|{'NY'[etf]}|N" for s, name, etf in rows[:n]), trailer]
+    b = [nasdaq._OTHER_HEADER, *(f"{s}|{name}|N|{s}|{'NY'[etf]}|100|N|{s}" for s, name, etf in rows[n:]), trailer]
+    return *("\r\n".join([*f, ""]).encode() for f in (a, b)), made
+
+
 class World:
     """A data directory with its archive, catalog, market store and loader."""
 
@@ -45,14 +56,9 @@ class World:
 
     def put_listings(self, day, other, nasdaq_rows=NASDAQ_ROWS, at="21:30", adopt=None):
         """The files of ``day`` (made ``at`` New York time), fetched half an hour later."""
-        made = datetime.combine(D(day), time.fromisoformat(at), NEW_YORK)
-        trailer = f"File Creation Time: {made:%m%d%Y%H:%M}"
-        rows = [r if len(r) == 3 else (*r, False) for r in [*nasdaq_rows, *FILLER, *other]]
-        n = len(nasdaq_rows)
-        a = [nasdaq._NASDAQ_HEADER, *(f"{s}|{name}|Q|N|N|100|{'NY'[etf]}|N" for s, name, etf in rows[:n]), trailer]
-        b = [nasdaq._OTHER_HEADER, *(f"{s}|{name}|N|{s}|{'NY'[etf]}|100|N|{s}" for s, name, etf in rows[n:]), trailer]
+        a, b, made = listing_files(day, other, nasdaq_rows, at)
         fetched = (made + timedelta(minutes=30)).astimezone(UTC)
-        answers = [Answer(200, "\r\n".join([*f, ""]).encode(), u, fetched) for f, u in ((a, "n"), (b, "o"))]
+        answers = [Answer(200, f, u, fetched) for f, u in ((a, "n"), (b, "o"))]
         if adopt is None:
             adopt = adoptions(self.catalog, nasdaq.parse_listings(*(x.body for x in answers)))
         return nasdaq.archive_listings(self.archive, *answers, adopt)

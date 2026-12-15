@@ -54,15 +54,19 @@ class Listings:
     rows: list[Listing]
 
 
-def archive_listings(archive: Archive, nasdaq: Answer, other: Answer, adopt: dict[str, str]) -> Item:
+def archive_listings(
+    archive: Archive, nasdaq: Answer | None, other: Answer | None, adopt: dict[str, str], meta: dict | None = None
+) -> Item:
     """Archive both files, as received, in one pack: one without the other says nothing about a missing symbol.
 
+    When only one arrived (the other is None) it is archived all the same; such a pack is never loaded.
     ``adopt`` (``load.adoptions``) is kept with them, so that a rebuild repeats the decision without the seeds.
     """
-    at = max(nasdaq.fetched_at, other.fetched_at)
-    members = [Member(name, a.body, a.url, a.fetched_at) for name, a in ((_NASDAQ_FILE, nasdaq), (_OTHER_FILE, other))]
+    arrived = [(name, a) for name, a in ((_NASDAQ_FILE, nasdaq), (_OTHER_FILE, other)) if a]
+    at = max(a.fetched_at for _, a in arrived)
+    members = [Member(name, a.body, a.url, a.fetched_at) for name, a in arrived]
     day, name = at.astimezone(UTC).date(), item_name(at, "listings.zip")
-    return archive.put_pack(SOURCE, day, name, members, kind=KIND, fetched_at=at, meta={"adopt": adopt})
+    return archive.put_pack(SOURCE, day, name, members, kind=KIND, fetched_at=at, meta={**(meta or {}), "adopt": adopt})
 
 
 def read_listings(bodies: dict[str, bytes]) -> Listings:

@@ -1,0 +1,6 @@
+{
+  "key": "fixture_ingest_1",
+  "sources": ["listings", "bars"],
+  "symbols": ["AAPL", "BRK.B", "ABR$D"],
+  "allSymbols": false
+}

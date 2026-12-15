@@ -128,6 +128,7 @@ export function fixtureAnalysis(aliases: Record<string, string> = {}): AnalysisS
         .sort((a, b) => b.score - a.score || (a.name ?? '').localeCompare(b.name ?? ''))
         .slice(0, req.limit ?? 10);
     },
+    startIngest: unreachable,
     startRun: unreachable,
     getRun: unreachable,
     read: unreachable,

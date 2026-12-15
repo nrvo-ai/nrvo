@@ -24,6 +24,10 @@
         {
           "name": "snapshot_at",
           "type": "TIMESTAMP"
+        },
+        {
+          "name": "market_seq",
+          "type": "BIGINT"
         }
       ]
     },

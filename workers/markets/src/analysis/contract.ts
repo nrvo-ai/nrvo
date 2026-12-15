@@ -77,6 +77,8 @@ export const RunRequest = z.strictObject({
   owner: Id,
   scope: z.enum(['full', 'authored']),
   baseRunId: Id.nullable().default(null),
+  /** An ingest's key: the run stays queued until that ingest has finished, whatever its result. */
+  afterIngest: Id.nullable().default(null),
   snapshot: AuthoredSnapshot,
 });
 
@@ -101,6 +103,42 @@ export const Run = z.strictObject({
   finishedAt: z.string().nullable(),
   error: z.string().nullable(),
   orphans: z.array(Orphan),
+});
+
+export const IngestSourceName = z.enum(['listings', 'drivers', 'bars']);
+
+export const IngestRequest = z
+  .strictObject({
+    key: Id,
+    /** Null: every source. */
+    sources: z.array(IngestSourceName).min(1).nullable().default(null),
+    /** Tickers as the listings files spell them; null (and not allSymbols): the assets tracked. */
+    symbols: z.array(z.string().min(1)).min(1).max(2000).nullable().default(null),
+    allSymbols: z.boolean().default(false),
+  })
+  .refine((r) => !(r.symbols && r.allSymbols), 'symbols and allSymbols do not go together');
+
+export const IngestSource = z.strictObject({
+  source: IngestSourceName,
+  status: z.enum(['pending', 'running', 'done', 'failed']),
+  startedAt: Time.nullable(),
+  finishedAt: Time.nullable(),
+  message: z.string().nullable(),
+  requested: z.number().int(),
+  fetched: z.number().int(),
+  failed: z.number().int(),
+  rows: z.number().int(),
+});
+
+export const Ingest = z.strictObject({
+  ingestId: Id,
+  key: Id,
+  /** done: every source done; partial: some failed; failed: all failed. */
+  status: z.enum(['queued', 'running', 'done', 'partial', 'failed']),
+  requestedAt: Time,
+  startedAt: Time.nullable(),
+  finishedAt: Time.nullable(),
+  sources: z.array(IngestSource),
 });
 
 export const ReadRequest = z.strictObject({
@@ -174,6 +212,8 @@ export type AuthoredSnapshot = z.infer<typeof AuthoredSnapshot>;
 export type RunRequest = z.input<typeof RunRequest>;
 export type Orphan = z.infer<typeof Orphan>;
 export type Run = z.infer<typeof Run>;
+export type IngestRequest = z.input<typeof IngestRequest>;
+export type Ingest = z.infer<typeof Ingest>;
 export type ReadRequest = z.input<typeof ReadRequest>;
 export type ReadResult = z.infer<typeof ReadResult>;
 export type QueryRequest = z.input<typeof QueryRequest>;

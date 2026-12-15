@@ -21,6 +21,7 @@ Or with Docker from the repo root: `docker compose -f compose.market.yaml --env-
 | `ANALYSIS_DATA_DIR` | `/data`  | catalog, run files and raw archive                               |
 | `PORT`              | `8791`   | listen port                                                      |
 | `RUN_RETENTION`     | `30`     | full runs kept per owner (desk) before pruning; at least 1       |
+| `INGEST_INTERVAL_S` | `1.0`    | seconds between two requests to one data source; at least 0.5    |
 
 ## Test
 

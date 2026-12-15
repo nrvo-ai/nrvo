@@ -25,10 +25,10 @@ _DATE = re.compile(r"(\d{2})-([A-Z][a-z]{2})-(\d{4})")
 _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
-def archive_gscpi(archive: Archive, answer: Answer) -> Item:
+def archive_gscpi(archive: Archive, answer: Answer, meta: dict | None = None) -> Item:
     at = answer.fetched_at
     day, name = at.astimezone(UTC).date(), item_name(at, "gscpi.xls")
-    return archive.put(SOURCE, day, name, answer.body, kind=KIND, url=answer.url, fetched_at=at)
+    return archive.put(SOURCE, day, name, answer.body, kind=KIND, url=answer.url, fetched_at=at, meta=meta)
 
 
 def parse_gscpi(body: bytes) -> list[tuple[date, float]]:

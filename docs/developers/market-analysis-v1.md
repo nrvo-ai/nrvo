@@ -1,9 +1,11 @@
 # Market analysis contract v1
 
 The contract between the markets Worker (`workers/markets/src/analysis/`) and the analysis service
-(`services/analysis`). The Worker is the only caller; the service never calls the Worker. A change
-updates the service, the Worker's mirror, this document and the fixtures in one commit. This version
-covers signing, `/healthz`, the error shape, `/runs`, `/read`, `/entities`, `/query` and `/schema`.
+(`services/analysis`). There are two callers: the Worker, and the operator's command line on the service's
+own host, which starts and follows ingests and signs its requests with the same secret. The service never
+calls the Worker. A change updates the service, the Worker's mirror, this document and the fixtures in one
+commit. This version covers signing, `/healthz`, the error shape, `/ingests`, `/runs`, `/read`, `/entities`,
+`/query` and `/schema`.
 
 **Owners.** Every run belongs to an `owner`: the desk that asked for it (its team id, `team_<14>`, an
 `Id`). Runs, reads and queries carry it, and an owner only ever sees its own runs: another owner's run
@@ -25,7 +27,7 @@ ${method}\n${path}\n${ts}\n${sha256hex(body)}
 ```
 
 `path` is the URL path without the query string, exactly as sent: the service signs what it
-receives, with no normalization. Ids that go in a path (run ids) are `[a-z0-9_]`, so a path never
+receives, with no normalization. Ids that go in a path (run and ingest ids) are `[a-z0-9_]`, so a path never
 needs percent-encoding. An empty body hashes the empty string. A
 timestamp more than 300 s from the service's clock is refused. The TypeScript side is
 `packages/kernel/src/sign.ts`, the Python side `services/analysis/src/analysis/sign.py`. Test
@@ -36,14 +38,80 @@ vector: secret `test-secret`, `POST`, `/runs`, ts `1700000000000`, body `{"a":1}
 
 Unsigned. `200 {"ok": true}`.
 
-## Runs
+## Wire format
 
 Wire JSON is camelCase. Dates are `YYYY-MM-DD` (a real date); times are ISO 8601 UTC with
 milliseconds and a literal `Z` (`2026-12-15T22:30:00.000Z`; no offsets, no naive times). Entity ids, run
-ids, the `key` and the `owner` match `[a-z0-9_]+`. **Authored ids** — the ids of a desk's exposures,
+ids, ingest ids, a `key` and the `owner` match `[a-z0-9_]+`. **Authored ids** — the ids of a desk's exposures,
 labels and memberships, made by the Worker — match `^[a-z0-9_.]{1,128}$` (the Worker's are
-`<prefix>_desk.team_<14>.<14>`; the service does not depend on that layout); they never appear in a path. Anything else answers `422 invalid_request`. Fixtures: `services/analysis/contract-fixtures/snapshot.json` and
-`run-request.json`.
+`<prefix>_desk.team_<14>.<14>`; the service does not depend on that layout); they never appear in a path. Anything else answers `422 invalid_request`.
+
+## Ingest
+
+An ingest is one download of market data by the service, from its public sources into its own stores. It
+belongs to no desk: the data is the same for every owner. **Each download is archived before it is loaded:**
+the bytes as received go to the raw archive first, and the stores are only ever filled from the archive, so
+they can be rebuilt without the network.
+
+The sources:
+
+- `listings`: the exchanges' listings files (which symbols exist, their names, what was delisted);
+- `drivers`: driver series (today the NY Fed's GSCPI index);
+- `bars`: daily prices and volumes with splits and dividends, per symbol.
+
+Fixtures: `services/analysis/contract-fixtures/ingest-request.json` and `ingest.json`.
+
+### POST /ingests
+
+Body `IngestRequest`:
+
+```
+IngestRequest { key: string, sources: ["listings"|"drivers"|"bars"] | null (default null: all of them;
+                never an empty list), symbols: [string] | null (default null; 1..2000),
+                allSymbols: bool (default false) }
+```
+
+`symbols` and `allSymbols` say which symbols `bars` covers; they change nothing for the other sources.
+
+- `symbols`: tickers as the listings files spell them (`BRK.B`, `ABR$D`). The full history of each is fetched
+  the first time, and from then on it is tracked: every later ingest keeps it up to date.
+- `allSymbols: true`: the same for every listed symbol. Sent together with `symbols` it is
+  `422 invalid_request`.
+- With neither, `bars` covers the assets already tracked.
+
+Answers `200` with an `Ingest` at once; the ingest executes later, on the service:
+
+```
+Ingest { ingestId, key, status: queued|running|done|partial|failed, requestedAt: string (ISO time),
+         startedAt, finishedAt: string|null, sources: [IngestSource] }
+IngestSource { source: listings|drivers|bars, status: pending|running|done|failed,
+               startedAt, finishedAt: string|null, message: string|null,
+               requested: int, fetched: int, failed: int, rows: int }
+```
+
+- **Idempotent by `key`:** a second `POST` with a key the service already knows returns that ingest as it is
+  now and starts nothing, whatever else the body says. Keys are global. The Worker's nightly key is
+  `nightly_<yyyymmdd>` (the night's UTC date), the same from every desk, so the desks share one ingest.
+- **`status`:** `queued` (accepted, waiting), `running`, then one of `done` (every source is done), `partial`
+  (some sources failed) and `failed` (all of them failed). An ingest has **finished** when it is `done`,
+  `partial` or `failed`.
+- **`sources`** has one entry for each source asked for. One source failing never stops the others. `requested`,
+  `fetched` and `failed` count symbols for `bars` and files for the others; `rows` is the number of rows
+  loaded. `message` says why a source failed. A `done` source can still have `failed` symbols: `message` then
+  names the first ones.
+- **Order:** one ingest executes at a time. A backfill (an ingest with `symbols` or `allSymbols`) lets the other
+  waiting ingests go first between its batches, so it never holds up a nightly one.
+- **Restarts:** an ingest survives a restart of the service: it resumes, and does not fetch again what it
+  already has.
+
+### GET /ingests/{ingestId}
+
+`200` with the `Ingest` as it is now; `404 unknown_ingest` (`permanent: true`) when the id was never issued.
+The Worker does not call it.
+
+## Runs
+
+Fixtures: `services/analysis/contract-fixtures/snapshot.json` and `run-request.json`.
 
 ### POST /runs
 
@@ -51,7 +119,7 @@ Body `RunRequest`:
 
 ```
 { key: string, owner: string (the desk id), scope: "full" | "authored", baseRunId: string | null,
-  snapshot: AuthoredSnapshot }
+  afterIngest: string | null (default null), snapshot: AuthoredSnapshot }
 AuthoredSnapshot { seq: int, at: string (ISO time), exposures: [Exposure], labels: [Label],
                    memberships: [Membership], referencedRunIds: [string] }
 Exposure   { id (authored), fromId, toId, kind: supplier|customer|input_cost|competitor|holding|route|other,
@@ -73,10 +141,15 @@ Run { runId, key, owner, scope, baseRunId: string|null, snapshotSeq: int, snapsh
 - **Idempotent by `key`:** a second `POST` with a key the service already knows returns that run
   unchanged and starts nothing, whatever else the body says. Keys are global (the Worker makes them
   from unique row ids): a known key sent with another `owner` is `422 invalid_request`.
+- **`afterIngest`:** the `key` (not the id) of an ingest. The run stays `queued` until that ingest has finished,
+  whatever its result; other runs do not wait for it. A key the service does not know is
+  `422 unknown_ingest` (`permanent: true`), so a caller starts the ingest first. Null: the run waits for no
+  ingest.
 - **`snapshotAt`** is the snapshot's `at`: when the authored data the run is built from was taken
   (the time of change `seq` on the desk).
 - **Statuses:** `queued` (accepted, waiting), `running`, `done`, `failed` (`error` says why). A
-  run left `queued` or `running` by a restart becomes `failed` with `error: "interrupted"`.
+  run left `queued` or `running` by a restart becomes `failed` with `error: "interrupted"`, except one with
+  `afterIngest` that had not begun: it stays `queued` and executes as it would have.
   `startedAt` is when the run was accepted, replaced by when execution began.
 - **Scope:** `full` recomputes everything. `authored` builds on a base run of the same owner:
   `baseRunId` if given, else the owner's latest `done` full run. The base used is returned as
@@ -210,7 +283,8 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
   `no_run`). `runId`, `baseRunId`, `snapshotSeq` and `snapshotAt` name the run the SQL saw.
 - **Tables:** the SQL runs on a fresh in-memory connection with two sealed files attached read-only.
   `run.*` is the run file: its computed tables, `run.run_info` (`run_id`, `scope`, `base_run_id`,
-  `snapshot_seq`, `snapshot_at`: the snapshot's `at` as a UTC `TIMESTAMP`) and `run.snapshot` (one JSON column holding the authored snapshot the run
+  `snapshot_seq`, `snapshot_at`: the snapshot's `at` as a UTC `TIMESTAMP`, `market_seq`: the last raw archive item
+  in the market data the run is built on, an authored run's being its base's; null when there was none) and `run.snapshot` (one JSON column holding the authored snapshot the run
   was built from). `cat.*` is the catalog frozen when the run executed: `cat.entities`,
   `cat.entity_attrs` and `cat.aliases`. The live catalog is not visible. Unlike `/read`, `asOf` is not
   applied: the SQL filters `data_through` and dates itself. `cat.entity_attrs` holds every fact, with `known_at`
@@ -272,10 +346,10 @@ file differs; regenerate it from `services/analysis` with
 the status. A caller retries an error with `permanent: false`, and a 5xx without an error body; it
 never retries one with `permanent: true`.
 
-| Status | Meaning                                                                                                                                                                                               |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 401    | `bad_signature`: headers missing, malformed, outside the window, or not matching                                                                                                                      |
-| 404    | `unknown_run` on `GET /runs/{runId}` (`permanent: true`)                                                                                                                                              |
-| 422    | a refusal: `invalid_request`, `unknown_read`, `unknown_run`, `hindsight`, `query_refused`, `query_invalid`, `query_not_in_replay` (`permanent: true`); `no_run`, `query_timeout` (`permanent: false`) |
-| 500    | `mask_leak` (`permanent: true`: a masked read that would return a real entity id)                                                                                                                     |
-| 503    | `read_failed`, `query_busy`: a transient failure (`permanent: false`), retry later                                                                                                                    |
+| Status | Meaning                                                                                                                                                                                                                 |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 401    | `bad_signature`: headers missing, malformed, outside the window, or not matching                                                                                                                                        |
+| 404    | `unknown_run` on `GET /runs/{runId}`, `unknown_ingest` on `GET /ingests/{ingestId}` (`permanent: true`)                                                                                                                 |
+| 422    | a refusal: `invalid_request`, `unknown_read`, `unknown_run`, `unknown_ingest`, `hindsight`, `query_refused`, `query_invalid`, `query_not_in_replay` (`permanent: true`); `no_run`, `query_timeout` (`permanent: false`) |
+| 500    | `mask_leak` (`permanent: true`: a masked read that would return a real entity id)                                                                                                                                       |
+| 503    | `read_failed`, `query_busy`: a transient failure (`permanent: false`), retry later                                                                                                                                      |

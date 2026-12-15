@@ -1,4 +1,4 @@
-"""The wire contract of ``/runs``, ``/read``, ``/query``, ``/entities`` and ``/schema`` (camelCase JSON).
+"""The wire contract of ``/ingests``, ``/runs``, ``/read``, ``/query``, ``/entities`` and ``/schema`` (camelCase JSON).
 
 See ``docs/developers/market-analysis-v1.md``.
 """
@@ -83,6 +83,8 @@ class RunRequest(Wire):
     owner: Id
     scope: Literal["full", "authored"]
     base_run_id: Id | None = None
+    # An ingest's key: the run stays queued until that ingest has finished, whatever its result.
+    after_ingest: Id | None = None
     snapshot: AuthoredSnapshot
 
 
@@ -107,6 +109,50 @@ class Run(Wire):
     finished_at: str | None
     error: str | None
     orphans: list[Orphan]
+
+
+SourceName = Literal["listings", "drivers", "bars"]
+
+
+class IngestRequest(Wire):
+    key: Id
+    # None: every source.
+    sources: list[SourceName] | None = Field(default=None, min_length=1)
+    # Tickers as the listings files spell them; None (and not all_symbols): the assets already tracked.
+    symbols: list[Annotated[str, StringConstraints(min_length=1)]] | None = Field(
+        default=None, min_length=1, max_length=2000
+    )
+    all_symbols: bool = False
+
+    @model_validator(mode="after")
+    def _one_choice_of_symbols(self):
+        if self.symbols and self.all_symbols:
+            raise ValueError("symbols and allSymbols do not go together")
+        return self
+
+
+class IngestSource(Wire):
+    source: SourceName
+    status: Literal["pending", "running", "done", "failed"]
+    started_at: Time | None
+    finished_at: Time | None
+    message: str | None
+    # Symbols for bars, files for the others; ``rows`` are the rows loaded.
+    requested: int
+    fetched: int
+    failed: int
+    rows: int
+
+
+class Ingest(Wire):
+    ingest_id: Id
+    key: Id
+    # done: every source done; partial: some failed; failed: all failed.
+    status: Literal["queued", "running", "done", "partial", "failed"]
+    requested_at: Time
+    started_at: Time | None
+    finished_at: Time | None
+    sources: list[IngestSource]
 
 
 class ReadRequest(Wire):
