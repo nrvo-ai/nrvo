@@ -22,4 +22,8 @@ in-object realtime bus and the per-object op queue. The Postgres twin is `packag
   Drizzle config includes it, so each object's set creates it. A change here regenerates every
   Workers app's sets and the kernel's test set (`npm run db:generate -w @nrvo/kernel`).
 - A failed op leaves no rows, no change entries and sends no realtime message.
+- **The change log is append-only:** rows of `changes` are never deleted and an object's database
+  is never vacuumed, because apps use a change's SQLite rowid as a sequence (Markets' authored
+  snapshots are "as of change `seq`", and the analysis service keeps that number). Deleting the
+  newest change would let its rowid be reused; a `VACUUM` may renumber them.
 - Tests: `npm test -w @nrvo/kernel` (Workers pool, no Postgres).

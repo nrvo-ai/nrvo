@@ -20,8 +20,9 @@ this codebase clean:
 - **Authorize inside the op** with the app's wrappers over the kernel's `requireScope`
   (AutoLogger: `requireShow` / `requireSession` / `requireTeamRole`; Study: `requireSpace`; Factory: `requireTeam`, `requireCard`; Markets: `requireDesk`).
   Missing access answers `not_found`.
-- **Workers platform:** `packages/kernel` and `packages/host` serve Factory (and the apps that
-  move next). Kernel imports no host, module or Worker; host imports only the kernel; Workers
+- **Workers platform:** `packages/kernel` and `packages/host` serve Factory (`workers/factory`),
+  Study's ported parts (`workers/study`) and Markets (`workers/markets`), and the apps that move
+  next. Kernel imports no host, module or Worker; host imports only the kernel; Workers
   never import each other; nothing new imports `kernel-pg` or `host-node` (lint enforces it). Read
   `packages/kernel/CLAUDE.md` and `packages/host/CLAUDE.md` before changing them.
 - **`packages/kernel-pg` knows no app nouns** (no show, session, space, wiki) and imports nothing from
