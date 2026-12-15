@@ -14,7 +14,10 @@
     "./ops/wiki": "./src/ops/wiki.ts",
     "./ops/graph": "./src/ops/graph.ts",
     "./ops/study": "./src/ops/study.ts",
-    "./ops/search": "./src/ops/search.ts"
+    "./ops/search": "./src/ops/search.ts",
+    "./workers": "./src/workers/index.ts",
+    "./workers/schema": "./src/workers/schema.ts",
+    "./workers/internalContract": "./src/workers/internalContract.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

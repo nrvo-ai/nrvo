@@ -5,6 +5,7 @@ import { ACCOUNT_NAME, objectName } from '@nrvo/host';
 import type { Env } from '../env.ts';
 import type { AccountObject } from './account.ts';
 import type { SpaceObject } from './space.ts';
+import type { TeamObject } from './team.ts';
 
 /** The account object's stub, with Study's RPC methods. */
 export const accountObject = (env: Pick<Env, 'ACCOUNT'>): DurableObjectStub<AccountObject> =>
@@ -16,3 +17,7 @@ export const spaceObject = (
   spaceId: string,
 ): DurableObjectStub<SpaceObject> =>
   env.SPACE.get(env.SPACE.idFromName(objectName({ kind: 'space', id: spaceId })));
+
+/** Team `teamId`'s object stub (`team:<teamId>`): its shared wiki and the team index. */
+export const teamObject = (env: Pick<Env, 'TEAM'>, teamId: string): DurableObjectStub<TeamObject> =>
+  env.TEAM.get(env.TEAM.idFromName(objectName({ kind: 'team', id: teamId })));

@@ -12,6 +12,7 @@ export * from './jobsContract.ts';
 import './ops.ts';
 import './jobs.ts';
 
+export { reanchor } from './anchors.ts';
 export { nextPollAt } from './jobs.ts';
 
 export * from './schema.ts';

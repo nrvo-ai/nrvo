@@ -154,6 +154,13 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
   /** Run an op, then (committed) deliver what it put in the outbox; delivery never fails it. */
   async #afterOp<T>(run: () => Promise<T>): Promise<T> {
     const out = await run();
+    // A delivery is running: it sends this op's messages too (#again) and the op answers now. A
+    // call that waited for it could be part of it (an object it delivers to calling back), and
+    // would wait for itself.
+    if (this.#delivering) {
+      this.#again = true;
+      return out;
+    }
     await this.#flushOutbox().catch((e) => console.error('outbox:', (e as Error).message));
     return out;
   }

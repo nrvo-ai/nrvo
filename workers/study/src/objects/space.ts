@@ -11,14 +11,28 @@ import migrations from '../../drizzle/space/migrations.js';
 import type { JobStart } from '../documents.ts';
 import type { Env } from '../env.ts';
 import { flowInstanceId } from '../flows/steps.ts';
+import {
+  runWikiElsewhere,
+  TEAM_INDEX_MESSAGE,
+  type TeamIndexDelivery,
+  WIKI_OBJECT_MESSAGE,
+  type WikiObjectDelivery,
+} from '../knowledge.ts';
 import { nextJobTimeoutAt } from '../ops/jobs.ts';
 import '../ops/index.ts';
 import type { SpaceRecord } from '../schema/space.ts';
 import { withCurrentObject } from './current.ts';
-import { accountObject } from './stubs.ts';
+import { accountObject, teamObject } from './stubs.ts';
 
 /** The outbox messages a space object sends (to the account's index). */
 export const SPACE_MESSAGES = ['space.indexed', 'space.updated'] as const;
+
+let teamDeliveryFault = false;
+
+/** Tests only: every delivery to a team object fails while on (the team object is down). */
+export function setTeamDeliveryFault(on: boolean): void {
+  teamDeliveryFault = on;
+}
 
 /** The soonest a space's feed alarm fires again (a poll still running keeps its feed due). */
 const FEED_ALARM_MIN_MS = 60_000;
@@ -124,6 +138,17 @@ export class SpaceObject extends ScopedObjectBase<Env> {
   }
 
   /**
+   * Internal wiki op `name` run here as the system (another wiki object of the team: wiki.move's
+   * check, its outbox's moveIn / moveUndo). Answers the op's outcome.
+   */
+  wikiSystem(spaceId: string, name: string, input: object): Promise<OpOutcome> {
+    const self: ObjectRef = { kind: 'space', id: spaceId };
+    return withCurrentObject({ env: this.env, db: this.db, role: null, self }, () =>
+      this.runSystemOp(self, name, input, 'wiki'),
+    );
+  }
+
+  /**
    * When the feed alarm last ran (in memory). It starts at the object's start, so a new feed or a
    * restart polls a minute later, never in a burst.
    */
@@ -164,9 +189,23 @@ export class SpaceObject extends ScopedObjectBase<Env> {
     return out.started;
   }
 
-  /** Both messages carry the space's record: the account stores it in its index. */
+  /**
+   * `job.start` starts a Workflow; `wiki.team` goes to the team object's index (applyIndex is
+   * idempotent); the space messages carry the space's record, which the account keeps in its
+   * index.
+   */
   protected override async deliver(kind: string, payload: unknown): Promise<void> {
     if (kind === 'job.start') return startJob(this.env, payload as JobStart);
+    if (kind === WIKI_OBJECT_MESSAGE) {
+      const { to, name, input } = payload as WikiObjectDelivery;
+      await runWikiElsewhere(this.env, to, name, input);
+      return;
+    }
+    if (kind === TEAM_INDEX_MESSAGE) {
+      if (teamDeliveryFault) throw new Error('team object unavailable (test fault)');
+      const { teamId, message } = payload as TeamIndexDelivery;
+      return teamObject(this.env, teamId).applyIndex(teamId, message);
+    }
     if (!(SPACE_MESSAGES as readonly string[]).includes(kind))
       throw new Error(`unknown outbox message ${kind}`);
     await accountObject(this.env).upsertSpaceIndex(payload as SpaceRecord);

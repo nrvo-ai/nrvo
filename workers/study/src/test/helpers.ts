@@ -12,6 +12,13 @@ export const account = () => env.ACCOUNT.get(env.ACCOUNT.idFromName(ACCOUNT_NAME
 export const spaceObject = (spaceId: string) =>
   env.SPACE.get(env.SPACE.idFromName(objectName({ kind: 'space', id: spaceId })));
 
+export const teamObject = (teamId: string) =>
+  env.TEAM.get(env.TEAM.idFromName(objectName({ kind: 'team', id: teamId })));
+
+/** Run `fn` against team `teamId`'s object database. */
+export const inTeam = <T>(teamId: string, fn: (db: Db) => Promise<T>): Promise<T> =>
+  runInDurableObject(teamObject(teamId), (obj) => fn(obj.db));
+
 /** Run `fn` against the account object's database. */
 export const inAccount = <T>(fn: (db: Db) => Promise<T>): Promise<T> =>
   runInDurableObject(account(), (obj) => fn(obj.db));

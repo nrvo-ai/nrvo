@@ -76,15 +76,51 @@ src/ops/        wiki.ts, graph.ts, study.ts (Study only), search.ts (wiki.search
                 with their best section; Study only, AutoLogger's own `search` covers its wiki)
                 — defineOp; registered by importing `@nrvo/knowledge/ops/wiki` / `/ops/graph` /
                 `/ops/study` / `/ops/search`
+src/workers/    the Workers copy (below)
+
+Pure files both copies import (no database, no kernel-pg): hostTypes.ts, names (in workers/),
+sections.ts (page sections and chunks), searchThemes.ts (wiki.search's theme placement),
+wikiText.ts (excerpts, matching lines), lintNarrow.ts, studyText.ts (Study ops' descriptions
+and limits), studyCommunities.ts (wiki.communities' computation), communities.ts.
 ```
 
 The package root (`@nrvo/knowledge`) registers nothing on import; tables are at
 `@nrvo/knowledge/schema`.
 
+## The Workers copy (`src/workers`, `@nrvo/knowledge/workers`)
+
+The same ops on SQLite Durable Objects (`@nrvo/kernel`), for Study on Workers. Biome keeps every
+Postgres file out of it; it may import the pure files above, never `src/wiki.ts`, `src/ops/*`
+or `@nrvo/kernel-pg`. Change an op's behaviour in both copies, or move the shared part into a
+pure file first.
+
+- **Objects.** A space's wiki lives in its space object; the team wiki in the team's object.
+  Page ids name their object (`newPageId`, `pageHome`). One object never reads another's tables.
+- **The team index.** Every space page write sends the page's names, links and citations to the
+  team object (`IndexMessage` through the host's `sendToTeam`, the app's outbox; applied by
+  `wiki.applyIndex`, idempotent; `graph.resend` rebuilds a space's part).
+- **Reaching the team only in `prepare`.** An op that needs the team (link resolution, backlinks,
+  the team half of `wiki.search` and `wiki.lint`) asks once in `prepare` (`prepareTeamView`,
+  `TeamViewQuery` → `TeamView`, served by `teamViewHere` in the team object); `run` is one
+  transaction and awaits only its own db. A team object that does not answer gives an empty
+  view marked unreachable: the op goes on with its own wiki.
+- **`wiki.move`** (`move.ts`): the moved page gets a new id in its destination (the one catalog
+  difference from Postgres). `prepare` asks the destination (`wiki.moveCheck`, host
+  `wikiSystem`); `run` soft-deletes the page and sends `wiki.moveIn` (host `sendWiki`, the
+  outbox). Undo is the source's change entry (`wiki_move`), which sends `wiki.moveUndo`; a move
+  out of the team wiki (whose change log no op lists) is undone from the destination space's
+  entry (`wiki_move_in`), which sends `wiki.moveBack`. A copy edited since is never removed.
+- **Search** (`search.ts`, `wikiSearch.ts`): FTS5 tables over pages, sections and claims
+  (`fts.sql`, `sectionsFts.sql`, `claimsFts.sql`, copied into the app's custom migrations);
+  `indexWikiLinks` keeps the sections table. By words only until `services/embed` (byMeaning
+  is false).
+- Tests: the app's (`workers/study/src/wiki*.test.ts`), in the Workers pool.
+
 ## Rules
 
-- **Import only `@nrvo/kernel-pg`, your own files and libraries.** Never `apps/*`,
-  `@autologger/contract` or another module (Biome `noRestrictedImports` enforces it).
+- **Import only `@nrvo/kernel-pg` (the Workers copy: `@nrvo/kernel`), your own files and
+  libraries.** Never `apps/*`, `@autologger/contract` or another module (Biome
+  `noRestrictedImports` enforces it).
 - **Anything outside the module's tables goes through `knowledgeHost()`**: spaces, sources, audio
   ends, transcript text, topics/events, object storage, the public URL. Host functions take
   plain ids and return plain values (process-ready). Need something new? Add a host function,

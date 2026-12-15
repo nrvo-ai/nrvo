@@ -8,6 +8,18 @@ import postgres from './__snapshots__/postgres-catalog.json' with { type: 'json'
 import { workerOpInputs } from './kernel.ts';
 import './ops/index.ts';
 
+/**
+ * The one op whose description differs, and why: a page id names the object it lives in, so a
+ * page moved to another wiki gets a new id there (Postgres keeps it).
+ */
+const DESCRIBED_DIFFERENTLY: Record<string, (postgres: string) => string> = {
+  'wiki.move': (d) =>
+    d.replace(
+      'keeping its id, body, aliases and revision history',
+      'keeping its body, aliases and revision history; the moved page gets a new pageId, returned in the result',
+    ),
+};
+
 describe('catalog', () => {
   it('ported ops match Postgres Study', () => {
     const ops = new Map(listOps().map((op) => [op.name as string, op]));
@@ -24,7 +36,17 @@ describe('catalog', () => {
           input: z.toJSONSchema(inputs[want.name]!, { io: 'input' }),
         },
         want.name,
-      ).toEqual(want);
+      ).toEqual({
+        ...want,
+        description: DESCRIBED_DIFFERENTLY[want.name]?.(want.description) ?? want.description,
+      });
+    }
+  });
+
+  it('a differing description still differs from Postgres (the exception is needed)', () => {
+    for (const name of Object.keys(DESCRIBED_DIFFERENTLY)) {
+      const want = postgres.find((o) => o.name === name)!;
+      expect(DESCRIBED_DIFFERENTLY[name]!(want.description), name).not.toBe(want.description);
     }
   });
 

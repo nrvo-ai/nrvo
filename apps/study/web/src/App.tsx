@@ -288,19 +288,19 @@ function SpaceLayout() {
                 </>
               )}
               {has('wiki') && (
-                <>
-                  <Route path="/skills">
-                    <ScreenHeader title="Skills and agents" />
-                    <SkillsScreen space={s} />
-                  </Route>
-                  <Route path="/exports">
-                    <ScreenHeader
-                      title="Exports"
-                      description="Ship the approved skill and agent pages as a Claude Code plugin."
-                    />
-                    <ExportsScreen space={s} />
-                  </Route>
-                </>
+                <Route path="/skills">
+                  <ScreenHeader title="Skills and agents" />
+                  <SkillsScreen space={s} />
+                </Route>
+              )}
+              {has('exports') && (
+                <Route path="/exports">
+                  <ScreenHeader
+                    title="Exports"
+                    description="Ship the approved skill and agent pages as a Claude Code plugin."
+                  />
+                  <ExportsScreen space={s} />
+                </Route>
               )}
               {has('recordings') && (
                 <>

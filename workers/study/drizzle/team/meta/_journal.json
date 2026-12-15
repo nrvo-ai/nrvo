@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797307329488,
+      "tag": "0000_team",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797307330239,
+      "tag": "0001_knowledge_fts",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797310093680,
+      "tag": "0002_knowledge_sections_fts",
+      "breakpoints": true
+    }
+  ]
+}

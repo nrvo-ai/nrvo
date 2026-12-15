@@ -25,7 +25,7 @@ export interface DocCitation {
 }
 
 const DOC_CITATION =
-  /\[((?:\\.|[^\\[\]\n])*)\]\(\s*@doc:([A-Za-z0-9_-]{1,64})#"([^"\n]+)"((?:\s+(?:before|after)="[^"\n]*")*)\s*\)/g;
+  /\[((?:\\.|[^\\[\]\n])*)\]\(\s*@doc:([A-Za-z0-9_.-]{1,64})#"([^"\n]+)"((?:\s+(?:before|after)="[^"\n]*")*)\s*\)/g;
 const CONTEXT = /(before|after)="([^"\n]*)"/g;
 
 /** The document citations of a body, in order (repeats kept; links inside code ignored). */

@@ -30,6 +30,7 @@ export default defineConfig(({ mode }) => ({
       ...(mode === 'production' ? { default: exports.worker() } : {}),
       AccountObject: exports.durableObject({ storage: 'sqlite' }),
       SpaceObject: exports.durableObject({ storage: 'sqlite' }),
+      TeamObject: exports.durableObject({ storage: 'sqlite' }),
       DocFetchFlow: exports.workflow({ name: 'study-doc-fetch' }),
       FeedPollFlow: exports.workflow({ name: 'study-feed-poll' }),
     },
@@ -37,6 +38,7 @@ export default defineConfig(({ mode }) => ({
       ASSETS: bindings.assets(),
       ACCOUNT: bindings.durableObject({ worker: 'study', exportName: 'AccountObject' }),
       SPACE: bindings.durableObject({ worker: 'study', exportName: 'SpaceObject' }),
+      TEAM: bindings.durableObject({ worker: 'study', exportName: 'TeamObject' }),
       DOCUMENTS: bindings.r2({ name: 'study-documents' }),
       DOC_FETCH_FLOW: bindings.workflow({
         name: 'study-doc-fetch',

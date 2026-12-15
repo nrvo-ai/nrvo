@@ -3,8 +3,11 @@
 Study on Workers: the same app as Postgres Study (`apps/study`), moving to open-compute in steps.
 This Worker runs Study's own ops (me, teams, tokens, spaces, changes, jobs), the documents
 module's Workers copy (`@nrvo/documents/workers`: the allowlist, documents, snapshots, feeds),
-MCP and OAuth, and serves the Study web app (`apps/study/web`). The wiki and recordings are not
-ported yet (plans 2a-4, 2b): `/api/capabilities` reports `ported`, and the web app hides them.
+the knowledge module's Workers copy (`@nrvo/knowledge/workers`: space wikis in the space objects,
+the team wiki and the team index in a team object), MCP and OAuth, and serves the Study web app
+(`apps/study/web`). Recordings, search by meaning and `knowledge.export` are not ported yet
+(plans 2a-4b, 2a-4c, 2b): `/api/capabilities` reports `ported`, and the web app hides recordings
+and exports.
 Design: `docs/superpowers/specs/2026-12-14-plan-2a-study-on-workers-design.md`.
 
 ## Layout
@@ -17,7 +20,10 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
   kernel.ts       Register/Names augmentation; op inputs from @nrvo/study-server/contract
   mcp.ts          Study's MCP name and instructions (verbatim from Postgres Study)
   objects/        AccountObject (identity, personal teams, the index of spaces), SpaceObject (one
-                  space: its row, jobs, change log, outbox); stubs.ts, current.ts
+                  space: its row, jobs, wiki, change log, outbox), TeamObject (one team: its
+                  shared wiki, the team index, change log, outbox); stubs.ts, current.ts
+  knowledge.ts    Study as host of @nrvo/knowledge/workers (access, the team object, the
+                  documents a page cites, wiki messages between objects)
   schema/         account.ts and space.ts: Study's SQLite tables on each side
   scopes.ts       requireTeam (account side), requireSpace (space side)
   ops/            Study's own ops; index.ts registers them (and the documents module's)
@@ -25,7 +31,7 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
   fetchService.ts the signed client of services/fetch (FETCH_URL, FETCH_SECRET); a test hook
   flows/          Workflows: DocFetchFlow (fetch, store in R2, extract), FeedPollFlow; steps.ts
                   (shared rules). Feeds are polled from each SpaceObject's own alarm.
-drizzle/        account/ and space/: one migration set per kind of object
+drizzle/        account/, space/ and team/: one migration set per kind of object
 scripts/        smoke.mjs (deployed checks), postgres-catalog.mjs (the parity snapshot)
 ```
 
@@ -36,6 +42,8 @@ scripts/        smoke.mjs (deployed checks), postgres-catalog.mjs (the parity sn
   `apps/study`; biome enforces it); descriptions are copied verbatim from
   `apps/study/server/src/ops/study.ts`. `src/catalog.test.ts` checks them against
   `src/__snapshots__/postgres-catalog.json` (`node scripts/postgres-catalog.mjs` rewrites it).
+  One exception, listed there with its reason: `wiki.move` gives the moved page a new id (a page
+  id names its object), and its description says so.
 - **Never import another Worker** or `@nrvo/kernel-pg` / `@nrvo/host-node`.
 - **A space lives in its own object;** the account object keeps the index of spaces (team, code,
   the space's latest record). The router reads a space's team from the index; an id it does not
