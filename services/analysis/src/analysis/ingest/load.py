@@ -3,7 +3,7 @@
 Both stores keep a ledger of the items they hold, so loading again does nothing, and dropping a store and loading
 again gives the same rows and ids: whatever a load decides depends only on the items up to it (and on entities that
 were not ingested, which a rebuild keeps). Anything decided with other knowledge is decided at fetch time and kept in
-the item (``adoptions``).
+the item (``adoptions``, ``handovers``).
 
 An item goes into each store whole, in one transaction with its ledger row: ``loaded``, ``partial`` (some symbols of a
 pack rejected), ``failed`` (nothing loaded, ``error`` says why) or ``skipped`` (nothing in it for that store). Only a
@@ -13,6 +13,7 @@ bad item is ``failed``. A full disk or a bug raises instead and leaves the item 
 import hashlib
 import logging
 import math
+import re
 import threading
 import zipfile
 import zlib
@@ -27,13 +28,14 @@ from typing import Any
 import duckdb
 
 from ..store.archive import Archive, Item
-from ..store.catalog import AttrFact, Catalog, insert_attrs, visible_attrs_sql
+from ..store.catalog import AttrFact, Catalog, handovers_sql, insert_attrs, visible_attrs_sql
 from ..store.market import MarketStore
 from . import BadAnswer, gscpi, nasdaq, yahoo
 
 log = logging.getLogger("analysis.ingest")
 
 RENAME_DAYS = 10  # a new name on the same symbol is a rename only between files at most this far apart
+COMMON = 20  # a word in more names of a file than this says nothing about which company it is
 ABSENT_DAYS = 5  # file days running without a symbol before it counts as delisted
 
 # What a bad item can raise. Any other database error is about us or the machine, not about the item.
@@ -120,6 +122,24 @@ def _begins(short: str, long: str) -> bool:
     """``short`` is the first whole words of ``long``: "Apple Inc." of "Apple Inc. - Common Stock"."""
     short, long = short.strip().casefold(), long.casefold()
     return bool(short) and long.startswith(short) and not (short[-1].isalnum() and long[len(short) :][:1].isalnum())
+
+
+def handovers(catalog: Catalog, ids: Sequence[str], day: date) -> dict[str, dict]:
+    """``{entity id: {"since", "from"}}`` of the assets whose symbol the files showed passing to them: the first file
+    day here and the ids that had it before.
+
+    Call it when the bars are fetched and archive the answer with them; the loader only looks at the archived one.
+    """
+    rows = (
+        catalog.cursor()
+        .execute(
+            f"SELECT entity_id, since, others FROM ({handovers_sql(day)}) "
+            "WHERE seen AND entity_id IN (SELECT unnest(?::VARCHAR[])) ORDER BY entity_id",
+            [list(ids)],
+        )
+        .fetchall()
+    )
+    return {id: {"since": since.isoformat(), "from": others} for id, since, others in rows}
 
 
 class Loader:
@@ -318,6 +338,18 @@ def _listings_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, file: nasda
     return _Outcome("loaded", rows=len(step.facts))
 
 
+# Legal forms and kinds of security: in so many names that they never tell two companies apart.
+_FORMS = frozenset(
+    """inc incorporated corp corporation co company companies ltd limited plc llc lp holding holdings group trust fund
+    etf the and of common stock class ordinary share shares unit units warrant warrants right rights preferred series
+    american depositary each representing""".split()  # noqa: SIM905
+)
+
+
+def _words(name: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", name.casefold()) if len(w) > 1} - _FORMS
+
+
 class _ListingStep:
     """What one day's files change. The rules lean to a new entity: a wrong split can be aliased later, a wrong
     merge cannot be taken apart."""
@@ -333,6 +365,8 @@ class _ListingStep:
         self._adopt: dict[str, str] = item.meta.get("adopt") or {}
         self._ids = {s.entity_id for s in states}
         self._holder = {s.symbol: s for s in states if s.symbol}
+        self._words: Counter[str] | None = None  # in how many names of the file each word is
+        self._newcomers: list[set[str]] = []
         # As the last file had it.
         self._before = [s for s in states if s.last_day == last and s.symbol]
 
@@ -374,6 +408,7 @@ class _ListingStep:
                 and holder.entity_id not in gone_elsewhere
                 and holder.etf == row.etf
                 and row.name not in left  # else it may be the other asset that has come to this symbol
+                and self._same_company(holder.name, row)
             ):
                 same.append((holder, row))
             else:
@@ -394,6 +429,18 @@ class _ListingStep:
             for state in self.states:
                 if state.last_day < self._day and not state.gone:
                     self._absent(state)
+
+    def _same_company(self, before: str, row: nasdaq.Listing) -> bool:
+        """Whether a new name on the same symbol can be taken for a rename: it keeps a word of the old one that few
+        names have, and no symbol that is new in this file keeps as many. Anything less may be a takeover of the
+        symbol, which the files do not show in any other way."""
+        if self._words is None:
+            known = {s.symbol for s in self._before}
+            self._words = Counter(w for r in self._file.rows for w in _words(r.name))
+            self._newcomers = [_words(r.name) for r in self._file.rows if r.symbol not in known]
+        old = {w for w in _words(before) if self._words[w] <= COMMON}
+        kept = len(old & _words(row.name))
+        return kept > 0 and all(len(old & other) < kept for other in self._newcomers)
 
     def _refuse_short(self) -> None:
         """Each file by itself: the smaller one could be all but empty and leave more than half of the sum."""
@@ -469,6 +516,7 @@ class _Series:
     entity_id: str
     known_on: date  # the day of the download
     chart: yahoo.Chart
+    handover: dict | None = None  # when the symbol passed to this asset, and from which ones (``handovers``)
 
 
 @dataclass(frozen=True)
@@ -497,7 +545,8 @@ def _read_bars(bodies: list[tuple[bytes, dict]], item: Item) -> _Pack:
         except (BadAnswer, yahoo.NoData) as e:
             rejected.append(Rejected(symbol, id, str(e)))
             continue
-        series[id] = _Series(symbol, id, _utc_day(fetched_at), chart)
+        handover = (item.meta.get("handovers") or {}).get(id)
+        series[id] = _Series(symbol, id, _utc_day(fetched_at), chart, handover)
     return _Pack(len(bodies), list(series.values()), rejected)
 
 
@@ -605,7 +654,7 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> None:
                 "unnest(?::DOUBLE[]), unnest(?::DOUBLE[])",
                 [s.entity_id, days, kinds, ratios, amounts, slacks],
             )
-    _cut_former_holders(con)
+    _cut_former_holders(con, series)
     latest = ", ".join(
         f"CASE WHEN r.entity_id IS NULL THEN b.{c} ELSE r.{c} END AS {c}"
         for c in ("open", "high", "low", "close", "volume")
@@ -622,50 +671,58 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> None:
     """)
 
 
-def _cut_former_holders(con: duckdb.DuckDBPyConnection) -> None:
-    """Take another asset's history out of the answers.
+def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> None:
+    """Take out of an answer what may be another company's: the source may go on giving a symbol's old bars.
 
-    When a symbol passes to another company, the source may go on giving the old company's bars under it. Of the days
-    both have, the first ones then have equal closes, until the new company's own begin (the old one may trade on
-    under another symbol). The cut is where equal days first lead the others by most: one chance match moves nothing.
-    It needs three days, or all there are. Once the asset has bars, only days before its first can be another's, and
-    one is enough: the window moves on, and in the end it holds a single old day. Bars before the listing that match
-    nobody stay: an asset that comes from another market has them too.
+    The listings say from which day on the symbol is this asset's. Once it has bars of its own from that day or
+    before, only what is older than those is left out. Until then everything up to that day is, which costs a real bar
+    of the day itself when there is one. The only proof that older bars are its own (an asset that comes from another
+    market has some) is that each former holder has stored bars on three or more of the same days, most of them
+    different.
     """
-    con.execute("""
+    passed = [(s.entity_id, s.handover["since"], former) for s in series if s.handover for former in s.handover["from"]]
+    if not passed:
+        return
+    ids, since, formers = map(list, zip(*passed, strict=True))
+    con.execute(
+        """
         CREATE TEMP TABLE cuts AS
-        WITH former AS (
-            SELECT DISTINCT n.entity_id, s.entity_id AS former_id
-            FROM new_series n JOIN series s ON s.symbol = n.symbol AND s.entity_id <> n.entity_id
+        WITH passed AS (
+            SELECT unnest(?::VARCHAR[]) AS entity_id, unnest(?::DATE[]) AS since, unnest(?::VARCHAR[]) AS former_id
         ), own AS (
             SELECT entity_id, min(date) AS first FROM bars
-            WHERE entity_id IN (SELECT entity_id FROM former) GROUP BY entity_id
-        ), common AS (
-            SELECT f.entity_id, f.former_id, n.date, o.first IS NOT NULL AS has_bars,
-                CASE WHEN abs(n.close - b.close) <= 0.001 * b.close THEN 1 ELSE -1 END AS same
-            FROM former f
-            JOIN bars b ON b.entity_id = f.former_id
-            JOIN new_bars n ON n.entity_id = f.entity_id AND n.date = b.date
-            LEFT JOIN own o ON o.entity_id = f.entity_id
-            WHERE o.first IS NULL OR n.date < o.first
-        ), leads AS (
-            SELECT *, sum(same) OVER (PARTITION BY entity_id, former_id ORDER BY date) AS lead,
-                count(*) OVER (PARTITION BY entity_id, former_id) AS days
-            FROM common
-        ), best AS (
-            SELECT entity_id, former_id, arg_max(date, (lead, DATE '1970-01-01' - date)) AS until, max(lead) AS lead,
-                any_value(days) AS days, any_value(has_bars) AS has_bars
-            FROM leads GROUP BY entity_id, former_id
+            WHERE entity_id IN (SELECT entity_id FROM passed) GROUP BY entity_id
+        ), theirs AS (
+            SELECT entity_id, date, close FROM (
+                SELECT entity_id, date, close, date AS known_on, src_seq FROM bars
+                WHERE entity_id IN (SELECT former_id FROM passed)
+                UNION ALL
+                SELECT entity_id, date, close, known_on, src_seq FROM bar_revisions
+                WHERE entity_id IN (SELECT former_id FROM passed)
+            ) QUALIFY row_number() OVER (PARTITION BY entity_id, date ORDER BY known_on DESC, src_seq DESC) = 1
+        ), compared AS (
+            SELECT p.entity_id, p.since, p.former_id, count(t.date) AS days,
+                count(t.date) FILTER (abs(n.close - t.close) <= 0.001 * t.close) AS same
+            FROM passed p
+            LEFT JOIN new_bars n ON n.entity_id = p.entity_id AND n.date <= p.since
+            LEFT JOIN theirs t ON t.entity_id = p.former_id AND t.date = n.date
+            GROUP BY ALL
         )
-        SELECT entity_id, max(until) AS until FROM best
-        WHERE lead > 0 AND (lead >= 3 OR lead = days OR has_bars) GROUP BY entity_id
-    """)
+        SELECT c.entity_id,
+            CASE WHEN any_value(o.first) <= c.since THEN any_value(o.first) - 1 ELSE c.since END AS until
+        FROM compared c LEFT JOIN own o ON o.entity_id = c.entity_id
+        GROUP BY c.entity_id, c.since
+        HAVING any_value(o.first) <= c.since OR NOT bool_and(c.days >= 3 AND 2 * c.same < c.days)
+        """,
+        [ids, since, formers],
+    )
     con.execute("DELETE FROM new_bars n USING cuts c WHERE c.entity_id = n.entity_id AND n.date <= c.until")
     con.execute("DELETE FROM new_actions a USING cuts c WHERE c.entity_id = a.entity_id AND a.ex_date <= c.until")
     con.execute("""
         UPDATE new_series SET first = (SELECT min(date) FROM new_bars b WHERE b.entity_id = new_series.entity_id),
-            last = (SELECT max(date) FROM new_bars b WHERE b.entity_id = new_series.entity_id)
-        WHERE entity_id IN (SELECT entity_id FROM cuts)
+            last = (SELECT max(date) FROM new_bars b WHERE b.entity_id = new_series.entity_id),
+            first_trade_date = CASE WHEN first_trade_date > c.until THEN first_trade_date END
+        FROM cuts c WHERE c.entity_id = new_series.entity_id
     """)
     con.execute("DROP TABLE temp.cuts")
 

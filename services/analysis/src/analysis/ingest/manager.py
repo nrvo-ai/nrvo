@@ -26,7 +26,7 @@ from ..store.catalog import Catalog
 from ..store.market import MarketStore
 from . import BadAnswer, gscpi, nasdaq, yahoo
 from .fetch import Answer, Fetcher, FetchFailed, SourceRefused, Stopped
-from .load import Loaded, Loader, adoptions
+from .load import Loaded, Loader, adoptions, handovers
 
 log = logging.getLogger("analysis.ingest")
 
@@ -533,7 +533,9 @@ class IngestManager:
                     failed.append((id, symbol, f"status {answer.status}"))
         finally:
             if answers:
-                b.unloaded.append(yahoo.archive_bars(self._archive, answers, {"ingest": job.id}))
+                passed = handovers(self._catalog, [id for _, id, _ in answers], self._clock().date())
+                meta = {"ingest": job.id, "handovers": passed}
+                b.unloaded.append(yahoo.archive_bars(self._archive, answers, meta))
                 b.outcomes.update({id: None for _, id, _ in answers})
             b.outcomes.update({id: why for id, _, why in failed})
             now = self._clock()

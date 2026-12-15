@@ -71,6 +71,11 @@ python -m analysis.ingest stooq-import /path/to/d_us_txt.zip   # copies it into 
 python -m analysis.ingest stooq-check --symbols AAPL,WMT       # our fully adjusted closes against Stooq's
 ```
 
+For a symbol that looks wrong it names the days without volume and the dividends and splits at which the two part.
+Three known differences, none of them an error of ours (December 2026): Stooq lacks ZIM's dividend of December 2024;
+it takes Walmart's dividends of 1986 to 2000 out of the prices more than once; and it leaves out days on which Yahoo
+reports no trading and repeats the last price (BDRY in 2018).
+
 ## Test
 
 ```

@@ -438,7 +438,7 @@ def test_coverage(full):
     note = row.pop("note")
     n = len(HISTORY + SESSIONS)
     assert row == {
-        "assets": 2, "listed": 1, "delisted": 1, "unknown": 0,
+        "assets": 2, "listed": 1, "delisted": 1, "unknown": 0, "symbolsReused": 0,
         "listedInFiles": len(full.ids()) - 1,
         "bars": n + len([d for d in HISTORY + SESSIONS if d < D("2026-04-02")]) - 1,
         "firstBar": "2025-12-30", "lastBar": str(SESSIONS[-1]), "listingsSince": "2026-03-23",
@@ -451,7 +451,13 @@ def test_coverage(full):
     ]
 
     rows = {r["entityId"]: r for r in full.read("ingest.coverage", {"by": "asset", "ids": [A, gone, GSCPI_ID, NOBODY]})}
-    fetch = {"lastFetchStatus": None, "lastFetchAt": None, "lastFetchError": None}
+    fetch = {
+        "symbolSince": None,
+        "formerHolder": None,
+        "lastFetchStatus": None,
+        "lastFetchAt": None,
+        "lastFetchError": None,
+    }
     assert rows == {
         A: {
             "entityId": A, "firstBar": "2025-12-30", "lastBar": str(SESSIONS[-1]), "sessions": n, "missingSessions": 0,
@@ -467,6 +473,32 @@ def test_coverage(full):
             "firstTradeDate": None, "status": "unknown", **fetch,
         },
     }  # fmt: skip
+
+
+def test_coverage_shows_a_symbol_that_changed_hands(desk):
+    """From the day it was known, and no longer once an alias says that both are one company."""
+    days = ["2026-03-02", "2026-03-03", "2026-03-04"]
+    ids = []
+    for day, name in zip(days, ["Alpha Inc", "Alpha Inc", "Beta Corp"], strict=True):
+        desk.put_listings(day, [("AAA", name)])
+        desk.load()
+        ids.append(desk.ids()["AAA"])
+    _, old, new = ids
+    history = [(d, 10.0 + i, 1) for i, d in enumerate([*days, "2026-03-05"])]
+    desk.put_bars(evening("2026-03-06"), ("AAA", new, chart("AAA", history)))
+    desk.load()
+    desk.run()
+
+    def seen(**more):
+        (row,) = desk.read("ingest.coverage", {"by": "asset", "ids": [new]}, **more)
+        (summary,) = desk.read("ingest.coverage", **more)
+        return row["symbolSince"], row["formerHolder"], row["firstBar"], summary["symbolsReused"]
+
+    assert seen() == ("2026-03-04", old, "2026-03-05", 1)
+    assert desk.read("ingest.coverage", {"by": "asset", "ids": [new]}, asOf="2026-03-04") == []
+    desk.catalog.add_alias(old, new)
+    desk.run()
+    assert seen() == (None, None, "2026-03-05", 0)
 
 
 def test_coverage_without_listings(apple):

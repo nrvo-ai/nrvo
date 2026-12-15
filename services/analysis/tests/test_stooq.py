@@ -199,7 +199,7 @@ def test_what_the_differences_go_with(check):
     assert f"{ex} dividend 10: ours 10.00%, Stooq 0.00%" in report
     assert f"{ex} dividend 10: ours 10.00%, Stooq 20.00%" in report
     missing = sum(v == 0 for _, _, v in untraded[1:])
-    assert f"{missing} of {missing} days only ours have volume 0 here" in report
+    assert f"{missing} of {missing} days only ours have volume 0" in report
 
 
 def test_report(check):

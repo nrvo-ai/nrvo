@@ -260,14 +260,17 @@ data answers `422 no_market_data` (`permanent: false`).
 - a bar is public on its own date, a split or dividend on its ex-date, whenever the service downloaded it;
   such rows carry no `backfilled` label, unlike the catalog's: that the date itself says when they were public is the
   rule, and masked reads return them;
-- a correction (another price or amount, a dividend that was taken back, an action that moved to another day or was
+- a correction (another price or amount, a dividend that was taken back while the answer still has others, an action that moved to another day or was
   missing from an earlier download that covered its day) is known on the day the service downloaded it: before that
   the earlier version is returned;
-- an answer of the source that does not continue the stored history is not loaded: its closes differ by a constant
-  ratio, it has no day in common, or a stored split is missing from it. The asset gets no new bars until the source
+- an answer of the source that does not continue the stored history is not loaded: its closes differ
+  by one ratio over all the common days or over the first of them, it has no day in common, or a stored split is
+  missing from it. The asset gets no new bars until the source
   agrees again; `ingest.coverage` by asset and the ingest's `message` give the reason;
-- an asset on a symbol that another one had before does not get that one's bars or actions, where the service has
-  them to compare with;
+- an asset whose symbol another one had before, as the listings files show, has no bars or actions from before the
+  day after the first file with the new holder: the source may go on giving the old company's under that symbol.
+  Earlier ones are there only when they are shown to be its own, by bars already stored for it or because the former
+  holder's stored bars are different ones;
 - a driver is returned as one whole release (a **vintage**), the latest downloaded by D. Before the first
   download there are no rows: the index is revised, and what was published then is not known;
 - prices are adjusted only for splits and dividends with an ex-date on or before D.
@@ -281,7 +284,8 @@ both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`):
 
 - **`bars.series`**: `params { ids, interval: "1d"|"1w"|"1mo" (default "1d"), adjust: "none"|"split"|"full" (default
   "split"), from, to, last: 1..2000 }`; rows `{entityId, date, open, high, low, close, volume}`, for `1w` and `1mo`
-  also `{through, sessions, complete}`. Prices are USD per share, `volume` is in shares; `open`, `high`, `low` and
+  also `{through, sessions, complete}`. Prices are USD per share, `volume` is in shares; a `volume` of 0 means
+  that the source reports no trading that day, and its bar then usually repeats the last price; `open`, `high`, `low` and
   `volume` can be null.
   - `last` keeps the newest n rows of each id, after `from` and `to`.
   - `adjust`: `none` is as traded; `split` divides prices and multiplies volumes by the later splits, up to D;
@@ -301,19 +305,25 @@ both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`):
   monthly, dated on the month's last day, in standard deviations from its average.
 - **`ingest.coverage`**: `params { by: "summary"|"year"|"asset" (default "summary"), ids (with "asset", and only then) }`.
   It says counts, never a share alone. Never masked (`hindsight`).
-  - `summary`: one row `{assets, listed, delisted, unknown, listedInFiles, bars, firstBar, lastBar, listingsSince,
-    note}`. `assets` have bars, and `listed`, `delisted` and `unknown` divide them; `listedInFiles` counts the assets
-    the listings files show as listed, with or without bars here. `listingsSince` is the day of the first listings
+  - `summary`: one row `{assets, listed, delisted, unknown, listedInFiles, symbolsReused, bars, firstBar, lastBar,
+    listingsSince, note}`. `assets` have bars, and `listed`, `delisted` and `unknown` divide them; `listedInFiles` counts the assets
+    the listings files show as listed, with or without bars here; `symbolsReused` counts the
+    assets with bars whose symbol another one had before (see `asset`). `listingsSince` is the day of the first listings
     file (null: none by D), and `note` says in words what that means: companies delisted before it have no price
     history here.
   - `year`: one row per calendar year with bars `{year, assets, delisted, survivorsOnly}`: assets with bars in that
     year, and how many of those are known by D to be delisted. `survivorsOnly` is true for every year before that of
     the first listings file, and for that year too when the file came after its first trading week.
   - `asset`: one row per id `{entityId, firstBar, lastBar, sessions, missingSessions, firstTradeDate, status,
-    lastFetchStatus, lastFetchAt, lastFetchError}`. `missingSessions` counts the days between the first and the last
+    symbolSince, formerHolder, lastFetchStatus, lastFetchAt, lastFetchError}`. `missingSessions` counts the days between the first and the last
     bar on which some asset in the store traded and this one has no bar: with few assets in the store it can miss
     gaps. `firstTradeDate` is the source's, as the run has it (null when after D). `status` is `listed`, `delisted`, or
-    `unknown` (no listings file has shown it, or its symbol has passed to another asset). An asset without bars has
+    `unknown` (no listings file has shown it, or its symbol has passed to another asset). `formerHolder` is the
+    id that had the asset's symbol before it did, and `symbolSince` the first file day here; both are null when there
+    is none. A new name on the same symbol is taken for a rename only when it keeps a telling word of the old one and
+    no new symbol in that file keeps as many; otherwise it is a new asset with a `formerHolder`. The two can still be
+    one company, and what the source has from before `symbolSince` may be missing or, when the change was before the
+    first listings file, may be the former holder's: look at both before you use a long history. An asset without bars has
     `sessions` 0; one of which nothing was known by D has no row. The last fetch (`ok` or `failed`) is **live**, not
     the run's: only the last attempt is kept, so it is null when that was after D.
 - **`ingest.status`**: `params { last: 1..100 (default 5) }`, the newest ingests first, one row per ingest and source:

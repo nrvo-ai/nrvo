@@ -244,7 +244,7 @@ def explain(ours: dict[date, float], theirs: dict[date, float], own: "_Own") -> 
     ):
         if untraded := sum(d in own.untraded for d in days):
             lines.append(
-                f"{untraded} of {len(days)} {what} have volume 0 here: our source reports no trading and repeats a price"
+                f"{untraded} of {len(days)} {what} have volume 0: our source reports no trading and repeats a price"
             )
     found = steps(ours, theirs, own.raw, own.events)
     if found:

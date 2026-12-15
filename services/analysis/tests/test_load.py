@@ -160,6 +160,25 @@ def test_a_symbol_handed_on_in_the_step_its_asset_moves(w):
     assert visible(w, old, DAYS[3])["ticker"] == "XYZ"
 
 
+@pytest.mark.parametrize(
+    ("name", "others"),
+    [
+        ("Beta Corp", [("ALPH", "Alpha Holdings")]),  # the old company is back under another symbol and name
+        ("Beta Corp", []),  # nothing says it is the same company
+        ("Alpha Gold Corp", [("ALPH", "Alpha Holdings")]),  # either could be the old one
+        ("Filler Holdings Inc", []),  # a word that many names have, and a legal form, say nothing
+    ],
+)
+def test_a_symbol_taken_over_by_the_next_file_is_a_new_asset(w, name, others):
+    crowd = [(f"G{a}{b}", f"Filler {a}{b}") for a in "ABCDE" for b in "ABCDE"]
+    before = ("AAA", "Filler Alpha Inc") if name.startswith("Filler") else A
+    old = listings(w, [before, *crowd])["AAA"]
+    ids = listings_from(w, 1, [("AAA", name), *others, *crowd])
+    assert old not in ids.values()
+    assert ids["AAA"] == stable_id("asset", "nasdaq", "AAA", DAYS[1])
+    assert w.facts(old)[3:] == [("ticker", None, DAYS[1], next_day(DAYS[1]))]
+
+
 def test_two_assets_that_trade_symbols_are_not_renamed_into_each_other(w):
     old = listings(w, [A, B])
     ids = listings_from(w, 1, [("AAA", "Beta Inc"), ("BBB", "Alpha Inc")])
@@ -503,32 +522,100 @@ def test_an_answer_without_a_stored_split_is_refused(w, adjusted):
     assert len(actions(w)) == 1 and w.mkt("SELECT * FROM bar_revisions") == []
 
 
-def test_the_former_holders_bars_stay_out_of_a_symbols_new_history(w):
-    """Every time they come, not only in the first answer."""
-    put(w, "2026-01-09", WEEK, dividends=[("2026-01-07", 0.5)])
-    new = [("2026-01-12", 7.0, 5), ("2026-01-13", 7.1, 5)]
-    for at, bars in (("2026-01-13", new[:1]), ("2026-01-14", new)):
-        assert put(w, at, WEEK + bars, id=E2, dividends=[("2026-01-07", 0.5)]).status == "loaded"
-    rows = w.mkt("SELECT date, close FROM bars WHERE entity_id = ? ORDER BY date", E2)
-    assert [(str(d), c) for d, c in rows] == [(d, c) for d, c, _ in new]
-    assert {r[0] for r in w.mkt("SELECT entity_id FROM corporate_actions")} == {E1}
+def sessions(n, start="2026-03-02"):
+    return [str(D(start) + timedelta(days=7 * (i // 5) + i % 5)) for i in range(n)]
 
 
-@pytest.mark.parametrize("start", [11, 15, 35])
-def test_a_former_holder_that_trades_on_under_another_symbol(w, start):
-    """Both keep their own bars, whenever the new holder is first downloaded and while the window moves on."""
-    days = [str(date(2026, 1, 5) + timedelta(days=7 * (i // 5) + i % 5)) for i in range(40)]
-    old = [(d, 100.0 + i, 1000) for i, d in enumerate(days)]  # moves to BBB after the 10th
-    new = [(d, 7.0 + i / 100, 5) for i, d in enumerate(days)]
-    put(w, days[10], old[:10])
-    put(w, days[35], old[:35], symbol="BBB")
-    for n in range(start, 37):
-        window = old[0 if n == start else max(0, n - 20) : 10] + new[10 if n == start else max(10, n - 20) : n]
-        answer = put(w, noon(days[n]) + timedelta(minutes=1), window, id=E2)
-        assert answer.status == "loaded", answer.error
-    rows = w.mkt("SELECT date, close FROM bars WHERE entity_id = ? ORDER BY date", E2)
-    assert [(str(d), c) for d, c in rows] == [(d, c) for d, c, _ in new[10:36]]
-    assert w.mkt("SELECT count(*) FROM bars WHERE entity_id = ?", E1) == [(35,)]
+def stored(w, id):
+    return [(str(d), c) for d, c in w.mkt("SELECT date, close FROM bars WHERE entity_id = ? ORDER BY date", id)]
+
+
+OLD = [(d, 100.0 + i, 1000) for i, d in enumerate(sessions(40, "2026-02-02"))]  # as many days before DAYS[0] as after
+NEW = [(d, 7.0 + i / 100, 5) for i, (d, _, _) in enumerate(OLD)]
+TAKEN = 25  # the place of DAYS[5], the first file day on which the symbol is the new company's
+
+
+@pytest.fixture(params=["delisted", "moved"])
+def passed_on(w, request):
+    """AAA passes from Alpha to Beta on DAYS[5]; Alpha is gone or trades on as ALPH. Returns both ids."""
+    listings(w, [A], [A], [A], [A], [A])
+    ids = [w.ids()["AAA"]]
+    after = [("AAA", "Beta Corp")] + ([("ALPH", "Alpha Inc")] if request.param == "moved" else [])
+    w.put_listings(DAYS[5], after)
+    w.load()
+    assert w.ids()["AAA"] != ids[0]
+    return ids[0], w.ids()["AAA"]
+
+
+def answer(n, full=False):
+    """What the source gives for AAA after session ``n``: Alpha's old days, then Beta's."""
+    first = 0 if full else max(0, n - 20)
+    return (OLD[:TAKEN] + NEW[TAKEN:])[first : n + 1]
+
+
+@pytest.mark.parametrize("alphas", [0, 10, 25])
+def test_a_former_holders_bars_never_reach_the_new_one(w, passed_on, alphas):
+    """Whether none, some or all of the former holder's bars are stored, in the first answer and as the window moves."""
+    alpha, beta = passed_on
+    if alphas:
+        put(w, OLD[alphas][0], OLD[:alphas], id=alpha)
+    for n in range(TAKEN, 40):
+        at = noon(OLD[n][0]) + timedelta(hours=15)
+        result = put(w, at, answer(n, n == TAKEN), id=beta, dividends=[(OLD[TAKEN - 2][0], 0.5)])
+        assert result.status == "loaded", result.error
+    # From the day after the first file that shows the new holder: that day's bar could be either's.
+    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[TAKEN + 1 :]]
+    assert {r[0] for r in w.mkt("SELECT entity_id FROM corporate_actions")} <= {alpha}
+    assert len(stored(w, alpha)) == alphas
+    before = w.dump()
+    w.loader.rebuild()
+    assert w.dump() == before
+
+
+def test_a_late_first_download_after_a_takeover(w, passed_on):
+    _, beta = passed_on
+    put(w, OLD[39][0], answer(38, full=True), id=beta)
+    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[TAKEN + 1 : 39]]
+
+
+def test_bars_that_are_shown_to_be_the_new_holders_own_are_kept(w, passed_on):
+    """It comes from another market and has a history; the former holder's stored bars are other ones."""
+    alpha, beta = passed_on
+    put(w, OLD[TAKEN][0], OLD[:TAKEN], id=alpha)
+    for n in (30, 39):
+        assert put(w, OLD[n][0], NEW[:n], id=beta).status == "loaded"
+    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[:39]]
+
+
+def test_an_asset_that_moves_to_a_used_symbol_keeps_its_history(w):
+    """Its own stored bars say which ones are its own, and nothing older is taken in with them."""
+    listings(w, [A, B], [A, B], [B], [B], [B])
+    beta = w.ids()["BBB"]
+    put(w, OLD[TAKEN][0], NEW[5:TAKEN], id=beta, symbol="BBB")
+    listings_from(w, 5, [("AAA", "Beta Inc")])
+    assert w.ids()["AAA"] == beta
+    assert put(w, OLD[31][0], OLD[:5] + NEW[5:31], id=beta).status == "loaded"
+    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[5:31]]
+
+
+def test_two_ids_with_one_symbol_and_one_history(w):
+    """Without a takeover in the files neither is the former holder, and neither loses its bars."""
+    put(w, "2026-01-09", WEEK)
+    put(w, "2026-01-12", WEEK, id=E2)
+    assert len(stored(w, E1)) == len(stored(w, E2)) == 4
+
+
+def test_the_former_holders_corrected_bars_are_the_ones_compared(w, passed_on):
+    """Most of its bars were corrected since, so the first versions would pass for another company's."""
+    alpha, beta = passed_on
+    bars = OLD[:9]
+    put(w, OLD[9][0], bars, id=alpha)
+    for at, corrected in ((10, (1, 2, 3)), (11, (4, 5, 6))):
+        bars = [(d, c * 1.05 if i in corrected else c, v) for i, (d, c, v) in enumerate(bars)]
+        assert put(w, OLD[at][0], bars, id=alpha).status == "loaded"
+    assert w.mkt("SELECT count(*) FROM bar_revisions") == [(6,)]
+    put(w, OLD[30][0], bars + NEW[TAKEN:30], id=beta)
+    assert stored(w, beta)[0][0] == OLD[TAKEN + 1][0]
 
 
 def test_an_action_that_moves_past_the_stored_days_is_not_there_twice(w):
@@ -544,13 +631,6 @@ def test_an_action_that_moves_past_the_stored_days_is_not_there_twice(w):
         ("2026-01-07", True, "2026-01-12"),
         ("2026-01-08", False, "2026-01-12"),
     ]
-
-
-def test_earlier_bars_that_are_not_the_former_holders_are_kept(w):
-    """An asset that comes from another market has a history from before it took the symbol."""
-    put(w, "2026-01-09", WEEK)
-    put(w, "2026-01-13", [(d, 7.0, 5) for d, _, _ in WEEK] + [("2026-01-12", 7.0, 5)], id=E2)
-    assert w.mkt("SELECT count(*) FROM bars WHERE entity_id = ?", E2) == [(5,)]
 
 
 def test_a_shorter_window_voids_nothing_before_it(w):

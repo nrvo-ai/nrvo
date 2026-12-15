@@ -17,7 +17,7 @@ from pydantic.alias_generators import to_camel
 from .contract import Day, Id
 from .reads import ReadCtx, named_read, utc_iso
 from .series import daily_sql, rollup_sql
-from .store.catalog import visible_attrs_sql
+from .store.catalog import handovers_sql, visible_attrs_sql
 from .store.market import first_bars_sql, known_actions_sql, known_bars_sql, known_drivers_sql
 
 Ids = Annotated[list[Id], Field(min_length=1, max_length=20)]
@@ -194,11 +194,13 @@ def _coverage_summary(ctx: ReadCtx, since: date | None) -> dict:
         SELECT count(*) AS assets, count(*) FILTER (s.status = 'listed') AS listed,
             count(*) FILTER (s.status = 'delisted') AS delisted, count(*) FILTER (s.status IS NULL) AS unknown,
             (SELECT count(*) FROM statuses WHERE status = 'listed') AS listed_in_files,
-            CAST(coalesce(sum(a.bars), 0) AS BIGINT) AS bars, min(a.first_bar) AS first_bar, max(a.last_bar) AS last_bar
+            count(h.entity_id) AS symbols_reused, CAST(coalesce(sum(a.bars), 0) AS BIGINT) AS bars,
+            min(a.first_bar) AS first_bar, max(a.last_bar) AS last_bar
         FROM (
             SELECT entity_id, count(*) AS bars, min(date) AS first_bar, max(date) AS last_bar
             FROM ({first_bars_sql(ctx.market_seq, ctx.day)}) GROUP BY entity_id
         ) a LEFT JOIN statuses s ON s.entity_id = a.entity_id
+        LEFT JOIN ({handovers_sql(ctx.day, "cat.entity_attrs")}) h ON h.entity_id = a.entity_id
         """,
     )
     if since is None:
@@ -237,7 +239,8 @@ def _first_week_end(year: int) -> date:
 
 def _coverage_by_asset(ctx: ReadCtx, ids: list[str]) -> list[dict]:
     """One row per id with a bar or an attribute by the day: an asset without bars says so, and one that came later
-    is as unknown as any other id."""
+    is as unknown as any other id. ``formerHolder`` had the same symbol before ``symbolSince``: the two may be one
+    company that the files did not show to be, and bars from before that day may be missing here."""
     visible = visible_attrs_sql(ctx.day, table="cat.entity_attrs")
     mine = _want(ctx, ids)
     rows = _rows(
@@ -256,11 +259,12 @@ def _coverage_by_asset(ctx: ReadCtx, ids: list[str]) -> list[dict]:
             coalesce(b.sessions, 0) AS sessions,
             (SELECT count(*) FROM days WHERE date BETWEEN b.first_bar AND b.last_bar) - b.sessions AS missing_sessions,
             CASE WHEN source.first_trade_date <= ? THEN source.first_trade_date END AS first_trade_date,
-            coalesce(s.status, 'unknown') AS status
+            coalesce(s.status, 'unknown') AS status, h.since AS symbol_since, h.former_id AS former_holder
         FROM wanted w
         LEFT JOIN spans b ON b.entity_id = w.entity_id
         LEFT JOIN source ON source.entity_id = w.entity_id
         LEFT JOIN statuses s ON s.entity_id = w.entity_id
+        LEFT JOIN ({handovers_sql(ctx.day, "cat.entity_attrs")}) h ON h.entity_id = w.entity_id
         WHERE b.entity_id IS NOT NULL OR w.entity_id IN (SELECT entity_id FROM ({visible}))
         ORDER BY w.asked
         """,

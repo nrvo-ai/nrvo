@@ -9,7 +9,7 @@ from test_gscpi import workbook
 
 from analysis.ingest import gscpi, nasdaq, yahoo
 from analysis.ingest.fetch import Answer
-from analysis.ingest.load import Loader, adoptions
+from analysis.ingest.load import Loader, adoptions, handovers
 from analysis.store.archive import Archive
 from analysis.store.catalog import Catalog
 from analysis.store.market import MarketStore
@@ -66,7 +66,9 @@ class World:
     def put_bars(self, at, *answers):
         """``answers``: (symbol, entity id, body)."""
         at = noon(at) if isinstance(at, str) else at
-        return yahoo.archive_bars(self.archive, [(s, e, Answer(200, body, f"y/{s}", at)) for s, e, body in answers])
+        passed = handovers(self.catalog, [e for _, e, _ in answers], at.date())
+        answers = [(s, e, Answer(200, body, f"y/{s}", at)) for s, e, body in answers]
+        return yahoo.archive_bars(self.archive, answers, {"handovers": passed})
 
     def put_gscpi(self, at, rows):
         return gscpi.archive_gscpi(self.archive, Answer(200, workbook(rows), "g", noon(at)))

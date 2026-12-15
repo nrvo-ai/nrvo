@@ -59,6 +59,38 @@ def visible_attrs_sql(day: date, masked: bool = False, table: str = "entity_attr
 """
 
 
+def handovers_sql(day: date, table: str = "entity_attrs") -> str:
+    """``(entity_id, since, former_id, others, seen)``: the entities whose symbol another one had before, by ``day``.
+
+    ``since`` is the first day of the symbol here, ``former_id`` its last earlier holder and ``others`` all of them.
+    ``seen``: the listings files showed the change. Otherwise the symbol was already here in the first file, and when
+    it changed hands is not known. An id merged into this one by an alias is no other holder.
+    """
+    aliases = table.rpartition(".")[0]
+    aliases = f"{aliases}.aliases" if aliases else "aliases"
+    return f"""
+        WITH changes AS (
+            SELECT entity_id, value, valid_from, valid_to, recorded_at, src_seq FROM {table}
+            WHERE attr = 'ticker' AND valid_from <= DATE '{day.isoformat()}'
+                AND (known_at IS NULL OR CAST(known_at AS DATE) <= DATE '{day.isoformat()}')
+            WINDOW facts AS (PARTITION BY entity_id ORDER BY valid_from, recorded_at, src_seq NULLS FIRST)
+            QUALIFY value IS DISTINCT FROM lag(value) OVER facts OR lag(entity_id) OVER facts IS NULL
+        ), held AS (
+            SELECT entity_id, value, valid_from, coalesce(valid_to, lead(valid_from) OVER (
+                PARTITION BY entity_id ORDER BY valid_from, recorded_at, src_seq NULLS FIRST)) AS until
+            FROM changes
+        )
+        SELECT h.entity_id, h.valid_from AS since, arg_max(f.entity_id, (f.until, f.entity_id)) AS former_id,
+            list(DISTINCT f.entity_id ORDER BY f.entity_id) AS others,
+            coalesce(h.valid_from > (SELECT min(valid_from) FROM {table} WHERE attr = 'ticker' AND src_seq IS NOT NULL),
+                false) AS seen
+        FROM held h JOIN held f ON f.value = h.value AND f.entity_id <> h.entity_id AND f.until <= h.valid_from
+        WHERE h.value IS NOT NULL AND h.until IS NULL
+            AND NOT EXISTS (SELECT 1 FROM {aliases} a WHERE a.old_id = f.entity_id AND a.new_id = h.entity_id)
+        GROUP BY h.entity_id, h.valid_from
+    """
+
+
 @dataclass(frozen=True)
 class AttrFact:
     """One row of ``entity_attrs``. ``value`` None: no value from ``valid_from`` on. ``known_at`` is None exactly
