@@ -625,25 +625,40 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> None:
 def _cut_former_holders(con: duckdb.DuckDBPyConnection) -> None:
     """Take another asset's history out of the answers.
 
-    When a symbol passes to another company, the source may go on giving the old company's bars under it. An answer
-    whose closes are those of a former holder of the symbol begins after the last bar stored for that one. Bars before
-    the listing that match nobody stay: an asset that comes from another market has them too.
+    When a symbol passes to another company, the source may go on giving the old company's bars under it. Of the days
+    both have, the first ones then have equal closes, until the new company's own begin (the old one may trade on
+    under another symbol). The cut is where equal days lead the others by most, so a chance match does not move it.
+    It needs three days, or all there are. Once the asset has bars, only days before its first can be another's, and
+    one is enough: the window moves on, and in the end it holds a single old day. Bars before the listing that match
+    nobody stay: an asset that comes from another market has them too.
     """
     con.execute("""
         CREATE TEMP TABLE cuts AS
         WITH former AS (
             SELECT DISTINCT n.entity_id, s.entity_id AS former_id
             FROM new_series n JOIN series s ON s.symbol = n.symbol AND s.entity_id <> n.entity_id
-        ), theirs AS (
-            SELECT f.entity_id, f.former_id, b.date, b.close
-            FROM former f JOIN bars b ON b.entity_id = f.former_id
-        ), same AS (
-            SELECT t.entity_id, t.former_id
-            FROM theirs t JOIN new_bars n ON n.entity_id = t.entity_id AND n.date = t.date
-            GROUP BY t.entity_id, t.former_id
-            HAVING 2 * count(*) FILTER (abs(n.close - t.close) <= 0.001 * t.close) > count(*)
+        ), own AS (
+            SELECT entity_id, min(date) AS first FROM bars
+            WHERE entity_id IN (SELECT entity_id FROM former) GROUP BY entity_id
+        ), common AS (
+            SELECT f.entity_id, f.former_id, n.date, o.first IS NOT NULL AS has_bars,
+                CASE WHEN abs(n.close - b.close) <= 0.001 * b.close THEN 1 ELSE -1 END AS same
+            FROM former f
+            JOIN bars b ON b.entity_id = f.former_id
+            JOIN new_bars n ON n.entity_id = f.entity_id AND n.date = b.date
+            LEFT JOIN own o ON o.entity_id = f.entity_id
+            WHERE o.first IS NULL OR n.date < o.first
+        ), leads AS (
+            SELECT *, sum(same) OVER (PARTITION BY entity_id, former_id ORDER BY date) AS lead,
+                count(*) OVER (PARTITION BY entity_id, former_id) AS days
+            FROM common
+        ), best AS (
+            SELECT entity_id, former_id, arg_max(date, (lead, date)) AS until, max(lead) AS lead,
+                any_value(days) AS days, any_value(has_bars) AS has_bars
+            FROM leads GROUP BY entity_id, former_id
         )
-        SELECT entity_id, max(t.date) AS until FROM theirs t SEMI JOIN same USING (entity_id, former_id) GROUP BY ALL
+        SELECT entity_id, max(until) AS until FROM best
+        WHERE lead > 0 AND (lead >= 3 OR lead = days OR has_bars) GROUP BY entity_id
     """)
     con.execute("DELETE FROM new_bars n USING cuts c WHERE c.entity_id = n.entity_id AND n.date <= c.until")
     con.execute("DELETE FROM new_actions a USING cuts c WHERE c.entity_id = a.entity_id AND a.ex_date <= c.until")
@@ -760,7 +775,8 @@ def _write_bars(con: duckdb.DuckDBPyConnection, seq: int) -> int:
 def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
     """A first version is public by its ex-date; a change, a return or a void is known on the day of the download.
 
-    So is an action inside the days already stored: an earlier answer covered its ex-date and did not have it.
+    So is an action inside the days already stored: an earlier answer covered its ex-date and did not have it. And so
+    is one equal to an action the same answer takes back: it has moved, and a day must not have both.
     Only a missing action inside the answer's span is void. The first day is left out: the span may begin during it.
     A missing dividend is void only when the answer has others: the source sometimes sends none at all. (An answer
     without a stored split gets here only when the split has moved to another day.)
@@ -771,10 +787,19 @@ def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
         WITH old AS ({_OLD_ACTIONS}), stored AS (
             SELECT entity_id, min(date) AS first, max(date) AS last FROM bars
             WHERE src_seq < $seq AND entity_id IN (SELECT entity_id FROM new_series) GROUP BY entity_id
+        ), gone AS (
+            SELECT o.* FROM old o
+            JOIN new_series s ON s.entity_id = o.entity_id AND o.ex_date > s.first AND o.ex_date <= s.last
+            ANTI JOIN new_actions n ON n.entity_id = o.entity_id AND n.ex_date = o.ex_date AND n.kind = o.kind
+            WHERE NOT o.voided AND (o.kind = 'split' OR EXISTS (
+                SELECT 1 FROM new_actions d WHERE d.entity_id = o.entity_id AND d.kind = 'dividend'))
         )
         SELECT entity_id, ex_date, kind, ratio, amount, voided, known_on, $seq FROM (
             SELECT n.entity_id, n.ex_date, n.kind, n.ratio, n.amount, false AS voided,
                 CASE WHEN o.entity_id IS NULL AND (b.entity_id IS NULL OR n.ex_date <= b.first OR n.ex_date > b.last)
+                        AND NOT EXISTS (SELECT 1 FROM gone g WHERE g.entity_id = n.entity_id AND g.kind = n.kind
+                            AND abs(coalesce(g.ratio, g.amount) - coalesce(n.ratio, n.amount))
+                                <= greatest(1e-4 * coalesce(g.ratio, g.amount), n.slack))
                     THEN n.ex_date ELSE greatest(s.known_on, n.ex_date) END AS known_on
             FROM new_actions n
             JOIN new_series s ON s.entity_id = n.entity_id
@@ -785,11 +810,7 @@ def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
                 OR abs(n.amount - o.amount) > greatest(1e-4 * o.amount, n.slack)
             UNION ALL
             SELECT o.entity_id, o.ex_date, o.kind, o.ratio, o.amount, true, greatest(s.known_on, o.ex_date)
-            FROM old o
-            JOIN new_series s ON s.entity_id = o.entity_id AND o.ex_date > s.first AND o.ex_date <= s.last
-            ANTI JOIN new_actions n ON n.entity_id = o.entity_id AND n.ex_date = o.ex_date AND n.kind = o.kind
-            WHERE NOT o.voided AND (o.kind = 'split' OR EXISTS (
-                SELECT 1 FROM new_actions d WHERE d.entity_id = o.entity_id AND d.kind = 'dividend'))
+            FROM gone o JOIN new_series s ON s.entity_id = o.entity_id
         ) ORDER BY entity_id, ex_date, kind
         """,
         {"seq": seq},

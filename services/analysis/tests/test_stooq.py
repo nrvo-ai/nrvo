@@ -163,9 +163,10 @@ def test_only_what_was_known_by_the_last_day_counts(w, check):
     """A split, a correction and a voided dividend that came after the file must not move the comparison; a
     correction and a void from before it must."""
     ex = DAYS[3]
-    w.put_bars(DAYS[8], ("AAA", "e_AAA", chart("AAA", FLAT[:8], [], [(ex, 5.0)])))
+    w.put_bars(DAYS[8], ("AAA", "e_AAA", chart("AAA", FLAT[:8], [], [(DAYS[0], 1.0), (ex, 5.0)])))
     early = [(d, 90.0 if d == DAYS[5] else c, v) for d, c, v in FLAT[:9]]
-    w.put_bars(DAYS[9], ("AAA", "e_AAA", chart("AAA", early)))  # the dividend is void, one close is 90
+    # The second dividend is void, and one close is 90. The first has no close before it to take it out of.
+    w.put_bars(DAYS[9], ("AAA", "e_AAA", chart("AAA", early, [], [(DAYS[0], 1.0)])))
     w.load()
     late = [(d, 80.0 if d == DAYS[6] else 90.0 if d == DAYS[5] else c, v) for d, c, v in FLAT]
     late += [("2026-12-15", 50.0, 2000), ("2026-12-16", 50.0, 2000)]

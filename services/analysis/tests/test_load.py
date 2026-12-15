@@ -514,6 +514,38 @@ def test_the_former_holders_bars_stay_out_of_a_symbols_new_history(w):
     assert {r[0] for r in w.mkt("SELECT entity_id FROM corporate_actions")} == {E1}
 
 
+@pytest.mark.parametrize("start", [11, 15, 35])
+def test_a_former_holder_that_trades_on_under_another_symbol(w, start):
+    """Both keep their own bars, whenever the new holder is first downloaded and while the window moves on."""
+    days = [str(date(2026, 1, 5) + timedelta(days=7 * (i // 5) + i % 5)) for i in range(40)]
+    old = [(d, 100.0 + i, 1000) for i, d in enumerate(days)]  # moves to BBB after the 10th
+    new = [(d, 7.0 + i / 100, 5) for i, d in enumerate(days)]
+    put(w, days[10], old[:10])
+    put(w, days[35], old[:35], symbol="BBB")
+    for n in range(start, 37):
+        window = old[0 if n == start else max(0, n - 20) : 10] + new[10 if n == start else max(10, n - 20) : n]
+        answer = put(w, noon(days[n]) + timedelta(minutes=1), window, id=E2)
+        assert answer.status == "loaded", answer.error
+    rows = w.mkt("SELECT date, close FROM bars WHERE entity_id = ? ORDER BY date", E2)
+    assert [(str(d), c) for d, c in rows] == [(d, c) for d, c, _ in new[10:36]]
+    assert w.mkt("SELECT count(*) FROM bars WHERE entity_id = ?", E1) == [(35,)]
+
+
+def test_an_action_that_moves_past_the_stored_days_is_not_there_twice(w):
+    put(
+        w,
+        "2026-01-08",
+        [(d, 50.0 if d >= "2026-01-07" else 100.0, v) for d, _, v in WEEK[:3]],
+        splits=[("2026-01-07", 2, 1)],
+    )
+    bars = [(d, 50.0 if d >= "2026-01-08" else 100.0, v) for d, _, v in WEEK]
+    assert put(w, "2026-01-12", bars, splits=[("2026-01-08", 2, 1)]).status == "loaded"
+    assert [(a[0], a[3], a[4]) for a in actions(w)[1:]] == [
+        ("2026-01-07", True, "2026-01-12"),
+        ("2026-01-08", False, "2026-01-12"),
+    ]
+
+
 def test_earlier_bars_that_are_not_the_former_holders_are_kept(w):
     """An asset that comes from another market has a history from before it took the symbol."""
     put(w, "2026-01-09", WEEK)
