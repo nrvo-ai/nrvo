@@ -20,7 +20,7 @@ export { routerEnv } from './router.ts';
  * The areas of Study this server runs. The web app hides an area that is false; Postgres Study
  * sends no `ported`, and the web app shows everything then.
  */
-export const PORTED = { documents: true, wiki: false, recordings: false } as const;
+export const PORTED = { documents: true, wiki: true, recordings: false, exports: false } as const;
 
 function createApp(env: Env): Hono {
   const s = settings(env);

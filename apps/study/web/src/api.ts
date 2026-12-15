@@ -189,7 +189,7 @@ export const useTeamWikiPages = (teamId: string) =>
   });
 
 /** The areas of Study a server may not run yet (Study on Workers ports them one by one). */
-export type PortedArea = 'documents' | 'wiki' | 'recordings';
+export type PortedArea = 'documents' | 'wiki' | 'recordings' | 'exports';
 
 export interface Capabilities {
   googleAuth: boolean;
@@ -211,8 +211,9 @@ export function useCapabilities() {
 }
 
 /**
- * Whether this server runs an area (documents, wiki, recordings). A server that sends no `ported`
- * runs them all; until the capabilities load (the sign-in gate loads them first), nothing is.
+ * Whether this server runs an area (documents, wiki, recordings, exports). A server that sends
+ * no `ported` runs them all; until the capabilities load (the sign-in gate loads them first),
+ * nothing is.
  */
 export function usePorted(): (area: PortedArea) => boolean {
   const caps = useCapabilities();

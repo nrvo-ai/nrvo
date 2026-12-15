@@ -6,8 +6,14 @@ browser / agent ──► Worker (router: auth, OAuth, MCP, /api/rpc, assets)
           ┌───────────┴───────────────┐
    AccountObject (singleton)      SpaceObject (space:<id>, one per space)
    users, teams, tokens, OAuth    spaces (one row), jobs, changes, outbox,
-   personal_teams, spaces_index   documents tables + FTS5 (doc_sections_fts)
+   personal_teams, spaces_index   documents tables + FTS5 (doc_sections_fts),
+                                   wiki tables + FTS5 (pages, sections, claims)
                                    alarm: the outbox's retries and the next feed due
+                                   │ outbox: wiki.team (index messages) ─► TeamObject
+                                   │ wiki.object (wiki.move) ◄─► TeamObject / SpaceObject
+                                   │ prepare-time RPC: wikiView ─► TeamObject
+   TeamObject (team:<id>, one per team): the team wiki, its change log and outbox, and the team
+   index (every space page's names, links and citations, fed by the spaces' outboxes)
                                    │ outbox: space.indexed / space.updated ─► AccountObject
                                    │ outbox: job.start ─► Workflow (instance id = job id)
                                    ▼
@@ -45,3 +51,15 @@ browser / agent ──► Worker (router: auth, OAuth, MCP, /api/rpc, assets)
   reputable, and a domain entry covers the item.
 - **Waiting on jobs.** `jobs.list` with `waitSec` is a long-poll on the space's bus: every job
   change publishes `{ entity: 'job' }` after its commit.
+- **The wiki.** The knowledge module's Workers copy (`packages/knowledge/src/workers`) runs a
+  space's wiki in its space object and the team wiki in the team's object. Page ids name their
+  object (`newScopedId`), so the router needs no lookup. A space page reaches the team (team
+  pages its links resolve to, backlinks from other spaces, the team half of `wiki.search` and
+  `wiki.lint`) only in an op's `prepare`, by one RPC to the team object (`wikiView`); a team
+  object that does not answer gives an empty view marked unreachable, and the op goes on with
+  its own wiki. Every space page write sends the page's names, links and citations to the team
+  index through the outbox (`wiki.team`, idempotent; `graph.resend` rebuilds it).
+- **Moving a page** between a space and the team wiki gives it a new id in its destination (the
+  one op whose description differs from Postgres Study's). The source soft-deletes it and sends
+  `wiki.moveIn` through its outbox; undo is the source's (`wiki.moveUndo` removes the copy unless
+  it was edited since).

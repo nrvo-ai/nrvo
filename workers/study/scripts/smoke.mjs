@@ -6,7 +6,8 @@
 //
 // capabilities → create a space → rename it (the index learns it through the outbox) → an agent
 // token sees Study's MCP tools and no web-only ones → the OAuth flow (Factory's smoke-oauth.mjs)
-// → a document on example.com fetched through services/fetch (DocFetchFlow) → found by its words.
+// → a document on example.com fetched through services/fetch (DocFetchFlow) → found by its words
+// → a space page and a team page linking each other (the team index) → wiki.search finds it.
 // Steps 6–7 need the fetch service running with this Worker's FETCH_SECRET, and the internet.
 // Needs the dev sign-in (DEV_LOGIN=1): it signs in as smoke-study@example.com. Each run creates
 // one space and one token (revoked at the end). No secret is printed. Exits 0 when every step
@@ -60,9 +61,9 @@ async function op(name, input, what) {
 // 1. Capabilities: the unported areas are reported, so the web app hides them.
 const caps = await (await fetch(`${url}/api/capabilities`)).json();
 const ported = caps?.data?.ported;
-if (ported?.documents !== true || ported?.wiki !== false)
+if (ported?.documents !== true || ported?.wiki !== true || ported?.recordings !== false)
   fail(`capabilities: ${JSON.stringify(caps?.data)}`);
-pass('capabilities report documents ported and the wiki not yet');
+pass('capabilities report documents and the wiki ported, recordings not yet');
 
 // 2. Create a space; it is listed.
 const code = `S${randomBytes(4).toString('hex').toUpperCase()}`;
@@ -165,3 +166,47 @@ const found = await op('documents.find', { spaceId: space.id, query: 'example do
 if (!found.hits.some((h) => h.documentId === documentId))
   fail(`documents.find "example domain": ${JSON.stringify(found.hits.slice(0, 3))}`);
 pass(`documents.find "example domain" returns it (${found.hits.length} hit(s))`);
+
+// 8. A space page and a team page link each other: each shows the other's backlink once the team
+// index has the space page (its outbox), and lint finds no unresolved link.
+const spaceTitle = `Smoke concept ${code}`;
+const teamTitle = `Smoke shared ${code}`;
+const teamPage = await op(
+  'wiki.upsert',
+  {
+    teamId: space.teamId,
+    kind: 'concept',
+    title: teamTitle,
+    bodyMd: `Shared. See [[${spaceTitle}]].`,
+  },
+  'team page',
+);
+const spacePage = await op(
+  'wiki.upsert',
+  {
+    spaceId: space.id,
+    kind: 'concept',
+    title: spaceTitle,
+    bodyMd: `Smoke pages are flamingoes of testing. See [[${teamTitle}]].`,
+  },
+  'space page',
+);
+const linked = (page, from) => page.backlinks.some((b) => b.id === from);
+let teamGot = null;
+for (let i = 0; i < 20; i++) {
+  teamGot = await op('wiki.get', { pageId: teamPage.id }, 'team page get');
+  if (linked(teamGot, spacePage.id)) break;
+  await new Promise((r) => setTimeout(r, 500));
+}
+if (!linked(teamGot, spacePage.id)) fail('the team page lists no backlink from the space page');
+const spaceGot = await op('wiki.get', { pageId: spacePage.id }, 'space page get');
+if (!linked(spaceGot, teamPage.id)) fail('the space page lists no backlink from the team page');
+const lint = await op('wiki.lint', { spaceId: space.id }, 'lint');
+if (lint.unresolved.length) fail(`wiki.lint unresolved: ${JSON.stringify(lint.unresolved)}`);
+pass('a space page and a team page link each other: backlinks both ways, lint clean');
+
+// 9. wiki.search finds the space page by a word of its body (FTS5, stemmed).
+const search = await op('wiki.search', { spaceId: space.id, query: 'flamingo' }, 'search');
+if (search.hits[0]?.pageId !== spacePage.id)
+  fail(`wiki.search "flamingo": ${JSON.stringify(search.hits.slice(0, 3))}`);
+pass(`wiki.search "flamingo" finds the space page (${search.hits.length} hit(s))`);
