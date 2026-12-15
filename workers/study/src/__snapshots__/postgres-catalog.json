@@ -343,6 +343,51 @@
     }
   },
   {
+    "name": "spaces.resolveProposal",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Accept (add to the allowlist) or dismiss one proposed source of a space, by its kind and value, in one step: the space row is locked, so a proposal an agent adds meanwhile is never lost. Managers only.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "domain",
+            "rss",
+            "atom",
+            "arxiv_query",
+            "changelog",
+            "youtube_channel"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "accept": {
+          "type": "boolean",
+          "description": "true: add it to the allowlist; false: dismiss it."
+        }
+      },
+      "required": [
+        "spaceId",
+        "kind",
+        "value",
+        "accept"
+      ]
+    }
+  },
+  {
     "name": "tokens.list",
     "kind": "read",
     "surfaces": [
@@ -520,6 +565,452 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 55
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "documents.propose",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Add a web page, blog post, paper or PDF to a space's documents by URL (spaceId from the variant's space listing). If the URL falls under a `domain` entry of the space's allowlist (sources.list) at trust \"primary\" or \"reputable\", the document is approved at once and the server fetches it in the background (robots.txt respected; a dated snapshot of its text is kept); otherwise it waits as \"proposed\" until a space owner/admin approves it in the web app — agents cannot approve. The variant may narrow which matches approve an agent's proposal (see its documentation). arXiv links (abs/pdf/html) are fetched as the HTML version when arXiv has one, else the PDF. The URL is normalized (fragment and tracking parameters dropped); proposing a URL already in the space returns the existing document (created: false). `note` says why the document matters (shown to the reviewer). Read the text with documents.read once lastFetchedAt / latestSnapshotId are set (fetching usually takes seconds). Recorded in the change log.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "spaceId",
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "documents.approve",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Approve a proposed, rejected or withdrawn document (space owner/admin, web app only): the server then fetches it (again, for a withdrawn one: it keeps its earlier snapshots, and unchanged bytes add none). Approving an off-allowlist URL allows fetching that one document (not its whole domain). Bad request if it is already approved.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "documentId"
+      ]
+    }
+  },
+  {
+    "name": "documents.refetch",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Fetch an approved document again (documentId from documents.list): queues a background fetch — the way to retry a document whose fetch or extraction failed (documents.list shows `fetchError`), or to pick up a newer version now instead of waiting. New bytes add a dated snapshot; unchanged bytes add none, but if the latest snapshot has no text (its extraction failed) they are extracted again. Refused (bad_request) unless the document is approved, and (conflict) while a fetch or extraction of it is already queued or running — wait for it with jobs_list `documentId` and `waitSec` instead. Same access as documents.propose. Not in the change log (nothing to undo: fetch results are source data). Returns the document; check `fetchError` / `latestSnapshotId` again once the job is done.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "documentId"
+      ]
+    }
+  },
+  {
+    "name": "documents.note",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Triage a proposed document (documentId from documents_list with status \"proposed\"): set a note for the person who will approve or reject it, optionally a topic hint — the topic hub it would feed (as titled in the space's topic map) or \"off-topic\" — and a verdict: \"relevant\", \"maybe\" or \"off-topic\" (people filter and bulk-approve or reject the queue by it, and documents_list filters by it: always set one). Use it to work through many feed proposals (arXiv queries propose dozens): agents cannot approve or reject, but a note like \"off-topic: about protein folding, not agents\" or \"relevant: first eval of tool-use reliability\" lets a person decide quickly; the web app shows notes in the proposal queue. note replaces the previous triage note (\"\" clears it); topic replaces the hint (\"\" clears it; omit to keep it); verdict replaces the verdict (null clears it; omit to keep it). The proposer's own note (documents.propose `note`) is kept. Only proposed documents can be triaged (bad_request otherwise). Same access as documents.propose. Recorded in the change log (undoable). Returns the document with triageNote, triageTopic, triageVerdict, triagedBy and triagedAt.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Triage note for the reviewer (why approve or reject it); \"\" clears it."
+        },
+        "topic": {
+          "description": "The topic hub it would feed, as titled in the topic map, or \"off-topic\"; \"\" clears it. Omit to keep.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "verdict": {
+          "description": "Your verdict: \"relevant\" (approve it), \"maybe\" (a person should look closely) or \"off-topic\" (reject it); null clears it. Omit to keep.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "relevant",
+                "maybe",
+                "off-topic"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "documentId",
+        "note"
+      ]
+    }
+  },
+  {
+    "name": "documents.reject",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Reject a proposed document (space owner/admin, web app only), with an optional note for the proposer. A rejected document is never fetched. Bad request unless the document is proposed (withdraw an approved one with documents.withdraw).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "documentId"
+      ]
+    }
+  },
+  {
+    "name": "documents.withdraw",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Withdraw an approved document (space owner/admin, web app only) with a note saying why — it turned out unreliable, off-topic or superseded. It is never fetched again, documents.find leaves it out, and only owners/admins can still read it. Wiki citations of it stop counting as evidence: wiki.lint reports them (study.docCitations status \"withdrawn\"), every skill or agent page citing a claim that cites it gets a versions issue (approving does not clear it) that blocks export until that citation is replaced, and a claim left without enough support is also weak. Bad request unless the document is approved. Recorded in the change log; undoing it approves the document again.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Why it is withdrawn (shown with it)."
+        }
+      },
+      "required": [
+        "documentId",
+        "note"
+      ]
+    }
+  },
+  {
+    "name": "documents.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "List a space's documents, newest first: id, url, title, status (proposed/approved/rejected/withdrawn — withdrawn: approved once, then taken back by a person; never cite it), trust: the tier it counts at now, the higher of its own allowlist entry (while that still covers its URL) and the best domain entry covering its URL (null when none does), latestSnapshotId (null until fetched), lastFetchedAt and fetchError, and the triage (documents.note: triageNote, triageTopic, triageVerdict). Filter by status, by `verdict` (relevant, maybe, off-topic, or none for documents without one) or by `query` (case-insensitive, in title or URL); page with limit/offset (total = all matches).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "proposed",
+            "approved",
+            "rejected",
+            "withdrawn"
+          ]
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "relevant",
+            "maybe",
+            "off-topic",
+            "none"
+          ]
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "sources.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "A space's allowlist: what it trusts. kind \"domain\" (value: a domain such as anthropic.com — pages there and on its subdomains may be fetched; *.anthropic.com says \"every subdomain\" explicitly; a path entry such as github.com/anthropics covers only pages under that path on that host (its port, case-sensitive path) — and matching pages are approved at once when trust is primary or reputable, within the variant's approval rule), \"rss\"/\"atom\" (a feed URL), \"arxiv_query\" (an arXiv API search such as cat:cs.CR AND abs:\"prompt injection\") \"changelog\" (one page re-fetched on every poll) or \"youtube_channel\" (a YouTube channel id or URL: the variant's recording imports from it are approved at once at primary or reputable trust; never polled here); trust \"primary\" (the vendor's own docs and research), \"reputable\" (peer-reviewed, standards bodies, major labs) or \"community\". Feeds are polled every pollIntervalMin minutes (at least 15; lastPolledAt, pollError). A feed's new items become documents that wait as \"proposed\" for a person, unless the feed has autoApprove: true (set by a person in the web app; rss, atom and arxiv_query only): then items of a primary or reputable feed whose URL a domain entry covers are approved at once (a domain entry alone never approves a feed's items). At most 200 entries. Only owners/admins change it, in the web app.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "sources.poll",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Poll one feed of a space now instead of waiting for its nextPollAt (sourceId from sources.list; kinds rss, atom, arxiv_query and changelog — bad_request for domain and youtube_channel entries, which are never polled): queues the same background feed_poll the scheduler would. Its new items become documents as on a scheduled poll (proposed unless the feed has autoApprove); lastPolledAt, nextPollAt and pollError update when it finishes. Agents may call it (it fetches only what the allowlist already allows, like documents.refetch), and it is bounded: at most one poll of a feed queued or running at a time, none within 60 s of its last poll (conflict otherwise: wait with jobs_list kinds [\"feed_poll\"], status [\"queued\",\"running\"], waitSec 30, or until the cooldown passes), and arXiv API requests stay at least 3 s apart. Same access as documents.propose. Not in the change log (nothing to undo: poll results are source data). Returns the source as it is before the poll.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "sourceId"
+      ]
+    }
+  },
+  {
+    "name": "sources.save",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Change a space's allowlist (space owner/admin, web app only), in one of two forms. Replace: `sources` is the whole list — entries with an id are updated, entries without one added, and existing entries left out are removed. Add/remove: `add` adds entries (no id) or updates them (with id) and `remove` lists ids to remove; every other entry stays as it is. Domain entries are stored bare (no scheme, www., port, query or trailing slash) as a domain (anthropic.com), a whole-domain wildcard (*.anthropic.com) or a domain with a path prefix (github.com/anthropics, the path matched case-sensitively at segment boundaries, on the default port unless the entry names one (paths.example:8443/docs), never through an encoded / or \\ (%2F, %5C)); anything else is a bad request. A document counts at the most trusted of its own entry (while that still covers it) and any domain entry covering its URL, so changing an entry's trust or removing it changes what its documents count at in wiki.lint at once. At most 200 entries (more is a bad request). `autoApprove` (feeds only: rss, atom, arxiv_query; bad request on other kinds) approves a feed's new items at once when the feed is primary or reputable and a domain entry covers the item's URL; off by default (items wait as proposed), and omitting it keeps an entry's current setting. Each added, changed or removed entry is one change in the log. Returns the whole allowlist.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sources": {
+          "description": "The whole allowlist (replace form). Omit to use add/remove.",
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "domain",
+                  "rss",
+                  "atom",
+                  "arxiv_query",
+                  "changelog",
+                  "youtube_channel"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "trust": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "reputable",
+                  "community"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "pollIntervalMin": {
+                "type": "integer",
+                "minimum": 15,
+                "maximum": 10080
+              },
+              "autoApprove": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "value",
+              "trust"
+            ]
+          }
+        },
+        "add": {
+          "description": "Entries to add (no id) or update (with id); others stay as they are.",
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "domain",
+                  "rss",
+                  "atom",
+                  "arxiv_query",
+                  "changelog",
+                  "youtube_channel"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "trust": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "reputable",
+                  "community"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "pollIntervalMin": {
+                "type": "integer",
+                "minimum": 15,
+                "maximum": 10080
+              },
+              "autoApprove": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "value",
+              "trust"
+            ]
+          }
+        },
+        "remove": {
+          "description": "Ids of entries to remove; others stay as they are.",
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
         }
       },
       "required": [

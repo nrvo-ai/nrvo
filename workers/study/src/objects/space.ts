@@ -64,6 +64,7 @@ export class SpaceObject extends ScopedObjectBase<Env> {
 
   /** Both messages carry the space's record: the account stores it in its index. */
   protected override async deliver(kind: string, payload: unknown): Promise<void> {
+    if (kind === 'job.start') throw new Error('no flows yet');
     if (!(SPACE_MESSAGES as readonly string[]).includes(kind))
       throw new Error(`unknown outbox message ${kind}`);
     await accountObject(this.env).upsertSpaceIndex(payload as SpaceRecord);

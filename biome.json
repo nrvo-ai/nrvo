@@ -619,9 +619,19 @@
                   "@nrvo/kernel-pg": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
                   "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
                   "@nrvo/study-server": "Only @nrvo/study-server/contract (pure zod, the op inputs until plan 2b moves it here): never the Postgres server.",
-                  "@nrvo/factory": "Workers never import each other; move shared code into a package."
+                  "@nrvo/factory": "Workers never import each other; move shared code into a package.",
+                  "@nrvo/documents": "The documents module's root is its Postgres half: Workers use @nrvo/documents/workers, /contract and /service."
                 },
                 "patterns": [
+                  {
+                    "group": [
+                      "@nrvo/documents/**",
+                      "!@nrvo/documents/contract",
+                      "!@nrvo/documents/workers",
+                      "!@nrvo/documents/service"
+                    ],
+                    "message": "The documents module's root is its Postgres half: Workers use @nrvo/documents/workers, /contract and /service."
+                  },
                   {
                     "group": [
                       "**/apps/autologger/**",

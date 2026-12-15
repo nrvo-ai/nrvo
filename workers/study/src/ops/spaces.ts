@@ -2,18 +2,21 @@
 // source proposals, and spaces.init (internal: the space half of spaces.create). Every change the
 // account's index must reflect leaves through the outbox. Descriptions are Postgres Study's.
 
+import { docSources, normalizeSourceValue, spaceScopedId } from '@nrvo/documents/workers';
 import { enqueue } from '@nrvo/host';
 import {
   badRequest,
   type Ctx,
   conflict,
   defineOp,
+  notFound,
   pickFields,
   registerChangeEntity,
+  scopeTopic,
   snapshot,
   unavailable,
 } from '@nrvo/kernel';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { type SpaceRow, spaces } from '../schema/space.ts';
 import { requireSpace } from '../scopes.ts';
 import { recordOf, toSpace } from '../spaceRecord.ts';
@@ -163,6 +166,91 @@ defineOp({
     });
     await reindex(ctx, row!);
     return toSpace(recordOf(row!), access);
+  },
+});
+
+defineOp({
+  name: 'spaces.resolveProposal',
+  description:
+    'Accept (add to the allowlist) or dismiss one proposed source of a space, by its kind and value, in one step: the space row is locked, so a proposal an agent adds meanwhile is never lost. Managers only.',
+  kind: 'write',
+  surfaces: ['web'],
+  home: ({ spaceId }) => spaceRef(spaceId),
+  // The space object runs one op transaction at a time: that is the lock.
+  async run(ctx, input) {
+    const { space } = await requireSpace(ctx, input.spaceId, 'manage');
+    const key = (p: { kind: string; value: string }) => `${p.kind}:${p.value.toLowerCase()}`;
+    const want = key(input);
+    const proposal = space.proposedSources.find((p) => key(p) === want);
+    if (!proposal) throw notFound('Proposed source');
+    if (input.accept) {
+      const { proposedBy: _, ...entry } = proposal;
+      let value: string;
+      try {
+        value = normalizeSourceValue(entry.kind, entry.value);
+      } catch (e) {
+        throw badRequest(`Invalid ${entry.kind} source "${entry.value}": ${(e as Error).message}`);
+      }
+      const [dup] = await ctx.db
+        .select({ id: docSources.id })
+        .from(docSources)
+        .where(
+          and(
+            eq(docSources.spaceId, space.id),
+            eq(docSources.kind, entry.kind),
+            eq(docSources.value, value),
+          ),
+        );
+      if (!dup) {
+        const [source] = await ctx.db
+          .insert(docSources)
+          .values({
+            id: spaceScopedId('dsr', space.id),
+            spaceId: space.id,
+            teamId: space.teamId,
+            kind: entry.kind,
+            value,
+            trust: entry.trust,
+            label: entry.label ?? null,
+            notes: entry.notes ?? null,
+            approvedBy: ctx.actor.user.id,
+          })
+          .returning();
+        // Same change group as the proposal's removal: undoing this change removes the source.
+        await ctx.record({
+          entity: 'doc_source',
+          entityId: source!.id,
+          kind: 'create',
+          summary: `Added source ${source!.value}`,
+          showId: space.id,
+          teamId: space.teamId,
+          before: null,
+          after: snapshot(source),
+        });
+        ctx.publish(scopeTopic('space', space.id), {
+          type: 'invalidate',
+          entity: 'doc_source',
+          id: source!.id,
+        });
+      }
+    }
+    const [row] = await ctx.db
+      .update(spaces)
+      .set({ proposedSources: space.proposedSources.filter((p) => key(p) !== want) })
+      .where(eq(spaces.id, space.id))
+      .returning();
+    await ctx.record({
+      entity: 'space_proposals',
+      entityId: space.id,
+      kind: 'update',
+      summary: `${input.accept ? 'Allowlisted' : 'Dismissed'} proposed source ${proposal.value}`,
+      showId: space.id,
+      teamId: space.teamId,
+      before: pick(space, SPACE_PROPOSALS),
+      after: pick(row, SPACE_PROPOSALS),
+    });
+    await reindex(ctx, row!);
+    return toSpace(recordOf(row!), 'manage');
   },
 });
 

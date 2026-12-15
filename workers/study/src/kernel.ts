@@ -3,6 +3,7 @@
 // are Postgres Study's own (`@nrvo/study-server/contract`, pure zod): the single source until
 // plan 2b moves the contract here.
 
+import { type DocumentOpOutputs, documentOpInputs } from '@nrvo/documents/contract';
 import { useOpInputs } from '@nrvo/kernel';
 import { type StudyOwnOpOutputs, studyOwnOpInputs } from '@nrvo/study-server/contract';
 import { z } from 'zod';
@@ -19,9 +20,18 @@ const spacesInit = z.object({
   topicMap: z.array(z.string()),
 });
 
-export const workerOpInputs = { ...studyOwnOpInputs, 'spaces.init': spacesInit };
+export const workerOpInputs = {
+  ...studyOwnOpInputs,
+  ...documentOpInputs,
+  'spaces.init': spacesInit,
+};
 
-export type ChangeEntity = 'space' | 'space_proposals';
+export type ChangeEntity =
+  | 'space'
+  | 'space_proposals'
+  | 'document'
+  | 'document_triage'
+  | 'doc_source';
 
 /** Realtime messages: the web app refetches on these. */
 export type StudyBusMessage = { type: 'invalidate'; entity: string; id?: string };
@@ -32,7 +42,7 @@ declare module '@nrvo/kernel' {
   }
   interface Register {
     inputs: typeof workerOpInputs;
-    outputs: StudyOwnOpOutputs & { 'spaces.init': SpaceRecord };
+    outputs: StudyOwnOpOutputs & DocumentOpOutputs & { 'spaces.init': SpaceRecord };
     compactOutputs: Record<never, never>;
     busMessage: StudyBusMessage;
     device: { id: string };

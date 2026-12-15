@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
-/** The ops this Worker runs (Postgres Study's own, minus spaces.resolveProposal until 2a-3). */
+/** The ops this Worker runs: Postgres Study's own and the documents module's. */
 export const PORTED_OPS = [
   'me.get',
   'teams.list',
@@ -18,12 +18,23 @@ export const PORTED_OPS = [
   'spaces.create',
   'spaces.update',
   'spaces.proposeSource',
+  'spaces.resolveProposal',
   'tokens.list',
   'tokens.create',
   'tokens.revoke',
   'changes.list',
   'changes.revert',
   'jobs.list',
+  'documents.propose',
+  'documents.approve',
+  'documents.refetch',
+  'documents.note',
+  'documents.reject',
+  'documents.withdraw',
+  'documents.list',
+  'sources.list',
+  'sources.poll',
+  'sources.save',
 ];
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -33,7 +44,7 @@ process.env.STUDY_DATABASE_URL ??= 'postgres://catalog@127.0.0.1:1/none';
 await import(join(server, 'ops/index.ts'));
 // biome-ignore lint/style/noRestrictedImports: a Node script reading Postgres Study's catalog, not Worker code
 const { listOps } = await import('@nrvo/kernel-pg');
-const { studyOwnOpInputs } = await import(join(server, 'contract.ts'));
+const { studyOpInputs } = await import(join(server, 'contract.ts'));
 
 const ops = new Map(listOps().map((op) => [op.name, op]));
 const catalog = PORTED_OPS.map((name) => {
@@ -44,7 +55,7 @@ const catalog = PORTED_OPS.map((name) => {
     kind: op.kind,
     surfaces: [...op.surfaces],
     description: op.description,
-    input: z.toJSONSchema(studyOwnOpInputs[name], { io: 'input' }),
+    input: z.toJSONSchema(studyOpInputs[name], { io: 'input' }),
   };
 });
 const out = join(here, '../src/__snapshots__/postgres-catalog.json');

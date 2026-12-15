@@ -20,6 +20,7 @@ export default defineConfig({
         ]
       : [
           './src/schema/space.ts',
+          '../../packages/documents/src/workers/schema.ts',
           '../../packages/kernel/src/schema.ts',
           '../../packages/host/src/outboxSchema.ts',
         ],
