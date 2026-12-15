@@ -12,7 +12,13 @@ import {
   spaceScopedId,
 } from '@nrvo/documents/workers';
 import { enqueue } from '@nrvo/host';
-import { type ChangeEntity, type Ctx, registerChangeEntity, scopeTopic } from '@nrvo/kernel';
+import {
+  type ChangeEntity,
+  type Ctx,
+  homeOfId,
+  registerChangeEntity,
+  scopeTopic,
+} from '@nrvo/kernel';
 import { and, eq, inArray } from 'drizzle-orm';
 import { jobs } from './schema/space.ts';
 import { requireSpace } from './scopes.ts';
@@ -61,20 +67,35 @@ configureDocumentsWorkers({
   publish(ctx, spaceId, change) {
     invalidate(ctx, spaceId, change.entity, change.id);
   },
-  async startJob(ctx, job) {
+  async startJob(ctx, job, opts) {
     const id = spaceScopedId('job', job.spaceId);
     await ctx.db.insert(jobs).values({
       id,
       kind: job.kind,
       documentId: job.documentId ?? null,
       sourceId: job.sourceId ?? null,
-      status: 'queued',
+      status: opts?.running ? 'running' : 'queued',
       updatedAt: new Date(),
     });
-    const start: JobStart = { jobId: id, ...job };
-    await enqueue(ctx.db, { kind: 'job.start', payload: start });
+    if (!opts?.running) {
+      const start: JobStart = { jobId: id, ...job };
+      await enqueue(ctx.db, { kind: 'job.start', payload: start });
+    }
     invalidate(ctx, job.spaceId, 'job', id);
     return id;
+  },
+  async updateJob(ctx, jobId, patch) {
+    const [row] = await ctx.db
+      .update(jobs)
+      .set({
+        ...patch,
+        ...(patch.error ? { error: patch.error.slice(0, 1000) } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(jobs.id, jobId))
+      .returning({ id: jobs.id });
+    const home = row ? homeOfId(jobId) : null;
+    if (home) invalidate(ctx, home.id, 'job', jobId);
   },
   async hasActiveJob(ctx, q) {
     const [row] = await ctx.db

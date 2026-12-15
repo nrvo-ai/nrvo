@@ -9,7 +9,15 @@ import { type Actor, toRpcError } from '@nrvo/kernel';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { jobs } from './schema/space.ts';
-import { account, call, codeOf, inSpace, signUp } from './test/helpers.ts';
+import {
+  account,
+  call,
+  codeOf,
+  inSpace,
+  type SeedSection,
+  seedSnapshot,
+  signUp,
+} from './test/helpers.ts';
 
 interface Cast {
   ana: Actor; // owner (manage)
@@ -358,5 +366,194 @@ describe('undo', () => {
     await call(c.ana, 'changes.revert', { changeId: change.id });
     const { documents } = await call(c.ana, 'documents.list', { spaceId: c.spaceId });
     expect(documents[0]).toMatchObject({ id: document.id, status: 'proposed', decidedBy: null });
+  });
+});
+
+describe('reading', () => {
+  /** A space with example.com (primary) and docs.other.org (community) on its allowlist. */
+  async function library() {
+    const c = await cast();
+    await allow(c, [
+      { kind: 'domain', value: 'example.com', trust: 'primary' },
+      { kind: 'domain', value: 'other.org', trust: 'community' },
+    ]);
+    const add = async (url: string, title: string, sections: SeedSection[]) => {
+      const { document } = await call(c.ana, 'documents.propose', { spaceId: c.spaceId, url });
+      if (document.status !== 'approved')
+        await call(c.ana, 'documents.approve', { documentId: document.id });
+      await seedSnapshot(c.spaceId, document.id, { sections, title });
+      return document.id as string;
+    };
+    const caching = await add('https://example.com/caching', 'Prompt caching', [
+      { path: '1', heading: 'Overview', text: 'Prompt caching lets you reuse a long prefix.' },
+      { path: '2', heading: 'Pricing', text: 'Cache writes cost more; cache reads cost a tenth.' },
+      {
+        path: '3',
+        heading: 'Batching',
+        text: 'Batching runs requests asynchronously at half the price.',
+      },
+    ]);
+    const tools = await add('https://other.org/tools', 'Tool use', [
+      {
+        path: '1',
+        heading: 'Tools',
+        text: 'Define tools with a JSON schema; pricing is per token.',
+      },
+      { path: '2', heading: 'Beta', text: 'The beta header turns caching on for tools.' },
+    ]);
+    return { c, caching, tools };
+  }
+  const find = (c: Cast, query: string, more: object = {}) =>
+    call(c.agent, 'documents.find', { spaceId: c.spaceId, query, ...more }, 'mcp');
+
+  it('find: a "Pricing" section of a prompt caching page ranks first for "prompt caching pricing"', async () => {
+    const { c, caching } = await library();
+    const out = await find(c, 'prompt caching pricing');
+    expect(out.byMeaning).toBe(false);
+    expect(out.hits[0]).toMatchObject({
+      documentId: caching,
+      sectionPath: '2',
+      heading: 'Pricing',
+      trust: 'primary',
+      matchedBy: 'words',
+      title: 'Prompt caching',
+    });
+    expect(out.hits[0].snippet).toMatch(/«/);
+    expect(out.hits[0].fetchedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+  });
+
+  it('find: quoted phrase, -excluded and OR behave as web search syntax', async () => {
+    const { c, caching, tools } = await library();
+    // The phrase matches one section; sections holding half its words follow as partial matches.
+    const phrase = await find(c, '"half the price"');
+    expect(phrase.hits[0]).toMatchObject({ documentId: caching, sectionPath: '3' });
+    expect(phrase.relaxedQuery).toBe(true);
+    const exact = await find(c, '"half the price"', { limit: 1 });
+    expect(exact.hits).toHaveLength(1);
+    expect(exact.relaxedQuery).toBeUndefined();
+    const excluded = await find(c, 'caching -beta');
+    expect(excluded.hits.every((h: { documentId: string }) => h.documentId === caching)).toBe(true);
+    const either = await find(c, 'asynchronously OR schema');
+    expect(new Set(either.hits.map((h: { documentId: string }) => h.documentId))).toEqual(
+      new Set([caching, tools]),
+    );
+  });
+
+  it('find: partial matches follow full ones with relaxedQuery: true', async () => {
+    const { c } = await library();
+    const out = await find(c, 'cache pricing schema');
+    expect(out.relaxedQuery).toBe(true);
+    expect(out.hits.length).toBeGreaterThan(0);
+    const none = await find(c, 'prompt caching pricing', { limit: 1 });
+    expect(none.relaxedQuery).toBeUndefined();
+  });
+
+  it('find: trust ["primary"] keeps only primary documents', async () => {
+    const { c, caching } = await library();
+    const out = await find(c, 'pricing', { trust: ['primary'] });
+    expect(out.hits.length).toBeGreaterThan(0);
+    expect(out.hits.every((h: { documentId: string }) => h.documentId === caching)).toBe(true);
+  });
+
+  it.each(['NEAR(a b)', 'x*', '"open', '-only', 'title:x', '^caching', 'AND OR NOT', '""'])(
+    'find %j answers, never internal',
+    async (query) => {
+      const { c } = await library();
+      const out = await find(c, query);
+      expect(Array.isArray(out.hits)).toBe(true);
+    },
+  );
+
+  it('find never returns proposed, rejected or withdrawn documents', async () => {
+    const { c, caching } = await library();
+    await call(c.ana, 'documents.withdraw', { documentId: caching, note: 'superseded' });
+    const out = await find(c, 'caching');
+    expect(out.hits.some((h: { documentId: string }) => h.documentId === caching)).toBe(false);
+  });
+
+  it('read: fromSection reads a split section whole; a rejected document is not_found for a member, readable by a manager', async () => {
+    const { c, caching } = await library();
+    const read = await call(c.mo, 'documents.read', { documentId: caching, fromSection: '2' });
+    expect(read.snapshot.chars).toBeGreaterThan(0);
+    expect(read.outline.map((o: { path: string }) => o.path)).toEqual(['1', '2', '3']);
+    expect(read.sections[0]).toMatchObject({ path: '2', heading: 'Pricing' });
+    expect(read.snapshots).toHaveLength(1);
+    const parts = await call(c.mo, 'documents.read', { documentId: caching, fromSection: '2~3' });
+    expect(parts.sections[0].path).toBe('2');
+    expect(
+      await codeOf(call(c.mo, 'documents.read', { documentId: caching, fromSection: '9' })),
+    ).toBe('bad_request');
+    await call(c.ana, 'documents.withdraw', { documentId: caching, note: 'x' });
+    expect(await codeOf(call(c.mo, 'documents.read', { documentId: caching }))).toBe('not_found');
+    expect((await call(c.ana, 'documents.read', { documentId: caching })).snapshot).not.toBeNull();
+  });
+
+  it('read: a document not fetched yet has no snapshot', async () => {
+    const c = await cast();
+    const { document } = await call(c.ana, 'documents.propose', {
+      spaceId: c.spaceId,
+      url: 'https://new.example.org/',
+    });
+    const read = await call(c.ana, 'documents.read', { documentId: document.id });
+    expect(read).toMatchObject({ snapshot: null, outline: [], sections: [], nextSection: null });
+  });
+
+  it('locate: finds a quote moved to another section ("moved") and reports "gone" for a removed one', async () => {
+    const { c, caching } = await library();
+    await call(c.ana, 'documents.refetch', { documentId: caching }).catch(() => undefined);
+    await inSpace(c.spaceId, (db) => db.update(jobs).set({ status: 'done' }));
+    await call(c.ana, 'documents.refetch', { documentId: caching });
+    await seedSnapshot(c.spaceId, caching, {
+      title: 'Prompt caching',
+      sections: [
+        { path: '1', heading: 'Overview', text: 'Overview text.' },
+        { path: '2', heading: 'Costs', text: 'Cache writes cost more; cache reads cost a tenth.' },
+      ],
+    });
+    const same = await call(c.ana, 'documents.locate', {
+      documentId: caching,
+      exact: 'cache reads cost a tenth',
+      sectionPath: '2',
+    });
+    expect(same.status).toBe('same');
+    const moved = await call(c.ana, 'documents.locate', {
+      documentId: caching,
+      exact: 'cache reads cost a tenth',
+      sectionPath: '1',
+    });
+    expect(moved).toMatchObject({ status: 'moved', sectionPath: '2' });
+    const gone = await call(c.ana, 'documents.locate', {
+      documentId: caching,
+      exact: 'Batching runs requests asynchronously',
+    });
+    expect(gone.status).toBe('gone');
+    expect(gone.snapshotId).not.toBeNull();
+  });
+
+  it('diff: words removed/added per section and added/removed sections; one snapshot is bad_request', async () => {
+    const { c, caching } = await library();
+    expect(await codeOf(call(c.ana, 'documents.diff', { documentId: caching }))).toBe(
+      'bad_request',
+    );
+    await inSpace(c.spaceId, (db) => db.update(jobs).set({ status: 'done' }));
+    await call(c.ana, 'documents.refetch', { documentId: caching });
+    await seedSnapshot(c.spaceId, caching, {
+      sections: [
+        { path: '1', heading: 'Overview', text: 'Prompt caching lets you reuse a long prefix.' },
+        {
+          path: '2',
+          heading: 'Pricing',
+          text: 'Cache writes cost more; cache reads cost a fifth.',
+        },
+        { path: '4', heading: 'Limits', text: 'At most four breakpoints.' },
+      ],
+    });
+    const diff = await call(c.ana, 'documents.diff', { documentId: caching });
+    const by = Object.fromEntries(diff.sections.map((s: { path: string }) => [s.path, s]));
+    expect(by['2']).toMatchObject({ change: 'changed', removedWords: 1, addedWords: 1 });
+    expect(by['2'].excerpts[0]).toBe('- tenth.\n+ fifth.');
+    expect(by['4'].change).toBe('added');
+    expect(by['3'].change).toBe('removed');
+    expect(diff.unchangedSections).toBe(1);
   });
 });

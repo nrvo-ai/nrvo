@@ -85,14 +85,21 @@ export function toFtsQuery(websearch: string): string | null {
 }
 
 /**
- * The relaxed query: every searched word, ORed, for sections that hold only some of them.
+ * The relaxed query: every searched word, ORed, for sections that hold only some of them (the
+ * excluded terms still excluded).
  * Null when the query has fewer than two distinct words to relax.
  */
 export function relaxedFtsQuery(websearch: string): { match: string; words: string[] } | null {
+  const { groups, excluded } = parse(websearch);
   const words: string[] = [];
-  for (const g of parse(websearch).groups)
+  for (const g of groups)
     for (const t of g)
       for (const w of t.words) if (!STOP_WORDS.has(w) && !words.includes(w)) words.push(w);
   if (words.length < 2) return null;
-  return { match: words.map((w) => `"${w}"`).join(' OR '), words };
+  const any = words.map((w) => `"${w}"`).join(' OR ');
+  // Excluded terms stay excluded.
+  const match = excluded.length
+    ? [`(${any})`, ...excluded.map((t) => `NOT ${quote(t)}`)].join(' ')
+    : any;
+  return { match, words };
 }

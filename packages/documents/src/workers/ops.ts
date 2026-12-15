@@ -8,14 +8,29 @@ import {
   type Ctx,
   conflict,
   defineOp,
-  homeOfId,
+  diffTokens,
   notFound,
-  type ObjectRef,
   snapshot,
 } from '@nrvo/kernel';
-import { and, asc, count, desc, eq, isNull, or, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  type SQL,
+  type SQLWrapper,
+  sql,
+} from 'drizzle-orm';
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { MAX_SOURCES_PER_SPACE } from '../contract/ops.ts';
-import type { DocumentStatus } from '../contract/types.ts';
+import type { DocumentStatus, SectionDiff, SectionText } from '../contract/types.ts';
+import { basePath } from '../sections.ts';
+import { reanchor } from './anchors.ts';
 import {
   DOCUMENT_DECISION_FIELDS,
   DOCUMENT_TRIAGE_FIELDS,
@@ -29,23 +44,20 @@ import {
   type DocumentRow,
   defaultApproval,
   insertDocument,
+  liveTrust,
   normalizeSourceValue,
   POLLED_KINDS,
+  spaceHomeOf,
   spaceRef,
   spaceScopedId,
   spaceSources,
   toDocumentInfos,
+  toSnapshotInfo,
   toSourceInfo,
 } from './documents.ts';
-import { docSources, documents } from './schema.ts';
+import { relaxedFtsQuery, toFtsQuery } from './fts.ts';
+import { docSections, docSnapshots, docSources, documents } from './schema.ts';
 import { hostOf, normalizeUrl } from './urls.ts';
-
-/** The space object an id of the module names; a malformed or foreign id is not found. */
-export function spaceHomeOf(id: string): ObjectRef {
-  const home = homeOfId(id);
-  if (home?.kind !== 'space') throw notFound('Not found');
-  return home;
-}
 
 /** Case-insensitive LIKE with `\\` as the escape character (likeLiteral). */
 const likeCi = (col: SQLWrapper, pattern: string): SQL =>
@@ -330,6 +342,324 @@ defineOp({
       ctx.db.select({ n: count() }).from(documents).where(where),
     ]);
     return { documents: await toDocumentInfos(ctx.db, rows), total: total?.n ?? 0 };
+  },
+});
+
+defineOp({
+  name: 'documents.read',
+  description:
+    'Read a document\'s extracted text by section. Returns the snapshot read (latest unless snapshotId is given; a snapshot is a dated fetch whose bytes changed), the last 10 snapshots (ids for documents.diff), the full outline (every section\'s path such as "2.1" or "p3" for PDF pages, heading and page), and section texts starting at `fromSection` (default the first) up to about maxChars characters (default 40000) — continue with nextSection until it is null. ' +
+    "Each section gives its character range [start, end) in the snapshot's text: cite passages by quoting them exactly (a quote anchor survives later re-fetches). snapshot is null until the first fetch finishes (see documents.list fetchError). Rejected and withdrawn documents are readable only by space owners/admins (not_found for others).",
+  kind: 'read',
+  surfaces: WRITE_SURFACES,
+  home: ({ documentId }) => spaceHomeOf(documentId),
+  async run(ctx, input) {
+    const doc = await loadReadable(ctx, input.documentId);
+    const recent = await ctx.db
+      .select()
+      .from(docSnapshots)
+      .where(eq(docSnapshots.documentId, doc.id))
+      .orderBy(desc(docSnapshots.fetchedAt))
+      .limit(10);
+    const snapId = input.snapshotId ?? doc.latestSnapshotId;
+    let snap = snapId ? recent.find((s) => s.id === snapId) : undefined;
+    if (snapId && !snap) {
+      [snap] = await ctx.db
+        .select()
+        .from(docSnapshots)
+        .where(and(eq(docSnapshots.id, snapId), eq(docSnapshots.documentId, doc.id)));
+      if (!snap) throw notFound('Snapshot');
+    }
+    const base = {
+      document: await info(ctx, doc),
+      snapshots: recent.map(toSnapshotInfo),
+    };
+    if (!snap) return { ...base, snapshot: null, outline: [], sections: [], nextSection: null };
+    const rows = await ctx.db
+      .select()
+      .from(docSections)
+      .where(eq(docSections.snapshotId, snap.id))
+      .orderBy(asc(docSections.ordinal));
+    let from = 0;
+    if (input.fromSection) {
+      from = rows.findIndex((r) => r.path === input.fromSection);
+      // A part path from before a refetch ("2.1~3" when the section now has two parts): read
+      // from the start of its section.
+      if (from < 0) from = rows.findIndex((r) => r.path === basePath(input.fromSection!));
+      if (from < 0) throw badRequest(`No section ${input.fromSection} in this snapshot.`);
+    }
+    const sections: SectionText[] = [];
+    let used = 0;
+    let i = from;
+    for (; i < rows.length; i++) {
+      const r = rows[i]!;
+      if (sections.length && used + r.text.length > input.maxChars) break;
+      sections.push({
+        path: r.path,
+        heading: r.heading,
+        level: r.level,
+        page: r.page,
+        start: r.start,
+        end: r.end,
+        text: r.text,
+      });
+      used += r.text.length;
+    }
+    return {
+      ...base,
+      snapshot: toSnapshotInfo(snap),
+      outline: rows.map((r) => ({
+        path: r.path,
+        heading: r.heading,
+        level: r.level,
+        page: r.page,
+      })),
+      sections,
+      nextSection: rows[i]?.path ?? null,
+    };
+  },
+});
+
+defineOp({
+  name: 'documents.locate',
+  description:
+    "Find a cited quote in a document's latest snapshot (the same check wiki_lint runs on @doc citations, for one quote). Pass the quote as `exact` (as written in the citation), optionally `prefix` / `suffix` (a few words around it, to tell repeated phrases apart) and the `sectionPath` it was cited from. " +
+    'Returns status "same" (found word for word, in that section when given), "moved" (word for word in another section), "changed" (only a close match: the source\'s wording changed — re-check the claim) or "gone" (not found in the latest snapshot, snapshotId set; or no snapshot yet: snapshotId null), with the snapshotId searched and, unless gone, the sectionPath (possibly a part such as "2.1~2" of a long section; parts of the cited section count as "same") and character range [start, end) of the match in that snapshot\'s text. ' +
+    'Read-only; same access as documents.read (rejected and withdrawn documents: space owners/admins only).',
+  kind: 'read',
+  surfaces: WRITE_SURFACES,
+  home: ({ documentId }) => spaceHomeOf(documentId),
+  async run(ctx, input) {
+    const doc = await loadReadable(ctx, input.documentId);
+    const none = { sectionPath: null, start: null, end: null };
+    if (!doc.latestSnapshotId) return { status: 'gone' as const, snapshotId: null, ...none };
+    const { status, match } = await reanchor(
+      ctx.db,
+      {
+        exact: input.exact,
+        prefix: input.prefix,
+        suffix: input.suffix,
+        sectionPath: input.sectionPath,
+      },
+      doc.latestSnapshotId,
+    );
+    return match
+      ? {
+          status,
+          snapshotId: match.snapshotId,
+          sectionPath: match.sectionPath,
+          start: match.start,
+          end: match.end,
+        }
+      : { status, snapshotId: doc.latestSnapshotId, ...none };
+  },
+});
+
+/** The FTS5 table (fts.sql), for queries only: its migration is custom, never generated. */
+const docSectionsFts = sqliteTable('doc_sections_fts', {
+  rowid: integer('rowid'),
+  sectionId: text('section_id'),
+});
+
+defineOp({
+  name: 'documents.find',
+  description:
+    'Full-text search (English stemming; words ANDed, "quoted phrases", -excluded and OR allowed, as web search syntax) over the latest snapshot of every approved document in a space, or one document (documentId); trust (["primary", "reputable"]…) keeps only documents counting at those tiers now (documents counting at no tier are left out; with a trust filter a page can hold fewer than limit hits). A section matches on its own text, its heading, the headings above it and the document title, so "prompt caching pricing" finds the "Pricing" section of a page about prompt caching. Returns sections ranked by relevance (a long section does not outrank a short one just by repeating words; long sections are read in parts of about 3000 characters, paths "2.1", "2.1~2"…): documentId, title, url, trust tier, snapshotId, fetchedAt (when that snapshot was fetched), sectionPath, heading and a snippet with matches marked «…». Sections matching every word come first; when fewer than limit (default 20, max 100) do, sections matching at least half of the words follow them, best first, and relaxedQuery: true says such partial matches were added. When the server has embeddings, sections are also ranked by meaning (each embedded with its document title and headings), so a question worded differently from the source still finds the passage, and the two rankings are fused (then the order is the fused score, not full word matches first: a half-the-words match weighs half a full one, and the words ranking is read at least 50 deep): each hit says matchedBy ("words", "meaning" or "both"; a meaning-only hit\'s snippet is the section\'s start, unmarked), byMeaning says whether meaning was used, and meaning: false searches words only. Read the whole section with documents.read fromSection.',
+  kind: 'read',
+  surfaces: WRITE_SURFACES,
+  home: ({ spaceId }) => spaceRef(spaceId),
+  async run(ctx, input) {
+    await host().requireSpace(ctx, input.spaceId, 'read');
+    // Search by meaning arrives with the space's vectors (plan 2a-4): words only until then.
+    const match = toFtsQuery(input.query);
+    if (!match) return { hits: [], byMeaning: false };
+    const search = async (expr: string, minWords: string[] | null, limit: number) => {
+      // The relaxed pass counts the query's words a section holds.
+      const held = minWords
+        ? sql<number>`(${sql.join(
+            minWords.map(
+              (w) =>
+                sql`(${docSectionsFts.rowid} in (select rowid from doc_sections_fts where doc_sections_fts match ${`"${w}"`}))`,
+            ),
+            sql` + `,
+          )})`
+        : null;
+      return ctx.db
+        .select({
+          id: docSections.id,
+          documentId: documents.id,
+          title: documents.title,
+          url: documents.url,
+          sourceId: documents.sourceId,
+          snapshotId: docSections.snapshotId,
+          fetchedAt: docSnapshots.fetchedAt,
+          sectionPath: docSections.path,
+          heading: docSections.heading,
+          snippet: sql<string>`snippet(doc_sections_fts, 2, '«', '»', '…', 40)`,
+        })
+        .from(docSectionsFts)
+        .innerJoin(docSections, eq(docSections.id, docSectionsFts.sectionId))
+        .innerJoin(documents, eq(documents.latestSnapshotId, docSections.snapshotId))
+        .innerJoin(docSnapshots, eq(docSnapshots.id, docSections.snapshotId))
+        .where(
+          and(
+            sql`doc_sections_fts match ${expr}`,
+            eq(documents.spaceId, input.spaceId),
+            eq(documents.status, 'approved'),
+            input.documentId ? eq(documents.id, input.documentId) : undefined,
+            held ? sql`${held} * 2 >= ${minWords!.length}` : undefined,
+          ),
+        )
+        .orderBy(
+          ...(held ? [sql`${held} desc`] : []),
+          // bm25 weights: heading with title (A), heading trail (B), text (D), as on Postgres.
+          sql`bm25(doc_sections_fts, 1.0, 0.4, 0.1)`,
+          asc(docSections.ordinal),
+          asc(docSections.id),
+        )
+        .limit(limit);
+    };
+    // `trust` filters on the tier each document counts at now (liveTrust), which SQL can't see, so
+    // a filtered search reads more rows and keeps the first `limit` that pass.
+    const fetchLimit = input.trust ? input.limit * 4 : input.limit;
+    const live = async (rows: Awaited<ReturnType<typeof search>>) => {
+      const tiers = await liveTrust(
+        ctx.db,
+        rows.map((r) => ({ ...r, id: r.documentId, spaceId: input.spaceId })),
+      );
+      return rows
+        .map((r) => ({ ...r, trust: tiers.get(r.documentId) ?? null }))
+        .filter((r) => !input.trust || (r.trust !== null && input.trust.includes(r.trust)))
+        .slice(0, input.limit);
+    };
+    const full = await live(await search(match, null, fetchLimit));
+    let partial: typeof full = [];
+    const relaxed = full.length < input.limit ? relaxedFtsQuery(input.query) : null;
+    if (relaxed) {
+      const seen = new Set(full.map((h) => h.id));
+      partial = (await live(await search(relaxed.match, relaxed.words, fetchLimit + full.length)))
+        .filter((h) => !seen.has(h.id))
+        .slice(0, input.limit - full.length);
+    }
+    const hits = [...full, ...partial].map(({ id: _id, sourceId: _s, fetchedAt, ...h }) => ({
+      ...h,
+      fetchedAt: fetchedAt.toISOString(),
+      matchedBy: 'words' as const,
+    }));
+    return {
+      hits,
+      byMeaning: false,
+      ...(partial.length ? { relaxedQuery: true as const } : {}),
+    };
+  },
+});
+
+const MAX_EXCERPTS = 3;
+
+/** Sections (in order) with the parts of a split section joined back into one, under its base path. */
+function wholeSections<T extends { id: string; path: string; heading: string; text: string }>(
+  rows: T[],
+): T[] {
+  const out: T[] = [];
+  for (const r of rows) {
+    const last = out.at(-1);
+    const base = basePath(r.path);
+    if (last && base !== r.path && basePath(last.path) === base) last.text += r.text;
+    else out.push({ ...r, path: base });
+  }
+  return out;
+}
+
+defineOp({
+  name: 'documents.diff',
+  description:
+    'What changed in a document between two snapshots, by section (default: the latest snapshot against the one before it; ids from documents.read snapshots). Sections are matched by path, then by heading (a long section\'s parts, "2.1", "2.1~2"…, are compared as one section under its path); each changed section reports words removed/added and up to 3 excerpts ("- old words" / "+ new words"), plus added and removed sections. Only snapshots with extracted text count ("the one before it" is the previous one with text); bad request when the document has only one. Also returns unchangedSections. Same access as documents.read (rejected and withdrawn documents: space owners/admins only). Use it to update claims and citations after a source changed.',
+  kind: 'read',
+  surfaces: WRITE_SURFACES,
+  home: ({ documentId }) => spaceHomeOf(documentId),
+  async run(ctx, input) {
+    const doc = await loadReadable(ctx, input.documentId);
+    const snaps = await ctx.db
+      .select({ id: docSnapshots.id, fetchedAt: docSnapshots.fetchedAt })
+      .from(docSnapshots)
+      .where(and(eq(docSnapshots.documentId, doc.id), isNotNull(docSnapshots.chars)))
+      .orderBy(desc(docSnapshots.fetchedAt));
+    const toId = input.toSnapshotId ?? snaps[0]?.id;
+    const toIdx = snaps.findIndex((s) => s.id === toId);
+    if (!toId || toIdx < 0) throw notFound('Snapshot');
+    const fromId = input.fromSnapshotId ?? snaps[toIdx + 1]?.id;
+    if (!fromId)
+      throw badRequest('This document has only one extracted snapshot; nothing to diff.');
+    if (!snaps.some((s) => s.id === fromId)) throw notFound('Snapshot');
+    const rows = await ctx.db
+      .select()
+      .from(docSections)
+      .where(inArray(docSections.snapshotId, [fromId, toId]))
+      .orderBy(asc(docSections.ordinal));
+    // A long section's parts ("2.1", "2.1~2"…) are compared as one section: cut points move
+    // when a paragraph is added, and older snapshots have the section unsplit.
+    const before = wholeSections(rows.filter((r) => r.snapshotId === fromId));
+    const after = wholeSections(rows.filter((r) => r.snapshotId === toId));
+    const matched = new Set<string>();
+    const out: SectionDiff[] = [];
+    let unchanged = 0;
+    for (const a of after) {
+      const b =
+        before.find((x) => !matched.has(x.id) && x.path === a.path) ??
+        before.find((x) => !matched.has(x.id) && x.heading === a.heading);
+      if (!b) {
+        out.push({
+          path: a.path,
+          heading: a.heading,
+          change: 'added',
+          removedWords: 0,
+          addedWords: a.text.split(/\s+/).filter(Boolean).length,
+          excerpts: [],
+        });
+        continue;
+      }
+      matched.add(b.id);
+      if (b.text === a.text) {
+        unchanged++;
+        continue;
+      }
+      const ta = b.text.split(/\s+/).filter(Boolean);
+      const tb = a.text.split(/\s+/).filter(Boolean);
+      const hunks = diffTokens(ta, tb);
+      if (!hunks.length) {
+        unchanged++;
+        continue;
+      }
+      out.push({
+        path: a.path,
+        heading: a.heading,
+        change: 'changed',
+        removedWords: hunks.reduce((n, h) => n + (h.i1 - h.i0), 0),
+        addedWords: hunks.reduce((n, h) => n + h.added.length, 0),
+        excerpts: hunks.slice(0, MAX_EXCERPTS).map((h) => {
+          const old = ta.slice(h.i0, h.i1).join(' ').slice(0, 300);
+          const neu = h.added.join(' ').slice(0, 300);
+          return [old && `- ${old}`, neu && `+ ${neu}`].filter(Boolean).join('\n');
+        }),
+      });
+    }
+    for (const b of before)
+      if (!matched.has(b.id))
+        out.push({
+          path: b.path,
+          heading: b.heading,
+          change: 'removed',
+          removedWords: b.text.split(/\s+/).filter(Boolean).length,
+          addedWords: 0,
+          excerpts: [],
+        });
+    return {
+      documentId: doc.id,
+      fromSnapshotId: fromId,
+      toSnapshotId: toId,
+      unchangedSections: unchanged,
+      sections: out,
+    };
   },
 });
 

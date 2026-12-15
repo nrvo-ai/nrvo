@@ -29,5 +29,6 @@ describe('relaxedFtsQuery', () => {
       words: ['prompt', 'cache', 'pricing'],
     });
     expect(relaxedFtsQuery('pricing')).toBeNull();
+    expect(relaxedFtsQuery('cache pricing -beta')?.match).toBe('("cache" OR "pricing") NOT "beta"');
   });
 });

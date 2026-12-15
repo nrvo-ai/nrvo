@@ -7,6 +7,10 @@ export * from './config.ts';
 export * from './documents.ts';
 export * from './fts.ts';
 export type * from './host.ts';
-export { spaceHomeOf } from './ops.ts';
+export * from './jobsContract.ts';
+
+import './ops.ts';
+import './jobs.ts';
+
 export * from './schema.ts';
 export * from './urls.ts';

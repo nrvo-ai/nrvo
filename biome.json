@@ -628,6 +628,7 @@
                       "@nrvo/documents/**",
                       "!@nrvo/documents/contract",
                       "!@nrvo/documents/workers",
+                      "!@nrvo/documents/workers/jobsContract",
                       "!@nrvo/documents/service"
                     ],
                     "message": "The documents module's root is its Postgres half: Workers use @nrvo/documents/workers, /contract and /service."

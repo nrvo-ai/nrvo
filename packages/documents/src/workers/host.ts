@@ -8,6 +8,12 @@ import type { TrustTier } from '../contract/types.ts';
 
 export type DocumentJobKind = 'doc_fetch' | 'doc_extract' | 'feed_poll';
 
+export interface JobPatch {
+  status?: 'queued' | 'running' | 'done' | 'failed';
+  progress?: string | null;
+  error?: string | null;
+}
+
 /** What the approval policy sees when a URL is proposed (as on Postgres, ../host.ts). */
 export interface ApprovalCandidate {
   spaceId: string;
@@ -34,11 +40,18 @@ export interface DocumentsWorkerHost {
     spaceId: string,
     change: { entity: 'document' | 'doc_source'; id: string },
   ): void;
-  /** Write a queued job row in this transaction and start it after commit; returns the job id. */
+  /**
+   * Write a queued job row in this transaction and start it after commit; returns the job id.
+   * `running`: the caller's Workflow runs it itself (an extraction after its fetch): the row is
+   * written as running and nothing is started.
+   */
   startJob(
     ctx: Ctx,
     job: { kind: DocumentJobKind; spaceId: string; documentId?: string; sourceId?: string },
+    opts?: { running?: boolean },
   ): Promise<string>;
+  /** Change a job row (status, progress, error) and tell the space's clients. */
+  updateJob(ctx: Ctx, jobId: string, patch: JobPatch): Promise<void>;
   /** Whether a job of `kinds` for this document or source is queued or running. */
   hasActiveJob(
     ctx: Pick<Ctx, 'db'>,

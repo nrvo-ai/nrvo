@@ -821,6 +821,181 @@
     }
   },
   {
+    "name": "documents.read",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Read a document's extracted text by section. Returns the snapshot read (latest unless snapshotId is given; a snapshot is a dated fetch whose bytes changed), the last 10 snapshots (ids for documents.diff), the full outline (every section's path such as \"2.1\" or \"p3\" for PDF pages, heading and page), and section texts starting at `fromSection` (default the first) up to about maxChars characters (default 40000) — continue with nextSection until it is null. Each section gives its character range [start, end) in the snapshot's text: cite passages by quoting them exactly (a quote anchor survives later re-fetches). snapshot is null until the first fetch finishes (see documents.list fetchError). Rejected and withdrawn documents are readable only by space owners/admins (not_found for others).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "snapshotId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "fromSection": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "maxChars": {
+          "default": 40000,
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "documentId"
+      ]
+    }
+  },
+  {
+    "name": "documents.locate",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Find a cited quote in a document's latest snapshot (the same check wiki_lint runs on @doc citations, for one quote). Pass the quote as `exact` (as written in the citation), optionally `prefix` / `suffix` (a few words around it, to tell repeated phrases apart) and the `sectionPath` it was cited from. Returns status \"same\" (found word for word, in that section when given), \"moved\" (word for word in another section), \"changed\" (only a close match: the source's wording changed — re-check the claim) or \"gone\" (not found in the latest snapshot, snapshotId set; or no snapshot yet: snapshotId null), with the snapshotId searched and, unless gone, the sectionPath (possibly a part such as \"2.1~2\" of a long section; parts of the cited section count as \"same\") and character range [start, end) of the match in that snapshot's text. Read-only; same access as documents.read (rejected and withdrawn documents: space owners/admins only).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "exact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "The quoted text, as cited."
+        },
+        "prefix": {
+          "description": "Text just before the quote (tells repeats apart).",
+          "type": "string",
+          "maxLength": 200
+        },
+        "suffix": {
+          "description": "Text just after the quote.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "sectionPath": {
+          "description": "The section the quote was in when cited (\"2.1\", \"p3\"): `moved` is reported against it.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "documentId",
+        "exact"
+      ]
+    }
+  },
+  {
+    "name": "documents.find",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Full-text search (English stemming; words ANDed, \"quoted phrases\", -excluded and OR allowed, as web search syntax) over the latest snapshot of every approved document in a space, or one document (documentId); trust ([\"primary\", \"reputable\"]…) keeps only documents counting at those tiers now (documents counting at no tier are left out; with a trust filter a page can hold fewer than limit hits). A section matches on its own text, its heading, the headings above it and the document title, so \"prompt caching pricing\" finds the \"Pricing\" section of a page about prompt caching. Returns sections ranked by relevance (a long section does not outrank a short one just by repeating words; long sections are read in parts of about 3000 characters, paths \"2.1\", \"2.1~2\"…): documentId, title, url, trust tier, snapshotId, fetchedAt (when that snapshot was fetched), sectionPath, heading and a snippet with matches marked «…». Sections matching every word come first; when fewer than limit (default 20, max 100) do, sections matching at least half of the words follow them, best first, and relaxedQuery: true says such partial matches were added. When the server has embeddings, sections are also ranked by meaning (each embedded with its document title and headings), so a question worded differently from the source still finds the passage, and the two rankings are fused (then the order is the fused score, not full word matches first: a half-the-words match weighs half a full one, and the words ranking is read at least 50 deep): each hit says matchedBy (\"words\", \"meaning\" or \"both\"; a meaning-only hit's snippet is the section's start, unmarked), byMeaning says whether meaning was used, and meaning: false searches words only. Read the whole section with documents.read fromSection.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "trust": {
+          "minItems": 1,
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "reputable",
+              "community"
+            ]
+          }
+        },
+        "meaning": {
+          "default": true,
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "spaceId",
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "documents.diff",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "What changed in a document between two snapshots, by section (default: the latest snapshot against the one before it; ids from documents.read snapshots). Sections are matched by path, then by heading (a long section's parts, \"2.1\", \"2.1~2\"…, are compared as one section under its path); each changed section reports words removed/added and up to 3 excerpts (\"- old words\" / \"+ new words\"), plus added and removed sections. Only snapshots with extracted text count (\"the one before it\" is the previous one with text); bad request when the document has only one. Also returns unchangedSections. Same access as documents.read (rejected and withdrawn documents: space owners/admins only). Use it to update claims and citations after a source changed.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "fromSnapshotId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "toSnapshotId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "documentId"
+      ]
+    }
+  },
+  {
     "name": "sources.list",
     "kind": "read",
     "surfaces": [

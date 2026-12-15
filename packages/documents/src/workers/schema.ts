@@ -3,8 +3,20 @@
 // `authors` is JSON text, and doc_sections has no `search` column: keyword search is the FTS5
 // table `doc_sections_fts` (fts.sql, a custom migration with its triggers). No host_requests:
 // the arXiv spacing lives in services/fetch.
+//
+// One difference: a snapshot's text is not a column of doc_snapshots but parts in
+// doc_snapshot_texts (a Durable Object's SQLite holds at most 2 MB in one value, and extracted
+// text may be 3 million characters). `chars` is its length, null until extracted: what Postgres
+// tests with `text is not null`. Read and write it with snapshotText / saveSnapshotText.
 
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
 
 const ms = (name: string) => integer(name, { mode: 'timestamp_ms' });
 const now = (name: string) =>
@@ -108,11 +120,25 @@ export const docSnapshots = sqliteTable(
     extractedAt: ms('extracted_at'),
     extractor: text('extractor'),
     title: text('title'),
-    text: text('text'),
+    /** Characters of extracted text (doc_snapshot_texts); null until extracted. */
+    chars: integer('chars'),
     licence: text('licence'),
     extractError: text('extract_error'),
   },
   (t) => [index('doc_snapshots_document').on(t.documentId, t.fetchedAt)],
+);
+
+/** A snapshot's extracted text, in parts of at most TEXT_PART_CHARS characters, in order. */
+export const docSnapshotTexts = sqliteTable(
+  'doc_snapshot_texts',
+  {
+    snapshotId: text('snapshot_id')
+      .notNull()
+      .references(() => docSnapshots.id, { onDelete: 'cascade' }),
+    part: integer('part').notNull(),
+    text: text('text').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.snapshotId, t.part] })],
 );
 
 /** A section of a snapshot's text (../schema.ts docSections, without `search`). */

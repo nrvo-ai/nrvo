@@ -16,7 +16,8 @@
     "./extractRun": "./src/extractRun.ts",
     "./feeds": "./src/feeds.ts",
     "./testing/server": "./test/server.ts",
-    "./extract": "./src/extract.ts"
+    "./extract": "./src/extract.ts",
+    "./workers/jobsContract": "./src/workers/jobsContract.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

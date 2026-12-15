@@ -3,8 +3,8 @@
 // to the space (newScopedId), so an op given only a document or source id finds its object.
 // No import side effects (the ops register in ops.ts).
 
-import { type DbOrTx, newScopedId, type ObjectRef } from '@nrvo/kernel';
-import { and, eq, inArray } from 'drizzle-orm';
+import { type DbOrTx, homeOfId, newScopedId, notFound, type ObjectRef } from '@nrvo/kernel';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import type {
   DocSourceInfo,
   DocumentInfo,
@@ -13,7 +13,7 @@ import type {
   TrustTier,
 } from '../contract/types.ts';
 import type { ApprovalCandidate } from './host.ts';
-import { docSnapshots, docSources, documents } from './schema.ts';
+import { docSnapshots, docSnapshotTexts, docSources, documents } from './schema.ts';
 import {
   entryMatches,
   hostMatches,
@@ -28,6 +28,13 @@ export type SnapshotRow = typeof docSnapshots.$inferSelect;
 
 /** The object that holds a space's documents (its home in the router). */
 export const spaceRef = (spaceId: string): ObjectRef => ({ kind: 'space', id: spaceId });
+/** The space object an id of the module names; a malformed or foreign id is not found. */
+export function spaceHomeOf(id: string): ObjectRef {
+  const home = homeOfId(id);
+  if (home?.kind !== 'space') throw notFound('Not found');
+  return home;
+}
+
 /** A new id of the module's (`doc`, `dsr`, `dsn`, `dsc`, `fdi`) that names its space's object. */
 export const spaceScopedId = (prefix: string, spaceId: string) =>
   newScopedId(prefix, spaceRef(spaceId));
@@ -98,7 +105,7 @@ export const toSnapshotInfo = (r: SnapshotRow): SnapshotInfo => ({
   contentType: r.contentType,
   title: r.title,
   licence: r.licence,
-  chars: r.text?.length ?? null,
+  chars: r.chars,
 });
 
 const TRUST_RANK: Record<TrustTier, number> = { primary: 3, reputable: 2, community: 1 };
@@ -282,3 +289,36 @@ export async function insertDocument(
 
 export const snapshotsOf = (db: DbOrTx, ids: string[]) =>
   ids.length ? db.select().from(docSnapshots).where(inArray(docSnapshots.id, ids)) : [];
+
+/** Characters of a snapshot's text per row of doc_snapshot_texts (≤ 1.5 MB of UTF-8 each). */
+export const TEXT_PART_CHARS = 500_000;
+
+/** Store a snapshot's extracted text (replacing any earlier) and its length on the snapshot. */
+export async function saveSnapshotText(
+  db: DbOrTx,
+  snapshotId: string,
+  text: string,
+): Promise<void> {
+  await db.delete(docSnapshotTexts).where(eq(docSnapshotTexts.snapshotId, snapshotId));
+  for (let part = 0; part * TEXT_PART_CHARS < text.length; part++)
+    await db.insert(docSnapshotTexts).values({
+      snapshotId,
+      part,
+      text: text.slice(part * TEXT_PART_CHARS, (part + 1) * TEXT_PART_CHARS),
+    });
+}
+
+/** A snapshot's extracted text; null when it has none (not extracted, or extraction failed). */
+export async function snapshotText(db: DbOrTx, snapshotId: string): Promise<string | null> {
+  const [snap] = await db
+    .select({ chars: docSnapshots.chars })
+    .from(docSnapshots)
+    .where(eq(docSnapshots.id, snapshotId));
+  if (snap?.chars == null) return null;
+  const parts = await db
+    .select({ text: docSnapshotTexts.text })
+    .from(docSnapshotTexts)
+    .where(eq(docSnapshotTexts.snapshotId, snapshotId))
+    .orderBy(asc(docSnapshotTexts.part));
+  return parts.map((p) => p.text).join('');
+}

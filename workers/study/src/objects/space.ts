@@ -16,6 +16,13 @@ import { accountObject } from './stubs.ts';
 /** The outbox messages a space object sends (to the account's index). */
 export const SPACE_MESSAGES = ['space.indexed', 'space.updated'] as const;
 
+/** The space a space object's name (`space:<spaceId>`) names. */
+function spaceRefOfName(name: string | undefined): ObjectRef {
+  const id = name?.startsWith('space:') ? name.slice('space:'.length) : '';
+  if (!id) throw new Error('This object is not a space object.');
+  return { kind: 'space', id };
+}
+
 export class SpaceObject extends ScopedObjectBase<Env> {
   migrate(): Promise<void> {
     return migrate(this.db as never, migrations);
@@ -60,6 +67,19 @@ export class SpaceObject extends ScopedObjectBase<Env> {
       role,
       'internal',
     );
+  }
+
+  /**
+   * One step of a job's Workflow: internal op `name` (documents.job*, sources.job*) run here as the
+   * system. Answers the op's output; an op error is thrown (the step retries, or fails the job).
+   */
+  async jobStep(name: string, input: unknown): Promise<unknown> {
+    const self = this.self ?? spaceRefOfName((this.ctx.id as { name?: string }).name);
+    const out = await withCurrentObject({ env: this.env, db: this.db, role: null, self }, () =>
+      this.runSystemOp(self, name, input, 'workflow'),
+    );
+    if (!out.ok) throw new Error(`${out.error.code}: ${out.error.message}`);
+    return out.data;
   }
 
   /** Both messages carry the space's record: the account stores it in its index. */

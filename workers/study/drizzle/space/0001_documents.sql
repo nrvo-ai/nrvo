@@ -15,6 +15,14 @@ CREATE TABLE `doc_sections` (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `doc_sections_snapshot_ordinal` ON `doc_sections` (`snapshot_id`,`ordinal`);--> statement-breakpoint
+CREATE TABLE `doc_snapshot_texts` (
+	`snapshot_id` text NOT NULL,
+	`part` integer NOT NULL,
+	`text` text NOT NULL,
+	PRIMARY KEY(`snapshot_id`, `part`),
+	FOREIGN KEY (`snapshot_id`) REFERENCES `doc_snapshots`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
 CREATE TABLE `doc_snapshots` (
 	`id` text PRIMARY KEY NOT NULL,
 	`document_id` text NOT NULL,
@@ -29,7 +37,7 @@ CREATE TABLE `doc_snapshots` (
 	`extracted_at` integer,
 	`extractor` text,
 	`title` text,
-	`text` text,
+	`chars` integer,
 	`licence` text,
 	`extract_error` text,
 	FOREIGN KEY (`document_id`) REFERENCES `documents`(`id`) ON UPDATE no action ON DELETE cascade

@@ -4,6 +4,10 @@
 // plan 2b moves the contract here.
 
 import { type DocumentOpOutputs, documentOpInputs } from '@nrvo/documents/contract';
+import {
+  type DocumentJobOpOutputs,
+  documentJobOpInputs,
+} from '@nrvo/documents/workers/jobsContract';
 import { useOpInputs } from '@nrvo/kernel';
 import { type StudyOwnOpOutputs, studyOwnOpInputs } from '@nrvo/study-server/contract';
 import { z } from 'zod';
@@ -23,6 +27,7 @@ const spacesInit = z.object({
 export const workerOpInputs = {
   ...studyOwnOpInputs,
   ...documentOpInputs,
+  ...documentJobOpInputs,
   'spaces.init': spacesInit,
 };
 
@@ -42,7 +47,9 @@ declare module '@nrvo/kernel' {
   }
   interface Register {
     inputs: typeof workerOpInputs;
-    outputs: StudyOwnOpOutputs & DocumentOpOutputs & { 'spaces.init': SpaceRecord };
+    outputs: StudyOwnOpOutputs &
+      DocumentOpOutputs &
+      DocumentJobOpOutputs & { 'spaces.init': SpaceRecord };
     compactOutputs: Record<never, never>;
     busMessage: StudyBusMessage;
     device: { id: string };
