@@ -263,13 +263,14 @@ def attach_catalog(con: duckdb.DuckDBPyConnection, path) -> None:
     con.execute(f"CREATE VIEW cat.entity_attrs AS {known_time_sql('cat_file.entity_attrs')}")
 
 
-def attach_market(con: duckdb.DuckDBPyConnection, market: MarketStore, seq: int | None) -> None:
+def attach_market(con: duckdb.DuckDBPyConnection, market: MarketStore, seq: int | None, exact: bool) -> None:
     """The views ``mkt.*`` over the current generation, cut at ``seq``; empty ones when the run has no market data.
 
     Any generation from ``seq`` on gives the same rows. An older one, or none, means the store is being rebuilt.
     """
     if seq is None:
         attach_empty(con)
+    ``exact``: over a file without anything later, for SQL that is not ours.
         create_views(con, None)
         return
     for _ in range(ATTACH_TRIES):
@@ -278,13 +279,16 @@ def attach_market(con: duckdb.DuckDBPyConnection, market: MarketStore, seq: int 
             raise ReadError(
                 "read_failed", "The market data is being rebuilt; retry later.", permanent=False, status=503
             )
-        quoted = str(current.path).replace("'", "''")
+        path = current.path
         try:
             con.execute(f"ATTACH '{quoted}' AS {ATTACHED} (READ_ONLY)")
         except duckdb.IOException:
-            if not current.path.exists():
+            if not path.exists():
+            if exact and (path := market.exact(seq)) is None:
+                continue
+            quoted = str(path).replace("'", "''")
                 continue  # newer generations have replaced it since we looked
-            log.exception("attaching %s failed", current.path)
+            log.exception("attaching %s failed", path)
             break
         create_views(con, seq)
         return
@@ -293,17 +297,17 @@ def attach_market(con: duckdb.DuckDBPyConnection, market: MarketStore, seq: int 
 
 @contextlib.contextmanager
 def open_run_view(
-    settings: Settings, runs: RunManager, owner: str, run_id: str | None
+    settings: Settings, runs: RunManager, owner: str, run_id: str | None, *, exact: bool = False
 ) -> Iterator[tuple[Run, duckdb.DuckDBPyConnection, int | None]]:
     """The chosen run, a fresh connection with ``run`` and ``cat`` attached READ_ONLY and the views ``mkt.*``, and the
-    run's ``market_seq``; closed on exit."""
+    run's ``market_seq``; closed on exit. ``exact`` as in ``attach_market``."""
     run = choose_run(runs, owner, run_id)
     con = duckdb.connect(":memory:")
     try:
         attach(con, "run", run_file(settings.data_dir, run.run_id))
         attach_catalog(con, cat_file(settings.data_dir, run.run_id))
         market_seq = market_seq_of(con, "run.run_info")
-        attach_market(con, MarketStore(settings.data_dir), market_seq)
+        attach_market(con, MarketStore(settings.data_dir), market_seq, exact)
         yield run, con, market_seq
     finally:
         con.close()

@@ -25,6 +25,7 @@ import duckdb
 
 _GENERATION = re.compile(r"g(\d{10})\.duckdb")
 _KEPT = 2
+_CUTTING = threading.Lock()  # one cut at a time, whoever asks
 
 # No keys or indexes: they would cost more space than the rows. The loader keeps the rows unique.
 MARKET_DDL: dict[str, str] = {
@@ -43,12 +44,12 @@ MARKET_DDL: dict[str, str] = {
         entity_id VARCHAR NOT NULL, ex_date DATE NOT NULL, kind VARCHAR NOT NULL CHECK (kind IN ('split', 'dividend')),
         ratio DOUBLE, amount DOUBLE, voided BOOLEAN NOT NULL,
         known_on DATE NOT NULL, src_seq BIGINT NOT NULL)""",
-    # Whole vintages: the rows of one src_seq are one release.
     # Stored actions that an answer over their day did not list (missing), and that were listed again (not missing).
     # A new row when that changes, the latest src_seq holds. Reads take a missing one as valid until it is voided.
     "action_doubts": """CREATE TABLE action_doubts (
         entity_id VARCHAR NOT NULL, ex_date DATE NOT NULL, kind VARCHAR NOT NULL, missing BOOLEAN NOT NULL,
         known_on DATE NOT NULL, src_seq BIGINT NOT NULL)""",
+    # Whole vintages: the rows of one src_seq are one release.
     "driver_values": """CREATE TABLE driver_values (
         entity_id VARCHAR NOT NULL, date DATE NOT NULL, value DOUBLE NOT NULL,
         known_on DATE NOT NULL, known_basis VARCHAR NOT NULL, src_seq BIGINT NOT NULL)""",
@@ -81,6 +82,7 @@ class MarketStore:
     def __init__(self, data_dir: Path):
         self.directory = Path(data_dir) / "market"
         self._build = self.directory / ".build.duckdb"
+        self._cuts = self.directory / "cut"
         self._lock = threading.Lock()
 
     def _generations(self) -> list[Generation]:
@@ -122,6 +124,38 @@ class MarketStore:
             finally:
                 self._remove_build()
 
+    def exact(self, seq: int) -> Path | None:
+        """A file that holds the items up to ``seq`` and nothing later, to let foreign SQL near it: the generation
+        ``seq`` itself, else a copy of the current one cut there, made when it is first asked for. None when the store
+        does not reach ``seq``. Like a generation it can be replaced at any time."""
+        own = self.directory / f"g{seq:010d}.duckdb"
+        if own.exists():
+            return own
+        with _CUTTING:
+            current = self.current()
+            if current is None or current.seq < seq:
+                return None
+            cut = self._cuts / f"{seq}.duckdb"
+            if cut.exists():
+                os.utime(cut)
+                return cut
+            self._cuts.mkdir(exist_ok=True)
+            others = sorted(self._cuts.glob("*.duckdb"), key=lambda p: p.stat().st_mtime)
+            for old in [*self._cuts.glob(".*"), *others[: len(others) + 1 - _KEPT]]:
+                old.unlink()
+            build = self._cuts / ".build"
+            with duckdb.connect(str(build)) as con:
+                con.execute("SET memory_limit = '1GB'")
+                con.execute("SET threads = 2")
+                quoted = str(current.path).replace("'", "''")
+                con.execute(f"ATTACH '{quoted}' AS {ATTACHED} (READ_ONLY)")
+                create_market_tables(con)
+                for table in MARKET_DDL:
+                    column = "seq" if table == "loads" else "src_seq"
+                    con.execute(f"INSERT INTO {table} SELECT * FROM {ATTACHED}.{table} WHERE {column} <= {int(seq)}")
+            os.rename(build, cut)
+            return cut
+
     def _publish(self, seq: int, fresh: bool) -> None:
         wal = self._build.with_name(self._build.name + ".wal")
         if wal.exists() and wal.stat().st_size:
@@ -133,6 +167,8 @@ class MarketStore:
         others = [g for g in self._generations() if g.seq != seq]
         for old in others if fresh else others[: 1 - _KEPT]:
             old.path.unlink()
+        if fresh:
+            shutil.rmtree(self._cuts, ignore_errors=True)
 
     def _remove_build(self) -> None:
         """The build file with its log: DuckDB would replay a log left by a crash into the next copy."""
@@ -153,8 +189,14 @@ def _fsync(path: Path) -> None:
 
 # -- reading a generation --------------------------------------------------------------------
 
-# A reader attaches a generation under this name. Its tables hold rows of later ingests than a run may see, so they are
-# read only through the SQL below, which cuts them at the run's archive item.
+# Volumes are read in round lots and to three significant digits. A later reverse split leaves the source with less
+# exact old volumes; that the same few digits are given for everyone hides whose they are.
+_LOTS = """CASE WHEN volume > 0 THEN greatest(100, round(volume, -greatest(2, floor(log10(volume)) - 2)::INTEGER))
+    ELSE volume END::BIGINT AS volume"""
+
+# A reader attaches a generation under this name. Its tables can hold rows of later ingests than a run may see, so our
+# own SQL reads them only through what is below, which cuts them at the run's archive item. Foreign SQL gets an
+# ``exact`` file: there is always one more way to name a table, or to ask for its statistics.
 ATTACHED = "mkt_file"
 _VALUES = ("open", "high", "low", "close", "volume")
 
@@ -228,6 +270,16 @@ def known_actions_sql(seq: int, day: date) -> str:
     """
 
 
+def doubted_actions_sql(seq: int, day: date) -> str:
+    """Of ``known_actions_sql``, those that the last answer over their day did not list."""
+    return f"""
+        SELECT a.* FROM ({known_actions_sql(seq, day)}) a SEMI JOIN (
+            SELECT * FROM {ATTACHED}.action_doubts WHERE src_seq <= {int(seq)}{_until("known_on", day)}
+            QUALIFY row_number() OVER (PARTITION BY entity_id, ex_date, kind ORDER BY src_seq DESC) = 1 AND missing
+        ) d ON d.entity_id = a.entity_id AND d.ex_date = a.ex_date AND d.kind = a.kind
+    """
+
+
 def known_drivers_sql(seq: int, day: date, masked: bool = False) -> str:
     """The latest release of each driver known by ``day``, whole: values of two releases never mix.
 
@@ -243,13 +295,3 @@ def known_drivers_sql(seq: int, day: date, masked: bool = False) -> str:
 
 def _until(column: str, day: date | None) -> str:
     return "" if day is None else f" AND {column} <= DATE '{day.isoformat()}'"
-def doubted_actions_sql(seq: int, day: date) -> str:
-    """Of ``known_actions_sql``, those that the last answer over their day did not list."""
-    return f"""
-        SELECT a.* FROM ({known_actions_sql(seq, day)}) a SEMI JOIN (
-            SELECT * FROM {ATTACHED}.action_doubts WHERE src_seq <= {int(seq)}{_until("known_on", day)}
-            QUALIFY row_number() OVER (PARTITION BY entity_id, ex_date, kind ORDER BY src_seq DESC) = 1 AND missing
-        ) d ON d.entity_id = a.entity_id AND d.ex_date = a.ex_date AND d.kind = a.kind
-    """
-
-
