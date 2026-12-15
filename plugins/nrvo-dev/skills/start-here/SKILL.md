@@ -24,17 +24,17 @@ undoable.
 
 ## 2. The map
 
-| Path                                                      | Role                                                                                                                                                         |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `packages/kernel-pg`                                      | Ops registry, Ctx, errors, change log + undo, scopes, realtime bus, jobs. Knows no app nouns                                                                 |
-| `packages/host-node`                                      | The web host every app serves: sign-in, tokens, OAuth, MCP, `POST /api/rpc/:op`                                                                              |
-| `packages/knowledge`, `transcripts`, `media`, `documents` | Modules: own tables and ops; reach an app's data only through that app's host file                                                                           |
-| `packages/ui`                                             | Design system and views shared by the apps' web front ends                                                                                                   |
-| `apps/autologger`                                         | AutoLogger, the main app: `contract` (Zod schemas, the API definition), `server`, `web`, `companion`, `importer`, its own docs, `compose.yaml`, `Dockerfile` |
-| `apps/study`                                              | Study, the research-wiki app (server + web)                                                                                                                  |
-| `apps/stt`                                                | Python speech-to-text service the apps share                                                                                                                 |
-| `plugins/`                                                | Claude Code plugins: `autologger` and `study` for app users, `nrvo-dev` for contributors                                                                     |
-| `docs/developers/`                                        | Platform docs (contributing, plugins, modules, transcripts); app docs live in `apps/<name>/docs`                                                             |
+| Path                                                      | Role                                                                                                                                                                             |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/kernel-pg`                                      | Ops registry, Ctx, errors, change log + undo, scopes, realtime bus, jobs. Knows no app nouns                                                                                     |
+| `packages/host-node`                                      | The web host every app serves: sign-in, tokens, OAuth, MCP, `POST /api/rpc/:op`                                                                                                  |
+| `packages/knowledge`, `transcripts`, `media`, `documents` | Modules: own tables and ops; reach an app's data only through that app's host file                                                                                               |
+| `packages/ui`                                             | Design system and views shared by the apps' web front ends                                                                                                                       |
+| `apps/autologger`                                         | AutoLogger, the main app: `contract` (Zod schemas, the API definition), `server`, `web`, `companion`, `importer`, its own docs, `compose.yaml`, `Dockerfile`                     |
+| `apps/study`                                              | Study, the research-wiki app (server + web)                                                                                                                                      |
+| `apps/stt`                                                | Python speech-to-text service the apps share                                                                                                                                     |
+| `packages/skills/`, `plugins/`                            | Claude Code plugins: `autologger` and `study` for app users, `nrvo-dev` for contributors, `agent-factory` for Factory's agents; edit `packages/skills/`, `plugins/` is generated |
+| `docs/developers/`                                        | Platform docs (contributing, plugins, modules, transcripts); app docs live in `apps/<name>/docs`                                                                                 |
 
 Point at `docs/developers/platform-modules.md` for why the kernel and modules are split.
 

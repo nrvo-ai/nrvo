@@ -233,23 +233,23 @@ Run the tests of every workspace whose files changed plus their dependants, from
 `stack up` ran; without a stack, run `npm ci` first). Workspaces (root `package.json`
 `workspaces`: `packages/*`, `apps/*`, `apps/autologger/*`, `apps/study/*`):
 
-| Changed                                        | Test these workspaces                                                                                                             |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/kernel-pg`                           | every workspace: `npm run typecheck` and `npm test` at the root                                                                   |
-| `packages/host-node`                           | `@nrvo/host-node`, `@autologger/server`, `@nrvo/study-server`, `@nrvo/study-web`                                                  |
-| `packages/knowledge` or `packages/transcripts` | the package, `@nrvo/ui`, `@autologger/contract`, `@autologger/server`, `@autologger/web`, `@nrvo/study-server`, `@nrvo/study-web` |
-| `packages/media`                               | `@nrvo/media`, `@autologger/contract`, `@autologger/server`, `@autologger/web`, `@nrvo/study-server`, `@nrvo/study-web`           |
-| `packages/documents`                           | `@nrvo/documents`, `@nrvo/study-server`, `@nrvo/study-web`                                                                        |
-| `packages/ui`                                  | `@nrvo/ui`, `@autologger/web`, `@nrvo/study-web`, and `npm run build` of both webs                                                |
-| `apps/autologger/contract`                     | `@autologger/contract`, `@autologger/server`, `@autologger/web`                                                                   |
-| `apps/autologger/server`                       | `@autologger/server`                                                                                                              |
-| `apps/autologger/web`                          | `@autologger/web` and `npm run build -w @autologger/web`                                                                          |
-| `apps/autologger/importer`                     | `@autologger/importer`                                                                                                            |
-| `apps/autologger/companion`                    | `companion-module-autologger` and its `npm run build`                                                                             |
-| `apps/study/server`                            | `@nrvo/study-server`, `@nrvo/study-web`                                                                                           |
-| `apps/study/web`                               | `@nrvo/study-web` and `npm run build -w @nrvo/study-web`                                                                          |
-| `apps/stt`                                     | in `apps/stt`: `uv run ruff check src tests scripts` and `uv run pytest -q` (never load the accurate model)                       |
-| `plugins/**`, `.claude-plugin/**`              | `claude plugin validate --strict .` and each changed plugin, `node --test "plugins/nrvo-dev/scripts/**/*.test.mjs"`               |
+| Changed                                                 | Test these workspaces                                                                                                                                                                     |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/kernel-pg`                                    | every workspace: `npm run typecheck` and `npm test` at the root                                                                                                                           |
+| `packages/host-node`                                    | `@nrvo/host-node`, `@autologger/server`, `@nrvo/study-server`, `@nrvo/study-web`                                                                                                          |
+| `packages/knowledge` or `packages/transcripts`          | the package, `@nrvo/ui`, `@autologger/contract`, `@autologger/server`, `@autologger/web`, `@nrvo/study-server`, `@nrvo/study-web`                                                         |
+| `packages/media`                                        | `@nrvo/media`, `@autologger/contract`, `@autologger/server`, `@autologger/web`, `@nrvo/study-server`, `@nrvo/study-web`                                                                   |
+| `packages/documents`                                    | `@nrvo/documents`, `@nrvo/study-server`, `@nrvo/study-web`                                                                                                                                |
+| `packages/ui`                                           | `@nrvo/ui`, `@autologger/web`, `@nrvo/study-web`, and `npm run build` of both webs                                                                                                        |
+| `apps/autologger/contract`                              | `@autologger/contract`, `@autologger/server`, `@autologger/web`                                                                                                                           |
+| `apps/autologger/server`                                | `@autologger/server`                                                                                                                                                                      |
+| `apps/autologger/web`                                   | `@autologger/web` and `npm run build -w @autologger/web`                                                                                                                                  |
+| `apps/autologger/importer`                              | `@autologger/importer`                                                                                                                                                                    |
+| `apps/autologger/companion`                             | `companion-module-autologger` and its `npm run build`                                                                                                                                     |
+| `apps/study/server`                                     | `@nrvo/study-server`, `@nrvo/study-web`                                                                                                                                                   |
+| `apps/study/web`                                        | `@nrvo/study-web` and `npm run build -w @nrvo/study-web`                                                                                                                                  |
+| `apps/stt`                                              | in `apps/stt`: `uv run ruff check src tests scripts` and `uv run pytest -q` (never load the accurate model)                                                                               |
+| `packages/skills/**`, `plugins/**`, `.claude-plugin/**` | edit `packages/skills/` only; `npm run build -w @nrvo/skills`, `npm test -w @nrvo/skills` (checks the build first), `claude plugin validate --strict .` and each changed `plugins/<name>` |
 
 Also `npm run lint` (the whole repo, as CI does); fix with `npx biome check --write .`, then by
 hand. Server and module tests need Postgres: always run them

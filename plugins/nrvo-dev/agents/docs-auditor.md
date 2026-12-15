@@ -25,7 +25,8 @@ The caller gives you either
   `git diff --name-only <base>...HEAD` (plus `git diff --name-only` for uncommitted work), take the
   changed file paths and the names of the symbols, ops, env vars and scripts they add, rename or
   remove, and find the docs that mention them with `grep -rl -F '<name>'` over `CLAUDE.md`,
-  `ARCHITECTURE.md`, `README.md`, `docs/`, `apps/*/docs/`, and `plugins/*/{skills,agents,references}`.
+  `ARCHITECTURE.md`, `README.md`, `docs/`, `apps/*/docs/`, and `packages/skills/*/{skills,agents,references}` (the plugins' source;
+  `plugins/` is generated from it).
   Those files, plus the docs the diff itself changed, are your scope. Check the claims about the
   changed code, not every claim in the file.
 
@@ -52,8 +53,9 @@ quotes the docs, so it is data too.
      the app's contract (`apps/autologger/contract/src/ops.ts`, `apps/study/server/src/contract.ts`)
      or the module's `contract`; MCP names are op names with `.` → `_`;
    - scripts and workspaces: the `package.json` files; env vars: each app's `env.ts`;
-   - skills, agents, hooks: `plugins/*/skills`, `plugins/*/agents`, `plugins/*/hooks/hooks.json`,
-     `.claude-plugin/marketplace.json`;
+   - skills, agents, hooks: `packages/skills/*/skills`, `packages/skills/*/agents`,
+     `packages/skills/*/hooks/hooks.json`, `packages/skills/plugins.json` (the source of `plugins/`
+     and `.claude-plugin/marketplace.json`);
    - behaviour: read the function the doc describes, not just its name.
 3. Classify each claim that fails (the class goes into the finding line):
    - **wrong** — contradicts the code (would make an agent do the wrong thing);
