@@ -1,0 +1,783 @@
+"""Load: archive items into the catalog and the market store, in archive order and never from the network.
+
+Both stores keep a ledger of the items they hold, so loading again does nothing, and dropping a store and loading
+again gives the same rows and ids: whatever a load decides depends only on the items up to it (and on entities that
+were not ingested, which a rebuild keeps). Anything decided with other knowledge is decided at fetch time and kept in
+the item (``adoptions``).
+
+An item goes into each store whole, in one transaction with its ledger row: ``loaded``, ``partial`` (some symbols of a
+pack rejected), ``failed`` (nothing loaded, ``error`` says why) or ``skipped`` (nothing in it for that store). Only a
+bad item is ``failed``. A full disk or a bug raises instead and leaves the item for the next load.
+"""
+
+import hashlib
+import logging
+import math
+import threading
+import zipfile
+import zlib
+from base64 import b32encode
+from collections import Counter
+from collections.abc import Callable, Sequence
+from contextlib import nullcontext
+from dataclasses import astuple, dataclass, fields
+from datetime import UTC, date, datetime
+from typing import Any
+
+import duckdb
+
+from ..store.archive import Archive, Item
+from ..store.catalog import AttrFact, Catalog, insert_attrs, visible_attrs_sql
+from ..store.market import MarketStore
+from . import BadAnswer, gscpi, nasdaq, yahoo
+
+log = logging.getLogger("analysis.ingest")
+
+RENAME_DAYS = 10  # a new name on the same symbol is a rename only between files at most this far apart
+ABSENT_DAYS = 5  # file days running without a symbol before it counts as delisted
+
+# What a bad item can raise. Any other database error is about us or the machine, not about the item.
+_BAD = (BadAnswer, duckdb.DataError, duckdb.IntegrityError)
+
+
+@dataclass(frozen=True)
+class Rejected:
+    """One answer of a pack that was not loaded."""
+
+    symbol: str | None
+    entity_id: str | None
+    reason: str
+
+
+@dataclass(frozen=True)
+class Loaded:
+    """What became of one item, over the stores that lacked it. ``rows`` counts facts, bars, revisions, actions and
+    driver values written."""
+
+    seq: int
+    source: str
+    kind: str
+    status: str
+    error: str | None
+    rows: int
+    rejected: tuple[Rejected, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    """One item in one store."""
+
+    status: str
+    error: str | None = None
+    rows: int = 0
+    rejected: tuple[Rejected, ...] = ()
+
+
+_SKIPPED = _Outcome("skipped")
+_SEVERITY = ("skipped", "loaded", "partial", "failed")
+
+
+def stable_id(*parts: str) -> str:
+    """An entity id made from what the entity is, so that a rebuild gives the same one."""
+    digest = hashlib.sha256("|".join(parts).encode()).digest()
+    return "e_" + b32encode(digest).decode().lower()[:16]
+
+
+GSCPI_ID = stable_id("driver", gscpi.SOURCE, gscpi.KIND)
+
+
+def adoptions(catalog: Catalog, listings: nasdaq.Listings) -> dict[str, str]:
+    """``{symbol: entity id}`` of the assets that were in the catalog before their listing (seeds): same ticker on the
+    file day, a name that begins the listed name, not delisted, and the only such asset.
+
+    Call it when the files are fetched and archive the answer with them; the loader only looks at the archived one.
+    """
+    rows = (
+        catalog.cursor()
+        .execute(
+            f"""
+        WITH v AS ({visible_attrs_sql(listings.file_day)})
+        SELECT e.id, t.value, n.value FROM entities e
+        JOIN v t ON t.entity_id = e.id AND t.attr = 'ticker'
+        JOIN v n ON n.entity_id = e.id AND n.attr = 'name'
+        WHERE e.kind = 'asset'
+            AND e.id NOT IN (SELECT entity_id FROM listing_state)
+            AND e.id NOT IN (SELECT old_id FROM aliases)
+            AND e.id NOT IN (SELECT entity_id FROM v WHERE attr = 'delisted')
+        """
+        )
+        .fetchall()
+    )
+    names = {r.symbol: r.name for r in listings.rows}
+    found: dict[str, list[str]] = {}
+    for id, ticker, name in rows:
+        if ticker in names and _begins(name, names[ticker]):
+            found.setdefault(ticker, []).append(id)
+    return {symbol: ids[0] for symbol, ids in sorted(found.items()) if len(ids) == 1}
+
+
+def _begins(short: str, long: str) -> bool:
+    """``short`` is the first whole words of ``long``: "Apple Inc." of "Apple Inc. - Common Stock"."""
+    short, long = short.strip().casefold(), long.casefold()
+    return bool(short) and long.startswith(short) and not (short[-1].isalnum() and long[len(short) :][:1].isalnum())
+
+
+class Loader:
+    def __init__(self, archive: Archive, catalog: Catalog, market: MarketStore):
+        self._archive = archive
+        self._catalog = catalog
+        self._market = market
+        self._lock = threading.Lock()
+
+    def load_pending(self, seq_limit: int | None = None) -> list[Loaded]:
+        """Apply the items that the catalog or the market store lacks (up to ``seq_limit``), and publish one market
+        generation when it lacked any. One result per item, in order."""
+        with self._lock:
+            return self._load(seq_limit)
+
+    def rebuild(self) -> list[Loaded]:
+        """Drop everything that was loaded and load the whole archive again: same rows, same ids.
+
+        Entities stay, with what was not ingested about them. The market store is empty until the load is done.
+        """
+        with self._lock:
+            self._market.clear()
+            with self._catalog.lock:
+                con = self._catalog.cursor()
+                con.begin()
+                try:
+                    con.execute("DELETE FROM entity_attrs WHERE src_seq IS NOT NULL")
+                    con.execute("DELETE FROM listing_state")
+                    con.execute("DELETE FROM catalog_loads")
+                    con.commit()
+                except BaseException:
+                    con.rollback()
+                    raise
+            return self._load(None)
+
+    def _load(self, seq_limit: int | None) -> list[Loaded]:
+        # Items are loaded in order and none is left out, so the last one in a ledger says which are missing.
+        catalog = self._catalog.cursor()
+        in_catalog = catalog.execute("SELECT coalesce(max(seq), 0) FROM catalog_loads").fetchone()[0]
+        current = self._market.current()
+        in_market = current.seq if current else 0
+        pending = [
+            i for i in self._archive.items(min(in_catalog, in_market)) if seq_limit is None or i.seq <= seq_limit
+        ]
+        if not pending:
+            return []
+        last = pending[-1].seq
+        results = []
+        with self._market.writer(last) if last > in_market else nullcontext() as market:
+            for item in pending:
+                result = self._load_item(
+                    item, catalog if item.seq > in_catalog else None, market if item.seq > in_market else None
+                )
+                if result.error:
+                    log.warning("archive item %d (%s) %s: %s", item.seq, item.source, result.status, result.error)
+                results.append(result)
+        return results
+
+    def _load_item(
+        self, item: Item, catalog: duckdb.DuckDBPyConnection | None, market: duckdb.DuckDBPyConnection | None
+    ) -> Loaded:
+        """Apply ``item`` to the stores given, the ones that lack it."""
+        read, to_catalog, to_market = _SOURCES.get((item.source, item.kind), (None, None, None))
+        parsed, problem = None, None
+        if read:
+            try:
+                parsed = read(self._bodies(item), item)
+            except BadAnswer as e:
+                problem = e.reason
+        outcomes = []
+        if catalog:
+            with self._catalog.lock:
+                outcomes.append(_apply(catalog, "catalog_loads", item, to_catalog, parsed, problem))
+        if market:
+            outcomes.append(_apply(market, "loads", item, to_market, parsed, problem))
+        # The worse of the two; the market's when equal, because it alone compares answers with the stored bars.
+        final = max(reversed(outcomes), key=lambda o: (_SEVERITY.index(o.status), o.error is not None))
+        return Loaded(
+            item.seq, item.source, item.kind, final.status, final.error, sum(o.rows for o in outcomes), final.rejected
+        )
+
+    def _bodies(self, item: Item) -> list[tuple[bytes, dict]]:
+        """The item's bodies with their member entries; one with an empty entry when it is not a pack."""
+        if not self._archive.verify(item):
+            raise BadAnswer("the archived bytes are gone or are not the ones recorded")
+        if "members" not in item.meta:
+            return [(self._archive.read(item), {})]
+        try:
+            return [(body, member) for _, body, member in self._archive.members(item)]
+        except (zipfile.BadZipFile, zlib.error, KeyError) as e:
+            raise BadAnswer(f"not a readable pack: {type(e).__name__}: {e}") from e
+
+
+def _apply(
+    con: duckdb.DuckDBPyConnection,
+    ledger: str,
+    item: Item,
+    apply: Callable[[duckdb.DuckDBPyConnection, Item, Any], _Outcome] | None,
+    parsed: Any,
+    problem: str | None,
+) -> _Outcome:
+    """Apply a parsed item to one store together with its ledger row, or record why it could not be."""
+    if apply is None:
+        outcome = _SKIPPED
+    elif problem is not None:
+        outcome = _Outcome("failed", problem)
+    else:
+        con.begin()
+        try:
+            outcome = apply(con, item, parsed)
+            _record(con, ledger, item.seq, outcome)
+            con.commit()
+            return outcome
+        except _BAD as e:
+            con.rollback()
+            outcome = _Outcome("failed", str(e))
+        except BaseException:
+            con.rollback()
+            raise
+    _record(con, ledger, item.seq, outcome)
+    return outcome
+
+
+def _record(con: duckdb.DuckDBPyConnection, ledger: str, seq: int, o: _Outcome) -> None:
+    con.execute(
+        f"INSERT INTO {ledger} (seq, status, error, rows) VALUES (?, ?, ?, ?)", [seq, o.status, o.error, o.rows]
+    )
+
+
+def _naive(t: datetime) -> datetime:
+    """``t`` as the catalog's TIMESTAMPs hold it (UTC)."""
+    return t.astimezone(UTC).replace(tzinfo=None)
+
+
+def _utc_day(t: datetime) -> date:
+    return t.astimezone(UTC).date()
+
+
+def _add_entities(con: duckdb.DuckDBPyConnection, kind: str, ids: Sequence[str], item: Item) -> None:
+    """Make sure the entities exist. After a rebuild they do; from ``raw/`` alone even the adopted ones do not."""
+    con.execute(
+        "INSERT INTO entities (id, kind, created_at) SELECT unnest(?::VARCHAR[]), ?, ? ON CONFLICT DO NOTHING",
+        [list(ids), kind, _naive(item.fetched_at)],
+    )
+
+
+# -- listings --------------------------------------------------------------------------------
+
+
+@dataclass
+class _State:
+    """A row of ``listing_state``, in its column order: one listed asset as the files have shown it so far.
+
+    ``symbol`` is empty once another asset has taken it over, so at most one asset answers to a symbol.
+    """
+
+    entity_id: str
+    symbol: str
+    name: str
+    exchange: str | None
+    etf: bool
+    first_day: date
+    last_day: date
+    absent_days: int = 0
+    first_absent_day: date | None = None
+    gone: bool = False
+
+
+_STATE = tuple(f.name for f in fields(_State))
+
+
+def _read_listings(bodies: list[tuple[bytes, dict]], item: Item) -> nasdaq.Listings:
+    return nasdaq.read_listings({member.get("name"): body for body, member in bodies})
+
+
+def _listings_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, file: nasdaq.Listings) -> _Outcome:
+    stored = con.execute(f"SELECT {', '.join(_STATE)} FROM listing_state ORDER BY entity_id").fetchall()
+    last = max((s.last_day for s in (_State(*r) for r in stored)), default=None)
+    if last and file.file_day < last:
+        return _Outcome("skipped", f"the files are of {file.file_day}, and those of {last} are loaded")
+    step = _ListingStep([_State(*r) for r in stored], last, file, item)
+    step.run()
+
+    before = {r[0]: r for r in stored}
+    changed = [row for s in step.states if before.get(s.entity_id) != (row := astuple(s))]
+    _add_entities(con, "asset", step.created, item)
+    if step.facts:
+        insert_attrs(con, step.facts, _naive(item.fetched_at))
+    if changed:
+        types = ("VARCHAR", "VARCHAR", "VARCHAR", "VARCHAR", "BOOLEAN", "DATE", "DATE", "INTEGER", "DATE", "BOOLEAN")
+        values = ", ".join(f"unnest(?::{t}[])" for t in types)
+        con.execute(
+            f"INSERT OR REPLACE INTO listing_state ({', '.join(_STATE)}) SELECT {values}",
+            [list(column) for column in zip(*changed, strict=True)],
+        )
+    return _Outcome("loaded", rows=len(step.facts))
+
+
+class _ListingStep:
+    """What one day's files change. The rules lean to a new entity: a wrong split can be aliased later, a wrong
+    merge cannot be taken apart."""
+
+    def __init__(self, states: list[_State], last: date | None, file: nasdaq.Listings, item: Item):
+        self.states = states
+        self.created: list[str] = []
+        self.facts: list[AttrFact] = []
+        self._last = last
+        self._file = file
+        self._day = file.file_day
+        self._seq = item.seq
+        self._adopt: dict[str, str] = item.meta.get("adopt") or {}
+        self._ids = {s.entity_id for s in states}
+        self._holder = {s.symbol: s for s in states if s.symbol}
+        # As the last file had it.
+        self._before = [s for s in states if s.last_day == last and s.symbol]
+
+    def run(self) -> None:
+        self._refuse_short()
+        rows = {r.symbol: r for r in self._file.rows}
+        names_now = Counter(r.name for r in self._file.rows)
+        names_before = Counter(s.name for s in self._before)
+        # A name left when its symbol is gone from the file or carries another name now.
+        left = {s.name: s for s in self._before if s.symbol not in rows or rows[s.symbol].name != s.name}
+        symbols_before = {s.symbol for s in self._before}
+        close = self._last is not None and (self._day - self._last).days <= RENAME_DAYS
+
+        # Decide everything against the last file before changing any state: assets can trade symbols in one step.
+        same: list[tuple[_State, nasdaq.Listing]] = []
+        moved: list[tuple[_State, nasdaq.Listing]] = []
+        rest: list[nasdaq.Listing] = []
+        for row in self._file.rows:
+            holder, source = self._holder.get(row.symbol), left.get(row.name)
+            if holder and holder.name == row.name:
+                same.append((holder, row))
+            elif (
+                source
+                and row.symbol not in symbols_before
+                and names_now[row.name] == names_before[row.name] == 1
+                and source.etf == row.etf
+            ):
+                moved.append((source, row))
+            else:
+                rest.append(row)
+        gone_elsewhere = {s.entity_id for s, _ in moved}
+        new: list[nasdaq.Listing] = []
+        for row in rest:
+            holder = self._holder.get(row.symbol)
+            if (
+                holder
+                and close
+                and holder.last_day == self._last
+                and holder.entity_id not in gone_elsewhere
+                and holder.etf == row.etf
+                and row.name not in left  # else it may be the other asset that has come to this symbol
+            ):
+                same.append((holder, row))
+            else:
+                new.append(row)
+
+        for state, row in moved:
+            self._release(row.symbol)
+            state.symbol = row.symbol
+            self._fact(state, "ticker", row.symbol)
+        for state, row in same + moved:
+            self._seen(state, row)
+        for row in new:
+            holder = self._holder.get(row.symbol)
+            if holder and holder.symbol == row.symbol:  # not when it has just moved to another symbol
+                self._release(row.symbol)
+            self._create(row)
+        if self._last and self._day > self._last:
+            for state in self.states:
+                if state.last_day < self._day and not state.gone:
+                    self._absent(state)
+
+    def _refuse_short(self) -> None:
+        """Each file by itself: the smaller one could be all but empty and leave more than half of the sum."""
+        ours = nasdaq.EXCHANGES["Q"]
+        for file, ours_only in (("nasdaqlisted", True), ("otherlisted", False)):
+            before = sum((s.exchange == ours) == ours_only for s in self._before)
+            now = sum((r.exchange == ours) == ours_only for r in self._file.rows)
+            if now * 2 < before:
+                raise BadAnswer(f"{file} has {now} symbols after {before} in the last one: implausibly short")
+        if not self._file.rows:
+            raise BadAnswer("the files list no symbol")
+
+    def _fact(self, state: _State, attr: str, value: str | None, valid_from: date | None = None) -> None:
+        at = self._file.published_at
+        day = valid_from or self._day
+        self.facts.append(AttrFact(state.entity_id, attr, value, day, None, at, "published", self._seq))
+
+    def _release(self, symbol: str) -> None:
+        """Another asset has ``symbol`` from today on. Its former one goes on being counted absent."""
+        former = self._holder.pop(symbol, None)
+        if former:
+            former.symbol = ""
+            if not former.gone:
+                self._fact(former, "ticker", None)
+
+    def _seen(self, state: _State, row: nasdaq.Listing) -> None:
+        if state.gone:  # the delisting is taken back
+            self._fact(state, "delisted", None)
+            self._fact(state, "delist_reason", None)
+            self._fact(state, "ticker", row.symbol)
+        if state.name != row.name:
+            self._fact(state, "name", row.name)
+        if state.exchange != row.exchange:
+            self._fact(state, "exchange", row.exchange)
+        state.name, state.exchange, state.etf, state.last_day = row.name, row.exchange, row.etf, self._day
+        state.absent_days, state.first_absent_day, state.gone = 0, None, False
+
+    def _create(self, row: nasdaq.Listing) -> None:
+        id = self._adopt.get(row.symbol)
+        adopted = id is not None and id not in self._ids
+        if not adopted:
+            parts = ["asset", nasdaq.SOURCE, row.symbol, self._day.isoformat()]
+            # Taken only when two files of one day each bring another asset to the symbol.
+            while (id := stable_id(*parts)) in self._ids:
+                parts.append("again")
+        self._ids.add(id)
+        self.created.append(id)
+        state = _State(id, row.symbol, row.name, row.exchange, row.etf, self._day, self._day)
+        self.states.append(state)
+        for attr, value in (("ticker", row.symbol), ("name", row.name), ("exchange", row.exchange)):
+            self._fact(state, attr, value)
+        # In the first file everything is new to us, and an adopted asset was known before its listing was.
+        if self._last and not adopted:
+            self._fact(state, "listed", self._day.isoformat())
+
+    def _absent(self, state: _State) -> None:
+        state.absent_days += 1
+        state.first_absent_day = state.first_absent_day or self._day
+        if state.absent_days >= ABSENT_DAYS:
+            state.gone = True
+            since = state.first_absent_day
+            self._fact(state, "delisted", since.isoformat(), since)
+            self._fact(state, "delist_reason", "unknown", since)
+            self._fact(state, "ticker", None, since)
+
+
+# -- bars ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Series:
+    symbol: str
+    entity_id: str
+    known_on: date  # the day of the download
+    chart: yahoo.Chart
+
+
+@dataclass(frozen=True)
+class _Pack:
+    size: int
+    series: list[_Series]
+    rejected: list[Rejected]
+
+
+def _read_bars(bodies: list[tuple[bytes, dict]], item: Item) -> _Pack:
+    series: dict[str, _Series] = {}
+    rejected = []
+    for body, member in bodies:
+        symbol, id = member.get("symbol"), member.get("entityId")
+        try:
+            if not symbol or not id:
+                raise BadAnswer("the pack does not say whose bars these are")
+            if id in series:
+                raise BadAnswer("a second answer for the same asset")
+            fetched_at = datetime.fromisoformat(member["fetchedAt"])
+            chart = yahoo.parse_chart(body, fetched_at)
+            if chart.symbol != yahoo.yahoo_symbol(symbol):
+                raise BadAnswer(f"the answer is about {chart.symbol}")
+            if any(v is not None and v >= 2**63 for v in chart.bars.volume):
+                raise BadAnswer("a volume that cannot be")
+        except (BadAnswer, yahoo.NoData) as e:
+            rejected.append(Rejected(symbol, id, str(e)))
+            continue
+        series[id] = _Series(symbol, id, _utc_day(fetched_at), chart)
+    return _Pack(len(bodies), list(series.values()), rejected)
+
+
+def _pack_outcome(pack: _Pack, rejected: Sequence[Rejected], rows: int) -> _Outcome:
+    if not rejected:
+        return _Outcome("loaded", rows=rows)
+    error = "; ".join(f"{r.symbol}: {r.reason}" for r in rejected)
+    return _Outcome("failed" if len(rejected) == pack.size else "partial", error, rows, tuple(rejected))
+
+
+def _bars_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> _Outcome:
+    """The first trade date, for assets that nothing says were listed. When that became public is not known."""
+    ids = [s.entity_id for s in pack.series]
+    _add_entities(con, "asset", ids, item)
+    known = con.execute(
+        "SELECT DISTINCT entity_id FROM entity_attrs WHERE attr = 'listed' AND value IS NOT NULL "
+        "AND entity_id IN (SELECT unnest(?::VARCHAR[]))",
+        [ids],
+    ).fetchall()
+    listed = {r[0] for r in known}
+    facts = [
+        AttrFact(s.entity_id, "listed", first.isoformat(), first, src_seq=item.seq)
+        for s in pack.series
+        if s.entity_id not in listed and (first := s.chart.first_trade_date)
+    ]
+    if facts:
+        insert_attrs(con, facts, _naive(item.fetched_at))
+    return _pack_outcome(pack, pack.rejected, len(facts))
+
+
+def _bars_to_market(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> _Outcome:
+    _stage(con, pack.series)
+    reasons = _disagreements(con)
+    if reasons:
+        for table in ("new_series", "new_bars", "new_actions"):
+            con.execute(f"DELETE FROM {table} WHERE entity_id IN (SELECT unnest(?::VARCHAR[]))", [list(reasons)])
+    rows = _write_bars(con, item.seq) + _write_actions(con, item.seq)
+    con.execute(
+        """
+        INSERT INTO series (entity_id, symbol, source_symbol, currency, first_trade_date, src_seq)
+        SELECT entity_id, symbol, source_symbol, currency, first_trade_date, ? FROM (
+            SELECT entity_id, symbol, source_symbol, currency, first_trade_date FROM new_series
+            EXCEPT
+            SELECT entity_id, symbol, source_symbol, currency, first_trade_date FROM (
+                SELECT * FROM series QUALIFY row_number() OVER (PARTITION BY entity_id ORDER BY src_seq DESC) = 1
+            )
+        ) ORDER BY entity_id
+        """,
+        [item.seq],
+    )
+    for table in ("new_series", "new_bars", "new_actions", "old_bars"):  # a failed load rolls them back
+        con.execute(f"DROP TABLE temp.{table}")
+    disagreed = [Rejected(s.symbol, s.entity_id, reasons[s.entity_id]) for s in pack.series if s.entity_id in reasons]
+    return _pack_outcome(pack, [*pack.rejected, *disagreed], rows)
+
+
+def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> None:
+    """The pack as temporary tables, and ``old_bars``: the latest version of the stored bars in each answer's span.
+
+    The ``slack`` of a volume or an amount is what the source's own rounding of adjusted values can be worth in raw
+    ones: after a 1:100 reverse split an old volume comes in hundreds.
+    """
+    con.execute("""
+        CREATE TEMP TABLE new_series (entity_id VARCHAR, symbol VARCHAR, source_symbol VARCHAR, currency VARCHAR,
+            first_trade_date DATE, first DATE, last DATE, known_on DATE);
+        CREATE TEMP TABLE new_bars (entity_id VARCHAR, date DATE, open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE,
+            volume BIGINT, slack DOUBLE);
+        CREATE TEMP TABLE new_actions (entity_id VARCHAR, ex_date DATE, kind VARCHAR, ratio DOUBLE, amount DOUBLE,
+            slack DOUBLE);
+    """)
+    for s in series:
+        chart, bars = s.chart, s.chart.bars
+
+        def factor(day: date, splits: list[yahoo.Split] = chart.splits) -> float:
+            return math.prod(x.ratio for x in splits if x.ex_date > day)
+
+        first, last = (bars.date[0], bars.date[-1]) if bars.date else (None, None)
+        con.execute(
+            "INSERT INTO new_series VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [s.entity_id, s.symbol, chart.symbol, chart.currency, chart.first_trade_date, first, last, s.known_on],
+        )
+        if bars.date:
+            con.execute(
+                """
+                INSERT INTO new_bars SELECT ?, unnest(?::DATE[]), unnest(?::DOUBLE[]), unnest(?::DOUBLE[]),
+                    unnest(?::DOUBLE[]), unnest(?::DOUBLE[]), unnest(?::BIGINT[]), unnest(?::DOUBLE[])
+                """,
+                [
+                    s.entity_id,
+                    bars.date,
+                    bars.open,
+                    bars.high,
+                    bars.low,
+                    bars.close,
+                    bars.volume,
+                    [1 + 1 / factor(d) for d in bars.date] if chart.splits else [2.0] * len(bars.date),
+                ],
+            )
+        actions = [(x.ex_date, "split", x.ratio, None, 0.0) for x in chart.splits]
+        actions += [(x.ex_date, "dividend", None, x.amount, 1e-6 * factor(x.ex_date)) for x in chart.dividends]
+        if actions:
+            days, kinds, ratios, amounts, slacks = map(list, zip(*actions, strict=True))
+            con.execute(
+                "INSERT INTO new_actions SELECT ?, unnest(?::DATE[]), unnest(?::VARCHAR[]), unnest(?::DOUBLE[]), "
+                "unnest(?::DOUBLE[]), unnest(?::DOUBLE[])",
+                [s.entity_id, days, kinds, ratios, amounts, slacks],
+            )
+    latest = ", ".join(
+        f"CASE WHEN r.entity_id IS NULL THEN b.{c} ELSE r.{c} END AS {c}"
+        for c in ("open", "high", "low", "close", "volume")
+    )
+    con.execute(f"""
+        CREATE TEMP TABLE old_bars AS
+        SELECT b.entity_id, b.date, {latest}
+        FROM bars b
+        JOIN new_series n ON n.entity_id = b.entity_id AND b.date BETWEEN n.first AND n.last
+        LEFT JOIN (
+            SELECT * FROM bar_revisions WHERE entity_id IN (SELECT entity_id FROM new_series)
+            QUALIFY row_number() OVER (PARTITION BY entity_id, date ORDER BY known_on DESC, src_seq DESC) = 1
+        ) r ON r.entity_id = b.entity_id AND r.date = b.date
+    """)
+
+
+def _disagreements(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
+    """``{entity id: reason}`` of the answers that do not continue what is stored.
+
+    A correction changes single days. A split that only one side knows changes every day before it by one ratio: the
+    whole overlap, or its first days when the split falls inside it. Loading that as corrections would break the
+    history, so it is refused. One or two common days tell a correction from a split only by its size.
+    """
+    up, down = 1.5, 0.67
+    rows = con.execute(
+        f"""
+        WITH ratios AS (
+            SELECT n.entity_id, n.date, n.close / o.close AS ratio
+            FROM new_bars n JOIN old_bars o ON o.entity_id = n.entity_id AND o.date = n.date
+            WHERE o.close > 0
+        ), ordered AS (
+            SELECT *, row_number() OVER days AS k, first_value(ratio) OVER days AS first_ratio
+            FROM ratios WINDOW days AS (PARTITION BY entity_id ORDER BY date)
+        ), judged AS (
+            SELECT entity_id, count(*) AS days, median(ratio) AS middle, any_value(first_ratio) AS first_ratio,
+                -- how many of the first days are off, all by the ratio of the first
+                coalesce(min(k) FILTER (NOT (abs(ratio - 1) > 0.01 AND abs(ratio - first_ratio) <= 0.01 * first_ratio)),
+                    count(*) + 1) - 1 AS run
+            FROM ordered GROUP BY entity_id
+        )
+        SELECT entity_id, CASE WHEN days >= 3 AND abs(middle - 1) > 0.01 THEN middle ELSE first_ratio END, days
+        FROM judged
+        WHERE (days >= 3 AND abs(middle - 1) > 0.01)
+            OR run >= 3 OR (run >= 1 AND (first_ratio >= {up} OR first_ratio <= {down}))
+        """
+    ).fetchall()
+    reasons = {
+        id: f"closes differ from the stored ones by a ratio of {ratio:.4g} ({days} common days)"
+        for id, ratio, days in rows
+    }
+    apart = con.execute("""
+        SELECT entity_id FROM new_series
+        WHERE first IS NOT NULL AND entity_id IN (SELECT entity_id FROM bars)
+            AND entity_id NOT IN (
+                SELECT n.entity_id FROM new_bars n JOIN old_bars o ON o.entity_id = n.entity_id AND o.date = n.date)
+    """).fetchall()
+    return reasons | {id: "no day in common with the stored bars, so they cannot be compared" for (id,) in apart}
+
+
+def _write_bars(con: duckdb.DuckDBPyConnection, seq: int) -> int:
+    """Days not stored yet, then corrections. A correction changes only the values that differ; a value the source
+    no longer gives is not one. Below the tolerances (relative, and one step of our rounding) it is noise."""
+
+    def differs(column: str) -> str:
+        if column == "volume":
+            allowed = "greatest(0.005 * o.volume, n.slack)"
+        else:
+            step = f"CASE WHEN o.{column} >= 1 THEN 1.5e-4 ELSE 1.5e-6 END"
+            allowed = f"greatest(1e-4 * o.{column}, {step})"
+        return f"(n.{column} IS NOT NULL AND (o.{column} IS NULL OR abs(n.{column} - o.{column}) > {allowed}))"
+
+    columns = ("open", "high", "low", "close", "volume")
+    values = ", ".join(f"CASE WHEN {differs(c)} THEN n.{c} ELSE o.{c} END" for c in columns)
+    revised = con.execute(
+        f"""
+        INSERT INTO bar_revisions (entity_id, date, {", ".join(columns)}, known_on, src_seq)
+        SELECT n.entity_id, n.date, {values}, greatest(s.known_on, n.date), ?
+        FROM new_bars n
+        JOIN old_bars o ON o.entity_id = n.entity_id AND o.date = n.date
+        JOIN new_series s ON s.entity_id = n.entity_id
+        WHERE {" OR ".join(map(differs, columns))}
+        ORDER BY n.entity_id, n.date
+        """,
+        [seq],
+    ).fetchone()[0]
+    added = con.execute(
+        f"""
+        INSERT INTO bars (entity_id, date, {", ".join(columns)}, src_seq)
+        SELECT n.entity_id, n.date, {", ".join(f"n.{c}" for c in columns)}, ?
+        FROM new_bars n ANTI JOIN old_bars o ON o.entity_id = n.entity_id AND o.date = n.date
+        ORDER BY n.entity_id, n.date
+        """,
+        [seq],
+    ).fetchone()[0]
+    return revised + added
+
+
+def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
+    """A first version is public by its ex-date; a change, a return or a void is known on the day of the download.
+
+    Only a missing action inside the answer's span is void. The first day is left out: the span may begin during it.
+    """
+    return con.execute(
+        """
+        INSERT INTO corporate_actions (entity_id, ex_date, kind, ratio, amount, voided, known_on, src_seq)
+        WITH old AS (
+            SELECT * FROM corporate_actions WHERE entity_id IN (SELECT entity_id FROM new_series)
+            QUALIFY row_number() OVER (PARTITION BY entity_id, ex_date, kind ORDER BY known_on DESC, src_seq DESC) = 1
+        )
+        SELECT entity_id, ex_date, kind, ratio, amount, voided, known_on, $seq FROM (
+            SELECT n.entity_id, n.ex_date, n.kind, n.ratio, n.amount, false AS voided,
+                CASE WHEN o.entity_id IS NULL THEN n.ex_date ELSE greatest(s.known_on, n.ex_date) END AS known_on
+            FROM new_actions n
+            JOIN new_series s ON s.entity_id = n.entity_id
+            LEFT JOIN old o ON o.entity_id = n.entity_id AND o.ex_date = n.ex_date AND o.kind = n.kind
+            WHERE o.entity_id IS NULL OR o.voided
+                OR abs(n.ratio - o.ratio) > 1e-6 * o.ratio
+                OR abs(n.amount - o.amount) > greatest(1e-4 * o.amount, n.slack)
+            UNION ALL
+            SELECT o.entity_id, o.ex_date, o.kind, o.ratio, o.amount, true, greatest(s.known_on, o.ex_date)
+            FROM old o
+            JOIN new_series s ON s.entity_id = o.entity_id AND o.ex_date > s.first AND o.ex_date <= s.last
+            ANTI JOIN new_actions n ON n.entity_id = o.entity_id AND n.ex_date = o.ex_date AND n.kind = o.kind
+            WHERE NOT o.voided
+        ) ORDER BY entity_id, ex_date, kind
+        """,
+        {"seq": seq},
+    ).fetchone()[0]
+
+
+# -- drivers ---------------------------------------------------------------------------------
+
+
+def _read_gscpi(bodies: list[tuple[bytes, dict]], item: Item) -> list[tuple[date, float]]:
+    return gscpi.parse_gscpi(bodies[0][0])
+
+
+def _gscpi_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, values: list[tuple[date, float]]) -> _Outcome:
+    _add_entities(con, "driver", [GSCPI_ID], item)
+    if con.execute("SELECT 1 FROM entity_attrs WHERE entity_id = ? AND attr = 'name'", [GSCPI_ID]).fetchone():
+        return _Outcome("loaded")
+    at = item.fetched_at
+    name = AttrFact(GSCPI_ID, "name", gscpi.NAME, _utc_day(at), None, at, "observed", item.seq)
+    insert_attrs(con, [name], _naive(at))
+    return _Outcome("loaded", rows=1)
+
+
+def _gscpi_to_market(con: duckdb.DuckDBPyConnection, item: Item, values: list[tuple[date, float]]) -> _Outcome:
+    """The whole release as a vintage, unless it repeats the last one."""
+    last = con.execute(
+        """
+        SELECT date, value FROM driver_values WHERE entity_id = $id AND src_seq = (
+            SELECT src_seq FROM driver_values WHERE entity_id = $id ORDER BY known_on DESC, src_seq DESC LIMIT 1)
+        ORDER BY date
+        """,
+        {"id": GSCPI_ID},
+    ).fetchall()
+    if last == values:
+        return _Outcome("loaded")
+    con.execute(
+        """
+        INSERT INTO driver_values (entity_id, date, value, known_on, known_basis, src_seq)
+        SELECT ?, unnest(?::DATE[]), unnest(?::DOUBLE[]), ?, 'observed', ?
+        """,
+        [GSCPI_ID, [d for d, _ in values], [v for _, v in values], _utc_day(item.fetched_at), item.seq],
+    )
+    return _Outcome("loaded", rows=len(values))
+
+
+# (source, kind): how to read an item, and what it gives the catalog and the market store. Items of any other source
+# are in the archive for someone else; the ledgers count them as seen.
+_SOURCES: dict[tuple[str, str], tuple[Callable, Callable | None, Callable | None]] = {
+    (nasdaq.SOURCE, nasdaq.KIND): (_read_listings, _listings_to_catalog, None),
+    (yahoo.SOURCE, yahoo.KIND): (_read_bars, _bars_to_catalog, _bars_to_market),
+    (gscpi.SOURCE, gscpi.KIND): (_read_gscpi, _gscpi_to_catalog, _gscpi_to_market),
+}

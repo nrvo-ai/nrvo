@@ -9,11 +9,16 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
-from . import BadAnswer
+from ..store.archive import Archive, Item, Member
+from . import BadAnswer, item_name
+from .fetch import Answer
+
+SOURCE, KIND = "nasdaq", "listings"
 
 NASDAQ_LISTED_URL = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
 OTHER_LISTED_URL = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
 
+_NASDAQ_FILE, _OTHER_FILE = "nasdaqlisted.txt", "otherlisted.txt"
 _NASDAQ_HEADER = "Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares"
 _OTHER_HEADER = "ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol"
 _TRAILER = re.compile(r"File Creation Time: (\d{8}\d{2}:\d{2})\|*")
@@ -47,6 +52,25 @@ class Listings:
     file_day: date
     published_at: datetime
     rows: list[Listing]
+
+
+def archive_listings(archive: Archive, nasdaq: Answer, other: Answer, adopt: dict[str, str]) -> Item:
+    """Archive both files, as received, in one pack: one without the other says nothing about a missing symbol.
+
+    ``adopt`` (``load.adoptions``) is kept with them, so that a rebuild repeats the decision without the seeds.
+    """
+    at = max(nasdaq.fetched_at, other.fetched_at)
+    members = [Member(name, a.body, a.url, a.fetched_at) for name, a in ((_NASDAQ_FILE, nasdaq), (_OTHER_FILE, other))]
+    day, name = at.astimezone(UTC).date(), item_name(at, "listings.zip")
+    return archive.put_pack(SOURCE, day, name, members, kind=KIND, fetched_at=at, meta={"adopt": adopt})
+
+
+def read_listings(bodies: dict[str, bytes]) -> Listings:
+    """The listings of a pack, given its bodies by member name."""
+    missing = [name for name in (_NASDAQ_FILE, _OTHER_FILE) if name not in bodies]
+    if missing:
+        raise BadAnswer(f"the pack has no {' and no '.join(missing)}")
+    return parse_listings(bodies[_NASDAQ_FILE], bodies[_OTHER_FILE])
 
 
 def parse_listings(nasdaq_bytes: bytes, other_bytes: bytes) -> Listings:

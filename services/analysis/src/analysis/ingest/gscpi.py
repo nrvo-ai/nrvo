@@ -6,11 +6,16 @@ revision of everything.
 
 import io
 import re
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 
 import xlrd
 
-from . import BadAnswer
+from ..store.archive import Archive, Item
+from . import BadAnswer, item_name
+from .fetch import Answer
+
+SOURCE, KIND = "nyfed", "gscpi"
+NAME = "NY Fed Global Supply Chain Pressure Index (GSCPI)"
 
 GSCPI_URL = "https://www.newyorkfed.org/medialibrary/research/interactives/gscpi/downloads/gscpi_data.xlsx"
 
@@ -18,6 +23,12 @@ _SHEET = "GSCPI Monthly Data"
 _HEADER = ["Date", "GSCPI"]
 _DATE = re.compile(r"(\d{2})-([A-Z][a-z]{2})-(\d{4})")
 _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def archive_gscpi(archive: Archive, answer: Answer) -> Item:
+    at = answer.fetched_at
+    day, name = at.astimezone(UTC).date(), item_name(at, "gscpi.xls")
+    return archive.put(SOURCE, day, name, answer.body, kind=KIND, url=answer.url, fetched_at=at)
 
 
 def parse_gscpi(body: bytes) -> list[tuple[date, float]]:

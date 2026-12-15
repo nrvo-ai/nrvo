@@ -9,13 +9,19 @@ where the bars say it did not, or cannot say, the answer is rejected rather than
 import json
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from . import BadAnswer
+from ..store.archive import Archive, Item, Member
+from . import BadAnswer, item_name
+from .fetch import Answer
+
+SOURCE, KIND = "yahoo", "bars"
+PACK = 50  # answers per archive item
 
 Window = Literal["1mo", "3mo", "1y", "full"]
 
@@ -93,6 +99,17 @@ def chart_url(symbol: str, now: datetime, window: Window) -> str:
         period = f"range={window}"
     path = quote(symbol, safe="")
     return f"https://query1.finance.yahoo.com/v8/finance/chart/{path}?{period}&interval=1d&events=div,splits"
+
+
+def archive_bars(archive: Archive, answers: Sequence[tuple[str, str, Answer]]) -> Item:
+    """Archive up to ``PACK`` answers, as received, in one pack: ``(symbol, entity id, answer)``, the symbol as in
+    the listings files."""
+    if not 1 <= len(answers) <= PACK:
+        raise ValueError(f"a pack holds 1 to {PACK} answers, not {len(answers)}")
+    at = max(a.fetched_at for _, _, a in answers)
+    members = [Member(f"{id}.json", a.body, a.url, a.fetched_at, symbol, id) for symbol, id, a in answers]
+    day, name = at.astimezone(UTC).date(), item_name(at, "bars.zip")
+    return archive.put_pack(SOURCE, day, name, members, kind=KIND, fetched_at=at)
 
 
 def parse_chart(body: bytes, fetched_at: datetime) -> Chart:
