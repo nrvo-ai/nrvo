@@ -5,9 +5,9 @@ plan 2 moves Study. It is split in two:
 
 - **2a (this design):** a migration path for the host and kernel tables, a shared OAuth consent
   screen (Factory gets OAuth), and Study on Workers with spaces, sources, documents, the wiki,
-  search (keyword and, with Vectorize, by meaning), the graph and the export, and
-  `services/fetch` (the guarded fetcher and git exports, brought forward from plan 3). No
-  recordings.
+  search (keyword and by meaning, inside each space), the graph and the export, and
+  `services/fetch` (the guarded fetcher and git exports, brought forward from plan 3) and
+  `services/embed`. No recordings.
 - **2b (later design):** recordings on Workers, with `services/media` (yt-dlp, ffmpeg) and the stt
   hookup brought forward from plan 3. When 2b lands, the Postgres Study (`apps/study/server`) is
   deleted.
@@ -28,14 +28,26 @@ plan 2 moves Study. It is split in two:
 - **Study starts fresh on Workers.** No export or import of Postgres data; nobody depends on it.
 - **Modules get Workers copies.** Each of knowledge and documents gets a SQLite/Durable Object
   version beside its Postgres one, with the same op names, inputs, outputs and MCP tool
-  descriptions. AutoLogger keeps using the Postgres versions unchanged; plan 3 deletes them.
+  descriptions. AutoLogger keeps using the Postgres versions unchanged; plan 3 deletes them. The
+  knowledge module's Workers copy is written once for both apps (a show or a space as its scope),
+  so AutoLogger reuses it in plan 3 rather than getting a second copy.
   (Considered: storage-neutral modules behind an adapter, a 20k-line refactor under AutoLogger
   for an interface that lives one plan; moving Study and AutoLogger together, too large.)
   Media and transcripts are not ported in 2a (recordings are 2b).
-- **Vectorize moves into plan 2** (the roadmap had it in plan 3): 1024 dimensions,
-  Qwen3-Embedding-0.6B at an OpenAI-compatible `/embeddings` endpoint, as the parent spec says.
-  Search by meaning stays optional, as today: without an embedding endpoint, keyword search only.
+- **Search by meaning moves into plan 2** (the roadmap had it in plan 3), with vectors in each
+  space's own SQLite (the parent design's "Search by meaning"): Qwen3-Embedding-0.6B, 1024
+  dimensions, from `services/embed` at an OpenAI-compatible `/embeddings` endpoint. _Revised:_ the
+  first version used Vectorize (one index filtered by space). Search by meaning stays optional, as
+  today: without an embedding endpoint, keyword search only.
 - **Split 2a / 2b** as above. Postgres Study keeps running until 2b lands.
+
+**Status (2026-12-15):** built and merged: 2a-1 (migrations, consent screen; #643), 2a-2 (Study's
+own ops, MCP, OAuth, web app; #644), 2a-3 (documents and `services/fetch`; #645). Left: **2a-4**
+(the wiki, the team index, search by meaning, export) and 2b.
+
+**Revised 2026-12-15** (with the parent design's revision): no Vectorize, no Cron, no Queues, no
+paid service. Vectors live in each space's SQLite; scheduled work runs from the space object's
+alarm; `services/embed` serves the embedding model.
 
 ## Goals
 
@@ -109,9 +121,11 @@ not exist and is refused as on Postgres today; `jobs.list` simply returns no rec
 - `AccountObject` (host base): identity, teams and members, tokens, OAuth, and the index of spaces
   per team (id, name, team) so `spaces.list` and access checks need no fan-out.
 - `TeamObject` per team: the team wiki (pages with a team and no space, their revisions and
-  uploads under `teams/<id>/wiki/`), and an index of every page name in the team's spaces, fed by
-  each space's outbox. `[[links]]`, backlinks and team-scope graph reads that span spaces resolve
-  against it; `wiki.search` on a space with `includeTeam` asks the team object too.
+  uploads under `teams/<id>/wiki/`), and the team graph index from the parent design (every page
+  in the team's spaces as a node, with its name and aliases, and the edges between them), fed by
+  each space's outbox and rebuilt with `graph.resend`. `[[links]]`, backlinks and team-scope graph
+  reads that span spaces resolve against it; `wiki.search` on a space with `includeTeam` asks the
+  team object too.
 - `SpaceObject` per space (scoped base): the space's sources, documents, wiki pages and
   revisions, graph, the `changes` log, uploads metadata and its jobs. Team role gives space
   access exactly as `apps/study/server/src/scopes.ts` does (owner/admin → manage, member → write,
@@ -120,16 +134,20 @@ not exist and is refused as on Postgres today; `jobs.list` simply returns no rec
   use the outbox from the parent spec. _My call:_ cross-space backlinks and the team graph are
   eventually consistent (they lag a write by the outbox's delay; outputs are otherwise the same).
   `wiki.move` between the team wiki and a space writes the page into the target and removes it
-  from the source through the outbox, recorded as a change in both objects so each side can be
-  undone.
+  from the source through the outbox, recorded as a change in both objects. Undoing it is a
+  compensating move back (also through the outbox); undoing one side alone is refused, since it
+  would duplicate or lose the page.
 
 **Ops:** Study's own (`me.get`, `teams.list`, `spaces.*`, `sources.*`, `tokens.*`, `changes.*`,
 `jobs.list`, `knowledge.export`) and the modules' (`documents.*`, `wiki.*`, `graph.*`). The
 recordings and transcript ops are left out of the catalog until 2b. Web-only ops stay web-only.
 
 **Background work:** today's job kinds `doc_fetch`, `doc_extract`, `feed_poll` and the embedding
-backlog become Workflows (multi-step, retried) started from the space object; `sources.poll` runs
-on a Cron trigger.
+backlog become Workflows (multi-step, retried), started through the space object's outbox. The
+space object's alarm polls due feeds, embeds dirty chunks and fails jobs with no progress for 30
+minutes (built for documents in 2a-3; 2a-4 adds the embedding backlog). _Revised:_ the first
+version ran `sources.poll` on a Cron trigger, which breaks Workflow calls into objects on the
+daemon.
 
 **`services/fetch`** (from the parent spec, brought forward): a container behind HTTP, called
 from the Worker through a signed request. It does what `packages/documents` does on Node today
@@ -138,13 +156,19 @@ rebinding cannot reach localhost or the LAN on the developer's machine), robots,
 limits, and extraction (Readability, linkedom, unpdf) in a worker thread with its time limit and
 memory cap (`net.ts`, `extractRun.ts`). It also runs the git exports.
 
-**Storage:** documents' originals and wiki body uploads go to R2 through Worker routes with
-short-lived signed URLs (file transfers are an allowed non-op route).
+**Storage:** documents' originals and wiki body uploads go to the daemon's local R2 through
+Worker routes with short-lived signed URLs (file transfers are an allowed non-op route).
 
-**Search:** keyword search on SQLite FTS5 in the space object; search by meaning through
-Vectorize (one index, filtered by space), embedding with Qwen3-Embedding-0.6B. Ranking may
-differ from Postgres; `apps/study/docs/retrieval-eval.md` is run on the fixture to compare and the
-result is reported in the PR, not gated.
+**`services/embed`** (2a-4): a Docker service serving Qwen3-Embedding-0.6B at an OpenAI-compatible
+`/embeddings` endpoint, signed like `services/fetch`. The Worker embeds dirty chunks from a
+Workflow and each query from the read op.
+
+**Search:** keyword search on SQLite FTS5 in the space object (built in 2a-3 for documents);
+search by meaning inside the space object as the parent design describes: 1-bit vectors scanned
+in memory, the best 200 rescored with int8 vectors from SQLite, fused with FTS5 by RRF. Team-scope
+search asks each readable space and merges by RRF. Ranking may differ from Postgres;
+`apps/study/docs/retrieval-eval.md` is run on the fixture to compare and the result is reported in
+the PR, not gated.
 
 **Export:** `knowledge.export` runs in `services/fetch` with `git`, exactly as today: Study's own
 GitHub App (its own secrets, separate from Factory's) with the `STUDY_EXPORT_OWNERS` allowlist,
@@ -166,6 +190,7 @@ layout and tag.
 - Package layout of `services/fetch` and the Worker↔service signing.
 - Package layout of the Workers module copies (a `workers` entry inside each module package or new
   packages); whatever keeps lint's import rules true.
-- Durable Object method shapes, Workflow steps, outbox details, FTS5 tokenizer.
+- Durable Object method shapes, Workflow steps, outbox details, FTS5 tokenizer, chunk sizes.
+- Package layout of `services/embed` (it may share the signing code with `services/fetch`).
 - How the web app is pointed at the Worker and how recordings screens are hidden.
 - PR boundaries inside 2a (parts 1 and 2 may ship before part 3).
