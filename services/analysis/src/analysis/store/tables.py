@@ -2,7 +2,7 @@
 
 Every computed table declares ``kind``: ``causal`` rows are usable from their ``data_through`` date on;
 ``windowed`` rows belong to a snapshot (``pit_date``) that is rebuilt as a whole, so a read takes the
-latest snapshot at or before ``asOf`` whose rows were also known by then. Every table carries
+latest snapshot at or before ``asOf`` that was already known (``data_through``) by then. Every table carries
 ``run_id`` and ``data_through``; windowed ones also ``pit_date``. Specs may not declare those.
 """
 
@@ -102,4 +102,4 @@ def as_of_clause(spec: TableSpec, as_of: date | None, table_ref: str | None = No
     if spec.kind == "causal":
         return "data_through <= ?", [as_of]
     ref = table_ref or spec.name
-    return f"pit_date = (SELECT max(pit_date) FROM {ref} WHERE pit_date <= ?) AND data_through <= ?", [as_of, as_of]
+    return f"pit_date = (SELECT max(pit_date) FROM {ref} WHERE pit_date <= ? AND data_through <= ?) AND data_through <= ?", [as_of] * 3

@@ -56,9 +56,9 @@ def test_windowed_reads_latest_snapshot_before(con):
     assert len(read(con, WINDOWED, None)) == 3
 
 
-def test_windowed_snapshot_not_yet_known_is_not_used(con):
-    # pit_date 2024-01-15 is the latest snapshot on 01-15, but its rows have data_through 01-16
-    assert read(con, WINDOWED, date(2024, 1, 15)) == []
+def test_windowed_skips_snapshot_not_yet_known(con):
+    # snapshot 01-15 has data_through 01-16: not known on 01-15, so the 01-01 snapshot is read
+    assert read(con, WINDOWED, date(2024, 1, 15)) == [(1.0,), (1.0,)]
 
 
 def test_as_of_before_any_data_is_empty(con):
