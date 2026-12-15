@@ -9,6 +9,9 @@ import './mcp.ts';
 import './ops/index.ts';
 import { routerEnv } from './router.ts';
 
+export { DocFetchFlow } from './flows/docFetch.ts';
+export { FeedPollFlow } from './flows/feedPoll.ts';
+export { FeedSweepFlow } from './flows/feedSweep.ts';
 export { AccountObject } from './objects/account.ts';
 export { SpaceObject } from './objects/space.ts';
 export { routerEnv } from './router.ts';

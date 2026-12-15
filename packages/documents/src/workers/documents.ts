@@ -81,6 +81,15 @@ export const toSourceInfo = (r: SourceRow): DocSourceInfo => ({
   pollError: r.pollError,
 });
 
+/** What a document fetch accepts (as Postgres's jobs.ts). */
+export const DOCUMENT_CONTENT_TYPES = [
+  'text/html',
+  'application/xhtml+xml',
+  'application/pdf',
+  'text/plain',
+  'text/markdown',
+] as const;
+
 /** Source kinds the scheduler polls (jobs.ts dueFeeds); the others are never polled. */
 export const POLLED_KINDS: readonly string[] = ['rss', 'atom', 'arxiv_query', 'changelog'];
 /** Feed kinds whose items may be approved at once (autoApprove). */

@@ -7,7 +7,9 @@ import { type OpOutcome, ScopedObjectBase } from '@nrvo/host';
 import type { Actor, ObjectRef, Surface, TeamRole } from '@nrvo/kernel';
 import { migrate } from 'drizzle-orm/durable-sqlite/migrator';
 import migrations from '../../drizzle/space/migrations.js';
+import type { JobStart } from '../documents.ts';
 import type { Env } from '../env.ts';
+import { flowInstanceId } from '../flows/steps.ts';
 import '../ops/index.ts';
 import type { SpaceRecord } from '../schema/space.ts';
 import { withCurrentObject } from './current.ts';
@@ -15,6 +17,40 @@ import { accountObject } from './stubs.ts';
 
 /** The outbox messages a space object sends (to the account's index). */
 export const SPACE_MESSAGES = ['space.indexed', 'space.updated'] as const;
+
+type JobStarter = (m: JobStart) => Promise<void>;
+let testStarter: JobStarter | null = null;
+
+/** Tests only: start jobs with `f` instead of their Workflows (null: the Workflows again). */
+export function setJobStartForTests(f: JobStarter | null): void {
+  testStarter = f;
+}
+
+/**
+ * Start a job's Workflow (the outbox's `job.start`). Its instance id is the job's, so a message
+ * delivered twice (a crash after create) starts one Workflow: "already exists" is delivered.
+ */
+async function startJob(env: Env, m: JobStart): Promise<void> {
+  if (testStarter) return testStarter(m);
+  const id = flowInstanceId(m.jobId);
+  try {
+    if (m.kind === 'doc_fetch')
+      await env.DOC_FETCH_FLOW.create({
+        id,
+        params: { spaceId: m.spaceId, jobId: m.jobId, documentId: m.documentId! },
+      });
+    else if (m.kind === 'feed_poll')
+      await env.FEED_POLL_FLOW.create({
+        id,
+        params: { spaceId: m.spaceId, jobId: m.jobId, sourceId: m.sourceId! },
+      });
+    else throw new Error(`no Workflow runs ${m.kind} jobs`);
+  } catch (e) {
+    if (!alreadyExists(e)) throw e;
+  }
+}
+
+const alreadyExists = (e: unknown) => /already.?exists/i.test(String((e as Error)?.message ?? e));
 
 /** The space a space object's name (`space:<spaceId>`) names. */
 function spaceRefOfName(name: string | undefined): ObjectRef {
@@ -82,9 +118,16 @@ export class SpaceObject extends ScopedObjectBase<Env> {
     return out.data;
   }
 
+  /** The scheduled sweep: start a poll of each due feed (sources.sweep); how many started. */
+  async pollDueFeeds(): Promise<number> {
+    const self = this.self ?? spaceRefOfName((this.ctx.id as { name?: string }).name);
+    const out = (await this.jobStep('sources.sweep', { spaceId: self.id })) as { started: number };
+    return out.started;
+  }
+
   /** Both messages carry the space's record: the account stores it in its index. */
   protected override async deliver(kind: string, payload: unknown): Promise<void> {
-    if (kind === 'job.start') throw new Error('no flows yet');
+    if (kind === 'job.start') return startJob(this.env, payload as JobStart);
     if (!(SPACE_MESSAGES as readonly string[]).includes(kind))
       throw new Error(`unknown outbox message ${kind}`);
     await accountObject(this.env).upsertSpaceIndex(payload as SpaceRecord);

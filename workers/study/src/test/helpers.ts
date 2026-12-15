@@ -127,6 +127,7 @@ export async function seedSnapshot(
       jobId: job.id,
       documentId,
       snapshotId,
+      extractJobId: spaceScopedId('job', spaceId),
       objectKey: `spaces/${spaceId}/documents/${documentId}/${snapshotId}.html`,
       meta: {
         finalUrl: opts.url ?? 'https://seed.test/',
@@ -151,4 +152,18 @@ export async function seedSnapshot(
     },
   });
   return fetched.snapshotId!;
+}
+
+/** A Workflow step that runs each step once, at once (Factory's inlineStep): no retries, no sleeps. */
+export const inlineStep = {
+  do: (async (_name: string, a: unknown, b: unknown) =>
+    (typeof a === 'function' ? a : (b as () => unknown))()) as never,
+  sleep: async () => {},
+};
+
+/** The queued or running jobs of a space, oldest first. */
+export async function jobsOf(spaceId: string) {
+  const { jobs } = await import('../schema/space.ts');
+  const { asc } = await import('drizzle-orm');
+  return inSpace(spaceId, (db) => db.select().from(jobs).orderBy(asc(jobs.createdAt)));
 }

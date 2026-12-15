@@ -13,6 +13,8 @@ export default defineWorkersConfig({
   ],
   test: {
     include: ['src/**/*.test.ts'],
+    // Jobs start no Workflow unless a test asks for one (src/test/setup.ts).
+    setupFiles: ['./src/test/setup.ts'],
     poolOptions: {
       workers: {
         main: './src/index.ts',
@@ -23,12 +25,20 @@ export default defineWorkersConfig({
             ACCOUNT: { className: 'AccountObject', useSQLite: true },
             SPACE: { className: 'SpaceObject', useSQLite: true },
           },
+          workflows: {
+            DOC_FETCH_FLOW: { name: 'study-doc-fetch', className: 'DocFetchFlow' },
+            FEED_POLL_FLOW: { name: 'study-feed-poll', className: 'FeedPollFlow' },
+            FEED_SWEEP_FLOW: { name: 'study-feed-sweep', className: 'FeedSweepFlow' },
+          },
+          r2Buckets: ['DOCUMENTS'],
           bindings: {
             STUDY_PUBLIC_URL: 'http://localhost',
             DEV_LOGIN: '0',
             // Test accounts are active at once (the default makes them wait for a superadmin).
             STUDY_REQUIRE_APPROVAL: '0',
             SUPERADMIN_EMAILS: '',
+            FETCH_URL: 'http://127.0.0.1:1',
+            FETCH_SECRET: 'test-fetch-secret',
           },
         },
       },

@@ -10,6 +10,15 @@ export interface Env {
   ACCOUNT: DurableObjectNamespace<AccountObject>;
   SPACE: DurableObjectNamespace<SpaceObject>;
   ASSETS?: Fetcher;
+  /** Raw bytes of document snapshots (bucket study-documents). */
+  DOCUMENTS: R2Bucket;
+  DOC_FETCH_FLOW: Workflow;
+  FEED_POLL_FLOW: Workflow;
+  FEED_SWEEP_FLOW: Workflow;
+  /** services/fetch's origin (default http://127.0.0.1:8790). */
+  FETCH_URL?: string;
+  /** The secret shared with services/fetch (secret); without it documents are never fetched. */
+  FETCH_SECRET?: string;
   /** Public origin, no trailing slash (OAuth issuer, sign-in redirects, MCP resource). */
   STUDY_PUBLIC_URL?: string;
   /** `production` turns off the dev sign-in and marks cookies secure. */

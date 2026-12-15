@@ -43,12 +43,13 @@ export interface DocumentsWorkerHost {
   /**
    * Write a queued job row in this transaction and start it after commit; returns the job id.
    * `running`: the caller's Workflow runs it itself (an extraction after its fetch): the row is
-   * written as running and nothing is started.
+   * written as running and nothing is started. `id`: the job's id, made earlier (a Workflow step
+   * run again finds its job there and starts nothing new).
    */
   startJob(
     ctx: Ctx,
     job: { kind: DocumentJobKind; spaceId: string; documentId?: string; sourceId?: string },
-    opts?: { running?: boolean },
+    opts?: { running?: boolean; id?: string },
   ): Promise<string>;
   /** Change a job row (status, progress, error) and tell the space's clients. */
   updateJob(ctx: Ctx, jobId: string, patch: JobPatch): Promise<void>;

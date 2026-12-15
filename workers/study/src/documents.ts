@@ -68,15 +68,21 @@ configureDocumentsWorkers({
     invalidate(ctx, spaceId, change.entity, change.id);
   },
   async startJob(ctx, job, opts) {
-    const id = spaceScopedId('job', job.spaceId);
-    await ctx.db.insert(jobs).values({
-      id,
-      kind: job.kind,
-      documentId: job.documentId ?? null,
-      sourceId: job.sourceId ?? null,
-      status: opts?.running ? 'running' : 'queued',
-      updatedAt: new Date(),
-    });
+    const id = opts?.id ?? spaceScopedId('job', job.spaceId);
+    const [made] = await ctx.db
+      .insert(jobs)
+      .values({
+        id,
+        kind: job.kind,
+        documentId: job.documentId ?? null,
+        sourceId: job.sourceId ?? null,
+        status: opts?.running ? 'running' : 'queued',
+        updatedAt: new Date(),
+      })
+      .onConflictDoNothing()
+      .returning({ id: jobs.id });
+    // Made before (a Workflow step run again): it is running or started already.
+    if (!made) return id;
     if (!opts?.running) {
       const start: JobStart = { jobId: id, ...job };
       await enqueue(ctx.db, { kind: 'job.start', payload: start });
