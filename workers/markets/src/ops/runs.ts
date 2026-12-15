@@ -96,7 +96,7 @@ defineOp({
 defineOp({
   name: 'runs.nightly',
   description:
-    'Server only (the weekday 22:30 UTC cron, as the system): runs_start with scope full on desk deskId, requested by system:nightly.',
+    'Server only (the weekday 22:30 UTC cron, as the system): runs_start with scope full on desk deskId, requested by system:nightly. While a full run the system requested is still queued (the service down), returns that run instead of queuing another.',
   kind: 'write',
   surfaces: ['internal'],
   home: ({ deskId }) => deskRef(deskId),
@@ -104,6 +104,20 @@ defineOp({
     // The system has no role: it acts on the desk object it runs in, and only there.
     if (ctx.actor.via !== 'system' || currentObject().self?.id !== input.deskId)
       throw notFound('Desk');
+    // After an outage (or a cron fired twice) one waiting full run is enough.
+    const [waiting] = await ctx.db
+      .select()
+      .from(runs)
+      .where(
+        and(
+          eq(runs.status, 'queued'),
+          eq(runs.scope, 'full'),
+          sql`${runs.requestedBy} like 'system:%'`,
+        ),
+      )
+      .orderBy(desc(runs.createdAt), desc(sql`rowid`))
+      .limit(1);
+    if (waiting) return runOut(input.deskId, waiting);
     return queueRun(ctx, input.deskId, 'full', `system:${ctx.actor.clientName}`);
   },
 });
@@ -181,9 +195,17 @@ defineOp({
 });
 
 /**
+ * Refusals an operator fixes without touching the run (the secret differs, or a clock skew past
+ * the signing window; the secret is not set): the run waits for them instead of failing. Only
+ * deliveries see them so: an exposure write still answers unavailable at once.
+ */
+const OPERATOR_FIXES = new Set(['bad_signature', 'unconfigured']);
+
+/**
  * The desk object's delivery of `run.start` (after commit, from the outbox): send the authored
- * snapshot as of the row's sequence to the service. A transient failure is noted on the row and
- * thrown (the outbox retries); a refusal fails the row and returns (the outbox moves on).
+ * snapshot as of the row's sequence to the service. A transient failure, a refused signature, a
+ * missing secret or any other error is noted on the row and thrown (the outbox retries); any other
+ * refusal fails the row and returns (the outbox moves on).
  * Idempotent: a row no longer queued is not sent again, and the service starts one run per key.
  */
 export async function deliverRunStart(
@@ -205,13 +227,15 @@ export async function deliverRunStart(
       .set({ serviceRunId: started.runId, status: 'started', error: null })
       .where(queued);
   } catch (e) {
-    if (!(e instanceof AnalysisServiceError)) throw e;
-    if (!e.permanent) {
-      await o.db.update(runs).set({ error: e.message }).where(queued);
+    const message = e instanceof Error ? e.message : String(e);
+    if (e instanceof AnalysisServiceError && e.permanent && !OPERATOR_FIXES.has(e.code)) {
+      await o.db.update(runs).set({ status: 'failed', error: message }).where(queued);
+    } else {
+      // Retried: the row says why it waits (runs_get), whatever failed.
+      await o.db.update(runs).set({ error: message }).where(queued);
       runChanged(o.bus, desk.id, row.id);
       throw e;
     }
-    await o.db.update(runs).set({ status: 'failed', error: e.message }).where(queued);
   }
   runChanged(o.bus, desk.id, row.id);
 }

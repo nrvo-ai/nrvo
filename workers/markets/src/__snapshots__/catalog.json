@@ -719,7 +719,7 @@
     "surfaces": [
       "internal"
     ],
-    "description": "Server only (the weekday 22:30 UTC cron, as the system): runs_start with scope full on desk deskId, requested by system:nightly.",
+    "description": "Server only (the weekday 22:30 UTC cron, as the system): runs_start with scope full on desk deskId, requested by system:nightly. While a full run the system requested is still queued (the service down), returns that run instead of queuing another.",
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

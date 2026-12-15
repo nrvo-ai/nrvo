@@ -40,7 +40,8 @@ drizzle/        account/ and desk/: one migration set per kind of object
 - **One desk per team**, ref `{ kind: 'desk', id: teamId }`, object `desk:<teamId>`. It starts on
   its first op; there is no create. The router reads the caller's role in that team on every call.
 - **An op's `run` awaits only `ctx.db`.** The analysis service is called in `prepare` or from the
-  outbox after commit (`run.start`: transient failures throw and are retried, refusals fail the
+  outbox after commit (`run.start`: transient failures, a refused signature, a missing secret and
+  non-service errors are noted on the run and thrown, so they are retried; other refusals fail the
   run without throwing). An exposure's entity ids are checked there: unknown ids (tickers
   included) are `bad_request` with the closest entities, an unreachable service is `unavailable`,
   and nothing unchecked is written.

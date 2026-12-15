@@ -42,7 +42,7 @@ const PPI = FIXTURE_IDS['Freight PPI']!;
 /** A fake service that records every startRun and answers as `mode` says. */
 function recordingService() {
   const s = {
-    mode: 'up' as 'up' | 'down' | 'refuse',
+    mode: 'up' as 'up' | 'down' | 'refuse' | 'badsig',
     requests: [] as RunRequest[],
     runs: new Map<string, Run>(),
     service: null as unknown as AnalysisService,
@@ -59,6 +59,12 @@ function recordingService() {
         );
       if (s.mode === 'refuse')
         throw new AnalysisServiceError('no_base_run', 'No done full run to build on.', true);
+      if (s.mode === 'badsig')
+        throw new AnalysisServiceError(
+          'bad_signature',
+          "The analysis service refused this server's signature (ANALYSIS_SECRET differs).",
+          true,
+        );
       const runId = `r_${s.runs.size + 1}`;
       const run: Run = {
         runId,
@@ -221,6 +227,62 @@ describe('runs', () => {
     expect(got.delivery).toBeNull();
     expect(await outboxOf(deskId)).toEqual([]);
     expect(svc.requests).toHaveLength(1);
+  });
+
+  it('a refused signature leaves the run queued until the secret is fixed', async () => {
+    const { deskId, c } = await setup();
+    const warn = quietRetries();
+    svc.mode = 'badsig';
+    const row = await c('runs.start', { deskId, scope: 'full' });
+    const waiting = await c('runs.get', { deskId, id: row.id });
+    expect(waiting.run.status).toBe('queued');
+    expect(waiting.run.error).toMatch(/signature/);
+    expect(waiting.delivery).toMatchObject({ attempts: 1 });
+    expect(warn).toHaveBeenCalledWith('outbox: delivering run.start failed (attempt 1)');
+
+    svc.mode = 'up';
+    await retryOutbox(deskId);
+    const started = await c('runs.get', { deskId, id: row.id });
+    expect(started.run).toMatchObject({ status: 'started', serviceRunId: 'r_1', error: null });
+  });
+
+  it('a delivery that fails outside the service says why', async () => {
+    const { deskId, c } = await setup();
+    const warn = quietRetries();
+    svc.service.startRun = async () => {
+      throw new Error('snapshot could not be built');
+    };
+    const row = await c('runs.start', { deskId, scope: 'full' });
+    const got = await c('runs.get', { deskId, id: row.id });
+    expect(got.run).toMatchObject({ status: 'queued', error: 'snapshot could not be built' });
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('the nightly run is not queued twice while one waits', async () => {
+    const { deskId, c } = await setup();
+    await c('runs.list', { deskId });
+    quietRetries();
+    svc.mode = 'down';
+    const nightly = async () => {
+      const ctx = createExecutionContext();
+      await worker.scheduled(createScheduledController({ cron: '30 22 * * 1-5' }), env, ctx);
+      await waitOnExecutionContext(ctx);
+    };
+    await nightly();
+    await nightly();
+    // A person's queued run does not stand in for the nightly one.
+    await c('runs.start', { deskId, scope: 'full' });
+    const waiting = await c('runs.list', { deskId });
+    expect(
+      waiting.map((r: { requestedBy: string }) => r.requestedBy.startsWith('system:')),
+    ).toEqual([false, true]);
+
+    svc.mode = 'up';
+    await retryOutbox(deskId);
+    await nightly();
+    const after = await c('runs.list', { deskId });
+    expect(after).toHaveLength(3);
+    expect(after[0]).toMatchObject({ requestedBy: 'system:nightly', status: 'started' });
   });
 
   it('scheduled starts a full run per desk', async () => {

@@ -47,11 +47,13 @@ Contract: `docs/developers/market-analysis-v1.md`.
   snapshot as of `snapshot_seq` (src/snapshot.ts), so writes after the request are not in the run,
   and calls `POST /runs` with key = the row id with `.` as `_` (`runKey`; the service is
   idempotent by key, so a delivery sent twice starts one run). Accepted: `service_run_id` is
-  stored and the row is `started`. Transient failure (unreachable, timeout, 5xx): the row stays
-  `queued` with the failure in `error`, the delivery throws and the outbox retries with backoff
-  (2^attempts s, at most 10 min); while it waits, the run.start holds back later messages of the
-  desk's outbox. Refused (`permanent`: a bad signature, no base run, a contract mismatch): the
-  row is `failed` with the service's message and the outbox moves on. `runs.get` asks the service
+  stored and the row is `started`. Transient failure (unreachable, timeout, 5xx), a refused
+  signature (`bad_signature`: the secrets differ or the clocks are more than 5 minutes apart), no
+  secret set (`unconfigured`) or any error that is not the service's: the row stays `queued` with
+  the reason in `error`, the delivery throws and the outbox retries with backoff (2^attempts s,
+  at most 10 min), so the run starts once the operator fixes it; while it waits, the run.start
+  holds back later messages of the desk's outbox. Any other refusal (no base run, a contract
+  mismatch): the row is `failed` with the service's message and the outbox moves on. `runs.get` asks the service
   for its `Run` in `prepare` and answers without it (`serviceError`) when the service cannot be
   reached; for a queued run it shows the outbox's attempts and next try. Runs are bookkeeping,
   not authored data: they are not in the change log and cannot be undone. Each change publishes
@@ -59,5 +61,6 @@ Contract: `docs/developers/market-analysis-v1.md`.
 - **Nightly full runs.** The cron `30 22 * * 1-5` (22:30 UTC on weekdays, after the US close)
   calls `scheduled()`, which reads `AccountObject.desks()` and runs the internal op
   `runs.nightly` on each desk as the system (`runSystemOp`, attributed `system:nightly`): the
-  same as `runs.start` with scope `full`. The kernel keeps internal ops apart from client ones,
-  hence the second op.
+  same as `runs.start` with scope `full`, except that while a system-requested full run is still
+  `queued` it returns that run instead of queuing another (no backlog after an outage, or when
+  the cron fires twice). The kernel keeps internal ops apart from client ones, hence the second op.

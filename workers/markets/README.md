@@ -22,19 +22,20 @@ by default new accounts wait for a superadmin, and the first account is one), `S
 
 `ANALYSIS_URL`: where the Worker reaches `services/analysis` (default `http://127.0.0.1:8791`, the
 port `compose.market.yaml` publishes). Runs go there through each desk's outbox: while the service
-is unreachable a run stays `queued` and is retried (runs_get says why); a refusal, such as a
-different `ANALYSIS_SECRET`, fails it.
+is unreachable, refuses the signature (a different `ANALYSIS_SECRET`, or clocks more than 5
+minutes apart) or no secret is set, a run stays `queued` and is retried until that is fixed
+(runs_get says why); other refusals, such as an authored run with no full run to build on, fail it.
 
 Secrets (optional, set at deploy): `GOOGLE_CLIENT_SECRET` (with `GOOGLE_CLIENT_ID`: Google
 sign-in, as Study's) and `ANALYSIS_SECRET` (shared with the service; without it every call fails
-with "The analysis service is not configured", so exposures cannot be written and every run
-fails).
+with "The analysis service is not configured", so exposures cannot be written and runs wait,
+queued, until it is set).
 
 ## Nightly runs
 
 A cron trigger (`cloudflare.config.ts`: `30 22 * * 1-5`, 22:30 UTC on weekdays, after the US
 close) starts a full analysis run on every desk that has had an op, as the system
-(`system:nightly` in runs_list).
+(`system:nightly` in runs_list). A desk whose nightly run is still queued does not get another.
 
 ## Deploy on open-compute (local daemon)
 
