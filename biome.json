@@ -580,9 +580,9 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "@nrvo/kernel-pg": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts), never the Postgres files.",
-                  "@nrvo/host-node": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts), never the Postgres files.",
-                  "@nrvo/host": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts), never the Postgres files.",
+                  "@nrvo/kernel-pg": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts, wikiText.ts, lintNarrow.ts, studyText.ts, studyCommunities.ts), never the Postgres files.",
+                  "@nrvo/host-node": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts, wikiText.ts, lintNarrow.ts, studyText.ts, studyCommunities.ts), never the Postgres files.",
+                  "@nrvo/host": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts, wikiText.ts, lintNarrow.ts, studyText.ts, studyCommunities.ts), never the Postgres files.",
                   "@nrvo/documents": "Knowledge never imports another module: Study's host reaches documents for it.",
                   "@nrvo/study-server": "A package never imports an app.",
                   "@nrvo/factory": "A package never imports an app."
@@ -601,10 +601,9 @@
                       "../cleanup.ts",
                       "../moments.ts",
                       "../exportGit.ts",
-                      "../lintNarrow.ts",
                       "../ops/**"
                     ],
-                    "message": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts), never the Postgres files."
+                    "message": "The knowledge module's Workers copy imports @nrvo/kernel and the module's pure files (contract/, names, hostTypes.ts, sections.ts, communities.ts, wikiText.ts, lintNarrow.ts, studyText.ts, studyCommunities.ts), never the Postgres files."
                   },
                   {
                     "group": [

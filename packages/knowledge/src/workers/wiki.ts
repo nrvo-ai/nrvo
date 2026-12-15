@@ -54,6 +54,17 @@ export type { PageRow };
 /** Deleted pages are kept (with their revisions) for undo, but are invisible everywhere else. */
 export const live = isNull(pages.deletedAt);
 
+/**
+ * The start of a page's first `**Hub:**` line (at the body's start or after a newline, as
+ * HUB_LINE's `^` with the m flag), 600 characters of it, or null: hubLineTitle reads the title
+ * from it. SQLite has no regular expressions; this keeps whole bodies out of the read.
+ */
+export const hubSnippetSql = sql<string | null>`case
+  when substr(${pages.bodyMd}, 1, 8) = '**Hub:**' then substr(${pages.bodyMd}, 1, 600)
+  when instr(${pages.bodyMd}, char(10) || '**Hub:**') > 0
+    then substr(${pages.bodyMd}, instr(${pages.bodyMd}, char(10) || '**Hub:**') + 1, 600)
+  else null end`;
+
 export interface Layer {
   showId: string | null;
   teamId: string;
@@ -291,6 +302,42 @@ async function linkersOf(
   return { team, spaces };
 }
 
+/** Of `norms`: those some live team page, or an indexed page outside `spaceId`, links. */
+async function linkedOf(db: Db, norms: string[], spaceId: string): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const batch of chunks(norms, 90)) {
+    for (const r of await db
+      .selectDistinct({ norm: links.targetNorm })
+      .from(links)
+      .innerJoin(pages, eq(pages.id, links.fromPageId))
+      .where(and(live, isNull(pages.showId), inArray(links.targetNorm, batch))))
+      out.add(r.norm);
+    for (const r of await db
+      .selectDistinct({ norm: indexLinks.targetNorm })
+      .from(indexLinks)
+      .innerJoin(indexPages, eq(indexPages.id, indexLinks.fromPageId))
+      .where(and(ne(indexPages.spaceId, spaceId), inArray(indexLinks.targetNorm, batch))))
+      out.add(r.norm);
+  }
+  return out;
+}
+
+/**
+ * The team pages some space page links (team objects): by a team name the linking page's space
+ * has no page of its own for (wiki.lint's orphans of the team wiki).
+ */
+export async function teamPagesLinkedFromSpaces(db: Db, teamId: string): Promise<Set<string>> {
+  const teamAll = await ownNames(db, { showId: null, teamId });
+  const bySpace = await indexedBySpace(db);
+  const shadowed = new Map(
+    [...bySpace].map(([s, list]) => [s, new Set(namesOf(list).keys())] as const),
+  );
+  const { spaces } = await linkersOf(db, [...teamAll.keys()]);
+  const out = new Set<string>();
+  for (const p of spaces) if (!shadowed.get(p.showId!)?.has(p.norm)) out.add(teamAll.get(p.norm)!);
+  return out;
+}
+
 const byTitle = (a: BacklinkRef, b: BacklinkRef) =>
   a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
 
@@ -377,11 +424,23 @@ export async function teamViewHere(db: Db, teamId: string, q: TeamViewQuery): Pr
             names: namesTo(namesOf(list), p.id),
           };
   }
+  let linkedNames: string[] = [];
+  if (q.linkedNames?.length && q.spaceId) {
+    // Names that reach the asking space from outside: one only its space uses, not taken by the
+    // team wiki (as backlinks).
+    const remote = q.linkedNames.filter((n) => {
+      const id = across.get(n);
+      return id !== undefined && spaceOf.get(id) === q.spaceId && !teamAll.has(n);
+    });
+    const linked = await linkedOf(db, remote, q.spaceId);
+    linkedNames = remote.filter((n) => linked.has(n));
+  }
   return {
     ...EMPTY_TEAM_VIEW,
     teamNames,
     acrossNames,
     teamPage,
+    linkedNames,
     backlinks: backlinks.slice(0, BACKLINK_LIMIT),
     backlinkCount: backlinks.length,
     pages: described,

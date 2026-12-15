@@ -52,6 +52,11 @@ export interface TeamViewQuery {
   backlinksOf?: { id: string; names: string[] };
   /** Pages (team pages or pages of the team's spaces) to describe in `pages`. */
   pageIds?: string[];
+  /**
+   * The asking space's own names (normalised), for wiki.lint's orphans: `linkedNames` answers
+   * those a team page or another space's page links and reaches the asking space by.
+   */
+  linkedNames?: string[];
 }
 
 /** A page of the team, as a space op sees it from the team object. */
@@ -93,6 +98,8 @@ export interface TeamView {
   backlinkCount: number;
   /** The pages `pageIds` asked for that exist. */
   pages: Record<string, TeamPageRef>;
+  /** Of `linkedNames`: those a team page or another space's page links and reaches. */
+  linkedNames: string[];
   /** True when the team object could not be reached: everything above is empty. */
   unreachable?: boolean;
 }
@@ -104,6 +111,7 @@ export const EMPTY_TEAM_VIEW: TeamView = {
   backlinks: [],
   backlinkCount: 0,
   pages: {},
+  linkedNames: [],
 };
 
 // ── Feeding and applying the index ───────────────────────────────────────

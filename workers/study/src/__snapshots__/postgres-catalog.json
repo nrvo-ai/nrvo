@@ -1338,6 +1338,298 @@
     }
   },
   {
+    "name": "wiki.lint",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Check a whole space wiki (spaceId = the space id) or the team's shared wiki (teamId) in one call, as the wiki renders it. Read-only. unresolved: pages with [[Target]] / [[Target|label]] links (links inside code are ignored) matching no page title or alias (case-insensitive) in the space or the team wiki, with the missing targets as written — create those pages with wiki_upsert or fix the links ([[Page#claim-N]] links are checked in the study part). orphans: pages no other page links to (hub and question pages are left out) — link them from their topic hub. badCitations: recording citations that are wrong, each with problem \"unknown_session\" (no such recording you can read), \"bad_range\" (the end is not after the start), \"past_end\" (the range ends after the recording) or \"label_mismatch\" (a timecode at the start of the label is more than a second off the range) — fix them with wiki_patch. strayBrackets: `[[` or `]]` that form no link, or a citation written in double brackets (which saves no citation), with excerpts. Review items (not errors): proseSeconds (raw recording seconds written in prose: cite the moment instead), wideCitations (recording citations spanning more than 180 s outside tables: cite the passage, not the talk), tagWarnings, untaggableNames (titles or aliases under 3 characters), nameClashes (a title or alias several pages carry, with the page a [[link]] reaches: same kind, merge them with wiki_merge; different kinds, make one alias more specific), unheardLinks, goneSessions (pages tied to a recording that was deleted) and layout (pages that depart from their kind's fixed sections: practice, pattern and risk need ## Summary then ## Claims; theme pages ## Summary, ## Key claims (5–12 items), ## Disagreements, ## Gaps, ## Pages; skill and agent pages Instructions, Evals, Security review, Versions and Notes). toolWords is always empty here (source pages describe recordings and transcripts on purpose). Each item gives the page, an excerpt and the block's raw `markdown` for a wiki_patch find; counts sums them up. Narrowing (optional; counts — the core ones and study.counts — always stay the whole wiki's, so compare them between runs): countsOnly: true returns every item list empty ([]) with the full counts, e.g. to see what a stage changed; only (output keys, core or study, e.g. [\"claims\", \"skills\", \"docCitations\", \"docsWithoutSourcePage\", \"layout\"]) keeps just those item lists, the others empty (an unknown key is bad_request naming the lists); pageIds keeps the items of those pages only (a nameClashes item when any of its pages is one, a docsWithoutSourcePage item when any page citing it is one); updatedSince (an ISO date or date-time, e.g. 2026-12-01T10:00:00Z) keeps the items of pages changed at or after it — e.g. a fix round linting only the pages it touched. They combine. study (this wiki's research extensions): docCitations — document citations ([label](@doc:<docId>#\"exact quote\"), optionally before=\"…\" after=\"…\") whose quote moved (another section), changed (only a fuzzy match: the wording changed — re-read it), is gone, sits on an older snapshot (stale_snapshot: save the page again), names an unknown document / one with no text yet, names a document that is not approved (withdrawn: a person withdrew it, or it was never approved — no evidence; cite another source), or is on a team page (team_page: document citations work only on the pages of a space — move the passage to a space page and link it); claims — ## Claims items with problems: written as `- <claim> — status: consensus|contested|superseded; applies: <versions>; checked: YYYY-MM-DD; tags: cost, latency; [cite](@doc:…)` with an optional {#claim-N} anchor ([[Page#claim-N]] links it), each needing a primary or reputable source or two community ones (at the trust its allowlist entry has now; withdrawn documents count for nothing; community documents from one publisher — the same registrable domain, e.g. docs.strongdm.com and strongdm.com, or the same account on github.com, medium.com or huggingface.co — count as one source, and the issue says \"community citations all from one publisher (…): count as one source\": cite an independent source), flagged when checked long ago or a cited document changed since, when it has more than 3 citations (keep the strongest), when it is superseded without a \"superseded by [[Page#claim-M]]\" link, when a figure in its text (a percentage, money, \"N of M\", a decimal or a number of two or more digits; formatting such as 1,200 or \"40 percent\" tolerated) is in none of its document quotes (`number \"40.3%\" is in none of its quotes`: quote the passage that states it, or drop the figure; a heuristic that may still flag a figure the quote says another way, e.g. \"doubled\" for 2x or a sum of quoted numbers — leave those and say so; ranges such as 40-60%, dates and versions are not checked), or when it is consensus but a list item under a page's ## Contradicts links it (only list items count, not links in prose there; an item marked \"(qualifies)\" or \"(partial)\" narrows the claim without contradicting it, so it is not counted); skills — skill and agent pages with what stops them shipping: traceability (every exported line outside ## Evals, ## Security review, ## Versions and ## Notes — instructions, text before the first heading, other headings — must end in a [[Page#claim-N]] link to a live claim that is neither superseded nor weak, every contested claim cited must be named with its link under ## Notes, and a code block there needs one on the line right after it; no other ## sections), versions (no ## Versions; a cited claim cites a document no longer approved; or a cited claim or source changed since approval), privilege (no explicit allowed-tools / tools, comma- or space-separated; Write, Edit, unrestricted Bash, Bash(*) or a wildcard, or a frontmatter key beyond name, description, tools, model and the like — hooks, mcpServers, permissionMode… — not justified under ## Security review with a claim link), copyright (a quote over 50 words or 2 sentences), cost (a cited claim tagged cost or latency with no ## Notes about it), the agent-side gates (evals, trigger, security, validation: missing, failed, or stale — run again and record with wiki_recordGate) and approval (a person approves each revision in the web app); longQuotes — other pages' quotes over the export limit; untranscribedCitations — citations of sources with no transcript to cite, each with a reason such as \"no transcript (recording not approved)\": a proposed or rejected recording is never transcribed until a person approves it, so cite another source or remove the citation; docsWithoutSourcePage — approved documents with text cited (@doc) on some page that no source page describes (a source page describes the document its **Document:** [title](url) line links, or else the documents it cites), each { documentId, title, citedBy (titles of the pages citing it) }: read each into a source page (counts.docsWithoutSourcePage). Theme pages whose ## Key claims list has fewer than 5 or more than 12 items are reported under layout.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "countsOnly": {
+          "type": "boolean"
+        },
+        "only": {
+          "minItems": 1,
+          "maxItems": 40,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "pageIds": {
+          "minItems": 1,
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "updatedSince": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:[T ][\\d:.]+(?:Z|[+-]\\d{2}:?\\d{2}))?$"
+        }
+      }
+    }
+  },
+  {
+    "name": "wiki.claims",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Search the claims of a space wiki (spaceId = the space id; showId also works) one claim at a time, instead of reading whole practice, pattern and risk pages: query (optional; English stemming, web search syntax — words ANDed, \"quoted phrases\", -excluded, or) matches the claim text and its page title, best first; without it claims are listed by page title, then in page order. status (default [\"consensus\", \"contested\"]; add \"superseded\" to see replaced advice), tags (claims carrying any of them, e.g. [\"cost\"]), documentId (claims citing that document, from documents_list) and pageId narrow it. Each hit: pageId, title, kind, anchor (claim-N), link ([[Title#claim-N]], ready to cite in a skill line or another page), text (the claim without its fields and citations), status, applies, checked, tags, docIds (documents it cites), sources (distinct documents plus recording citations) and rank (null without query). Paged: limit (default 20, max 100), offset; nextOffset null when there are no more. Read a claim's full line, citations included, with wiki_get { pageId, claims: [anchor] }. Read-only.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "status": {
+          "minItems": 1,
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "consensus",
+              "contested",
+              "superseded"
+            ]
+          }
+        },
+        "tags": {
+          "minItems": 1,
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\s,]{1,40}$"
+          }
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "showId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.communities",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Find the communities of a space wiki (spaceId = the space id; showId also works): groups of pages more tied to each other than to the rest, by [[links]] (a [[Page#claim-N]] link counts for the page) and by citing the same document or recording (a source cited by n pages ties each pair with weight 1/(n-1)). Computed live (Louvain, each community then split into its connected parts); the main hub page and topic hub pages (pages its ## Topics links to, and pages named on a **Hub:** line that carry none themselves) are left out, and **Hub:** lines are not edges, so communities follow how the content itself groups, whatever the topic map says. Use it to answer or plan questions about the whole space (one community at a time), and to find themes the topic map misses: uncovered: true keeps only communities no single hub covers (their main hub holds under half their pages) — candidates for a new hub, which a person approves; propose them, never create hub pages for them. resolution (default 1; higher gives smaller communities). minSize (default 3) leaves out smaller ones (counted in small). Each community: id (c1, c2… largest first, numbered before the uncovered filter and paging, so the same id names the same community in calls with the same resolution while the wiki is unchanged), fingerprint (a short hash of its page ids: pass it back with community, and a community that changed since answers conflict — list the communities again), size, pages (most connected first, pagesPerCommunity at a time, default 10: pageId, title, kind, hub, weight; nextPageOffset is where the rest starts, null when all are listed), hubs (the topic hubs its pages name, with page counts), mainHub with its share, covered, hubless (pages with no **Hub:** line), documents (up to 5 most cited documents, with titles; recordings not counted) and theme. Theme pages (kind theme) summarise one community each and list its pages under ## Pages; they are not graph nodes. A community's theme is the theme page whose ## Pages overlap it most (at least half): pageId, title, overlap, and what changed since the theme was saved — added (pages the community gained), removed (pages the theme lists that left it or are gone), edited (pages in both saved after the theme, any save) — and stale when any is above 0; null when no theme matches. Themes belong to the resolution they were written with: match with the same resolution (default 1) and minSize. With community, theme also lists addedPages, removedPages (titles) and editedPages. A fresh theme (stale false) summarises its community: read it (wiki_get) before reading the pages. needsTheme: true keeps only communities with no theme or a stale one. within (a top-level id such as c3) lists that community's sub-communities instead: its own pages split again (at resolution 1, whatever resolution gave the top level), ids c3.1, c3.2…, with the same fields, filters and paging (pages, edges and isolated still count the whole wiki; small and modularity are the split's); read one with community c3.2 and its fingerprint (same resolution as the top level). Sub-themes are theme pages with a line **Parent:** [[<the community's theme title>]]: within matches them to the sub-communities; at the top level they are not matched, each community counts its own in subThemes, and one whose parent is no top-level theme is in orphanThemes. orphanThemes: theme pages matching no community at this resolution and minSize (with the ones a theme was written with, its community is gone: the research-wiki skill deletes those; otherwise report them). To read every page of a big community: community (its id) and fingerprint with pageOffset, paging by nextPageOffset (with community, offset above 0 returns no communities). A source cited by more than 100 pages adds no edges. Also pages, edges, isolated (pages with no tie, never in a community), small, modularity (0.3 and above: a clear structure; near 0: none) and total. Paged: limit (default 20, max 50), offset; nextOffset null when there are no more. Choose communities with a small pagesPerCommunity first: a big space has many. Read-only.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "resolution": {
+          "default": 1,
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 5
+        },
+        "minSize": {
+          "default": 3,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "uncovered": {
+          "default": false,
+          "type": "boolean"
+        },
+        "needsTheme": {
+          "default": false,
+          "type": "boolean"
+        },
+        "pagesPerCommunity": {
+          "default": 10,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "pageOffset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "community": {
+          "type": "string",
+          "pattern": "^c[1-9][0-9]{0,4}(\\.[1-9][0-9]{0,4})?$"
+        },
+        "within": {
+          "type": "string",
+          "pattern": "^c[1-9][0-9]{0,4}$"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "showId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.recordGate",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Record the result of an agent-side check of a skill or agent page (pageId from wiki_list / wiki_get): gate \"evals\" (the page's ## Evals cases run with claude plugin eval), \"trigger\" (the description makes Claude pick the skill up when it should, and not otherwise), \"security\" (the review checklist from the wiki's risk pages: untrusted input reaching tools, secrets, permissions, exfiltration, pinned dependencies) or \"validation\" (the plugin validator on the exported tree); result pass, pass_with_notes or fail; runId names your run so it can be traced; revision is the page revision you checked (default its current one: wiki_get revision). A result counts for export only while it is current: it checked the page's current revision and is newer than every claim the page cites (editing the page or a cited claim makes it stale: run it again). details: what you ran and found (shown to the person approving). Writes one row, undoable from the change log. Returns the record with `current`.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "gate": {
+          "type": "string",
+          "enum": [
+            "evals",
+            "trigger",
+            "security",
+            "validation"
+          ]
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "pass_with_notes",
+            "fail"
+          ]
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 20000
+        }
+      },
+      "required": [
+        "pageId",
+        "gate",
+        "result",
+        "runId"
+      ]
+    }
+  },
+  {
+    "name": "wiki.approve",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Approve a skill or agent page revision for export (web only; needs manage access to the space). The revision must be the page's current one; export ships it while it stays current. Undoable from the change log.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "pageId",
+        "revision"
+      ]
+    }
+  },
+  {
     "name": "wiki.createUpload",
     "kind": "write",
     "surfaces": [

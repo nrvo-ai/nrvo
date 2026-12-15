@@ -16,7 +16,7 @@ import {
   type ScopeCtx,
   snapshot,
 } from '@nrvo/kernel';
-import { and, asc, desc, eq, gte, inArray, like, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { normTitle, type WikiList, type WikiListItem, type WikiPage } from '../contract/index.ts';
 import {
   firstParagraph,
@@ -59,6 +59,7 @@ import {
   checkShortCitations,
   findByTitle,
   fullPage,
+  hubSnippetSql,
   indexWikiLinks,
   inLayer,
   type Layer,
@@ -238,17 +239,10 @@ async function pagesUnderHub(
   const want = new Set(names);
   const ids = new Set<string>();
   for (const r of await db
-    .select({ id: pages.id, bodyMd: pages.bodyMd })
+    .select({ id: pages.id, hub: hubSnippetSql })
     .from(pages)
-    .where(
-      and(
-        live,
-        inLayer(layer),
-        kind ? eq(pages.kind, kind) : undefined,
-        like(pages.bodyMd, '%**Hub:**%'),
-      ),
-    )) {
-    const t = hubLineTitle(r.bodyMd);
+    .where(and(live, inLayer(layer), kind ? eq(pages.kind, kind) : undefined))) {
+    const t = r.hub === null ? null : hubLineTitle(r.hub);
     if (t !== null && want.has(normTitle(t))) ids.add(r.id);
   }
   return ids;

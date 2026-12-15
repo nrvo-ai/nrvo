@@ -79,7 +79,7 @@ describe('links across a team', () => {
     expect(notes.id).toBe(ka.id);
   });
 
-  it.todo('lint lists [[Kafka]] as unresolved on the team page and in the third space (Task 5)');
+  // wiki.lint lists [[Kafka]] as unresolved in both: wikiStudy.test.ts (wiki.lint across a team).
 });
 
 describe('wiki.get', () => {

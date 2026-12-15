@@ -1,11 +1,12 @@
 // The module's change-log entities on Workers, for the app to register:
 // `for (const [name, def] of Object.entries(knowledgeChangeEntities)) registerChangeEntity(name, def)`.
 // A wiki page is soft-deleted; an undo re-indexes its links and citations and, for a space page,
-// brings the team index in step (through the outbox, like every space write).
+// brings the team index in step (through the outbox, like every space write). Gate results and
+// approvals (Study) are plain rows; an agent may not undo an approval.
 
-import type { ChangeEntityDef, Ctx } from '@nrvo/kernel';
+import { type ChangeEntityDef, type Ctx, forbidden } from '@nrvo/kernel';
 import { knowledgeWorkerHost } from './config.ts';
-import { wikiPages } from './schema.ts';
+import { wikiApprovals, wikiGateResults, wikiPages } from './schema.ts';
 import { pageMessage } from './view.ts';
 import { indexWikiLinks } from './wiki.ts';
 
@@ -28,6 +29,19 @@ const wikiPage: ChangeEntityDef = {
   },
 };
 
+/**
+ * Gate results and approvals (Study's extensions) are plain rows. Approvals are a person's
+ * decision: an agent can neither approve (wiki.approve is web only) nor undo or redo one.
+ */
+const wikiGateResult: ChangeEntityDef = { table: wikiGateResults };
+const wikiApproval: ChangeEntityDef = {
+  table: wikiApprovals,
+  async beforeRevert(ctx: Ctx) {
+    if (ctx.actor.via === 'mcp')
+      throw forbidden('Approvals are made and undone by a person in the web app.');
+  },
+};
+
 export const knowledgeChangeEntities: Partial<
   Record<'wiki_page' | 'wiki_gate_result' | 'wiki_approval', ChangeEntityDef>
-> = { wiki_page: wikiPage };
+> = { wiki_page: wikiPage, wiki_gate_result: wikiGateResult, wiki_approval: wikiApproval };
