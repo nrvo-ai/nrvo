@@ -1,1 +1,9 @@
-{ "mcpServers": { "factory": { "type": "http", "url": "${user_config.factory_url}/mcp", "headers": { "Authorization": "Bearer ${user_config.factory_token}" } } } }
+{
+  "mcpServers": {
+    "factory": {
+      "type": "http",
+      "url": "${user_config.factory_url}/mcp",
+      "headers": { "Authorization": "Bearer ${user_config.factory_token}" }
+    }
+  }
+}
