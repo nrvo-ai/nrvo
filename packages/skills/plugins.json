@@ -27,6 +27,11 @@
     {
       "name": "nrvo-dev",
       "source": "dev",
+      "shared": [
+        "scripts/check-follow-ups.mjs",
+        "scripts/check-follow-ups.test.mjs",
+        "scripts/lib/repo-file.mjs"
+      ],
       "marketplace": {
         "category": "development",
         "tags": ["nrvo", "development", "contributing", "drizzle", "react", "shadcn", "stt"]
@@ -35,6 +40,11 @@
     {
       "name": "agent-factory",
       "source": "factory",
+      "shared": [
+        "scripts/check-follow-ups.mjs",
+        "scripts/check-follow-ups.test.mjs",
+        "scripts/lib/repo-file.mjs"
+      ],
       "marketplace": {
         "category": "development",
         "tags": ["factory", "agents", "github", "orchestration"]

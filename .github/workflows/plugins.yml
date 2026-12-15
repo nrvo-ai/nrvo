@@ -109,10 +109,11 @@ jobs:
           hook=plugins/nrvo-dev/scripts/check-follow-ups.mjs
           repo=$(mktemp -d)
           git -C "$repo" init -q
-          git -C "$repo" remote add origin https://github.com/nrvo-ai/nrvo.git
+          mkdir "$repo/.claude"
+          printf -- '---\nfollow_ups: issues\n---\n' > "$repo/.claude/agent-factory.md"
           other=$(mktemp -d)
           git -C "$other" init -q
-          git -C "$other" remote add origin https://github.com/example/other.git
+          git -C "$other" remote add origin https://github.com/nrvo-ai/nrvo.git
           expect() {
             code=0
             printf '%s' "$3" > "$2/body.md"
@@ -123,5 +124,5 @@ jobs:
           expect 0 "$repo" $'## Follow-ups\n- #12 tidy the dialog\n'
           expect 0 "$repo" $'## Follow-ups\nNone\n'
           expect 0 "$repo" $'## What\nno follow-ups section\n'
-          expect 0 "$other" $'## Follow-ups\n- untracked but not the Nrvo repo\n'
+          expect 0 "$other" $'## Follow-ups\n- untracked in a repo that does not opt in\n'
           echo "follow-ups hook ok"
