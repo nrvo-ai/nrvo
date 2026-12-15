@@ -69,6 +69,29 @@ registerScopeKind<SpaceRow>('space', {
     need === 'manage' ? 'Only the space’s team owners and admins can do this.' : 'No access.',
 });
 
+// A team object holds one team's shared wiki: the scope exists when the call reached that team's
+// object. Every member reads and writes the team wiki (Postgres Study's requireTeamMember); the
+// router already answered not_found to anyone with no role in the team.
+registerScopeKind('team', {
+  label: 'Team',
+  async resolve(_ctx, id) {
+    const self = currentObject().self;
+    return self?.kind === 'team' && self.id === id
+      ? { teamId: id, parent: null, row: { id } }
+      : null;
+  },
+  async access(ctx) {
+    if (ctx.actor.device) return null;
+    return ctx.role ? 'write' : null;
+  },
+  denied: () => 'No access.',
+});
+
+/** The caller may read and write team `teamId`'s shared wiki (team objects only). */
+export async function requireTeamWiki(ctx: ScopeCtx, teamId: string): Promise<void> {
+  await requireScope(ctx, { kind: 'team', id: teamId }, 'write');
+}
+
 /** The space this object holds, if the caller may use it at level `need` (space objects only). */
 export async function requireSpace(
   ctx: ScopeCtx,

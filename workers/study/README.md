@@ -1,8 +1,10 @@
 # Study on Workers
 
 Study's Worker for open-compute: Study's own ops, MCP and OAuth, documents (the allowlist,
-documents, snapshots, feeds; fetched by `services/fetch`), and the Study web app. The wiki and
-recordings areas are not ported yet and stay hidden.
+documents, snapshots, feeds; fetched by `services/fetch`), the wiki (space wikis and the team
+wiki, keyword search, lint, claims, communities, gates, approvals, `wiki.move`), and the Study
+web app. Recordings, search by meaning and exports are not ported yet; the web app hides
+recordings and exports.
 
 ## Develop
 
@@ -59,16 +61,19 @@ node workers/study/scripts/smoke.mjs --url $URL
 ```
 
 Needs `DEV_LOGIN=1` (it signs in as `smoke-study@example.com`). It checks that the capabilities
-report the unported areas, creates and renames a space (the rename reaches `spaces.list` through
+report the ported areas, creates and renames a space (the rename reaches `spaces.list` through
 the space's outbox), lists the MCP tools with a personal access token (`spaces_list`, never
 `spaces_update`), and runs the OAuth flow with Factory's `smoke-oauth.mjs --expect-tool
 spaces_list`. Then it puts `example.com` on the space's allowlist, proposes and approves
 `https://example.com/`, waits on `jobs.list` (`waitSec`) for the fetch Workflow, reads the text
 and finds it with `documents.find "example domain"` (needs `services/fetch` running with this
-Worker's `FETCH_SECRET`, and the internet). Each run leaves one space behind.
+Worker's `FETCH_SECRET`, and the internet). Last, it writes a space page and a team page linking
+each other, waits for each to list the other's backlink (the team index learns the space page
+through the outbox), checks `wiki.lint` finds no unresolved link, and finds the space page with
+`wiki.search`. Each run leaves one space and two wiki pages behind.
 
 In a browser: sign in, create a space, open it (an overview with its topics and recent activity;
-documents and sources, no wiki, exports or recordings links), add a domain to the allowlist,
+documents, sources, the wiki and skill approvals; no exports or recordings links), add a domain to the allowlist,
 propose and approve a page, and see it fetched, and connect an agent with OAuth (the
 consent page has Study's wording).
 

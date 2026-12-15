@@ -8,8 +8,21 @@ import {
   type DocumentJobOpOutputs,
   documentJobOpInputs,
 } from '@nrvo/documents/workers/jobsContract';
-import { useOpInputs } from '@nrvo/kernel';
-import { type StudyOwnOpOutputs, studyOwnOpInputs } from '@nrvo/study-server/contract';
+import { useInputAliases, useOpInputs } from '@nrvo/kernel';
+import {
+  type KnowledgeCompactOpOutputs,
+  type KnowledgeOpOutputs,
+  knowledgeOpInputsFor,
+  type StudyKnowledgeOpOutputs,
+  studyKnowledgeOpInputs,
+  type WikiSearchOpOutputs,
+  wikiSearchOpInputs,
+} from '@nrvo/knowledge/contract';
+import {
+  type KnowledgeInternalOpOutputs,
+  knowledgeInternalOpInputs,
+} from '@nrvo/knowledge/workers/internalContract';
+import { STUDY_KINDS, type StudyOwnOpOutputs, studyOwnOpInputs } from '@nrvo/study-server/contract';
 import { z } from 'zod';
 import type { SpaceRecord } from './schema/space.ts';
 
@@ -24,10 +37,23 @@ const spacesInit = z.object({
   topicMap: z.array(z.string()),
 });
 
+/** The knowledge module's wiki ops (its graph.* ops are AutoLogger's; knowledge.export is 2a-4c). */
+const { 'knowledge.export': _export, ...studyWikiOpInputs } = studyKnowledgeOpInputs;
+const wikiOpInputs = Object.fromEntries(
+  Object.entries(knowledgeOpInputsFor(STUDY_KINDS)).filter(([name]) => name.startsWith('wiki.')),
+) as Omit<
+  ReturnType<typeof knowledgeOpInputsFor>,
+  'graph.entity' | 'graph.entities' | 'graph.export'
+>;
+
 export const workerOpInputs = {
   ...studyOwnOpInputs,
   ...documentOpInputs,
   ...documentJobOpInputs,
+  ...wikiOpInputs,
+  ...studyWikiOpInputs,
+  ...wikiSearchOpInputs,
+  ...knowledgeInternalOpInputs,
   'spaces.init': spacesInit,
   'jobs.reap': z.object({ spaceId: z.string().min(1).max(64) }),
 };
@@ -37,7 +63,12 @@ export type ChangeEntity =
   | 'space_proposals'
   | 'document'
   | 'document_triage'
-  | 'doc_source';
+  | 'doc_source'
+  | 'wiki_page'
+  | 'wiki_gate_result'
+  | 'wiki_approval'
+  | 'wiki_move'
+  | 'wiki_move_in';
 
 /** Realtime messages: the web app refetches on these. */
 export type StudyBusMessage = { type: 'invalidate'; entity: string; id?: string };
@@ -50,11 +81,17 @@ declare module '@nrvo/kernel' {
     inputs: typeof workerOpInputs;
     outputs: StudyOwnOpOutputs &
       DocumentOpOutputs &
-      DocumentJobOpOutputs & { 'spaces.init': SpaceRecord; 'jobs.reap': { failed: number } };
-    compactOutputs: Record<never, never>;
+      DocumentJobOpOutputs &
+      Omit<KnowledgeOpOutputs, 'graph.entity' | 'graph.entities' | 'graph.export'> &
+      Omit<StudyKnowledgeOpOutputs, 'knowledge.export'> &
+      WikiSearchOpOutputs &
+      KnowledgeInternalOpOutputs & { 'spaces.init': SpaceRecord; 'jobs.reap': { failed: number } };
+    compactOutputs: KnowledgeCompactOpOutputs;
     busMessage: StudyBusMessage;
     device: { id: string };
   }
 }
 
 useOpInputs(workerOpInputs);
+// The modules' scope field is showId; in Study it is a space id, so spaceId works too.
+useInputAliases({ spaceId: 'showId' });

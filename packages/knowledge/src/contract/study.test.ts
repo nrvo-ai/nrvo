@@ -45,6 +45,13 @@ describe('AutoLogger identity', () => {
 });
 
 describe('doc citations', () => {
+  it('a scoped document id (Study on Workers: doc_space.<spaceId>.<random>) parses', () => {
+    const id = 'doc_space.spc_abc.k2j4h5g6f7d8s9';
+    expect(docCitations(`[q](@doc:${id}#"exact words")`)).toEqual([
+      expect.objectContaining({ docId: id, exact: 'exact words' }),
+    ]);
+  });
+
   it('parses quote, context and label; skips code', () => {
     const body =
       'A [Anthropic](@doc:doc_ab-1#"use exponential backoff" before="always" after="on 529") x `[c](@doc:d#"q")`';

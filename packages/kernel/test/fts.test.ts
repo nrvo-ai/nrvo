@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_RELAXED_WORDS, relaxedFtsQuery, toFtsQuery } from './fts.ts';
+import { MAX_RELAXED_WORDS, relaxedFtsQuery, toFtsQuery } from '../src/fts.ts';
 
 const SAFE = /^(\(?"[^"]+"\)?( (AND|OR|NOT) \(?"[^"]+"\)?)*)$/;
 

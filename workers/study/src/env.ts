@@ -5,10 +5,12 @@
 import type { HostConfig } from '@nrvo/host';
 import type { AccountObject } from './objects/account.ts';
 import type { SpaceObject } from './objects/space.ts';
+import type { TeamObject } from './objects/team.ts';
 
 export interface Env {
   ACCOUNT: DurableObjectNamespace<AccountObject>;
   SPACE: DurableObjectNamespace<SpaceObject>;
+  TEAM: DurableObjectNamespace<TeamObject>;
   ASSETS?: Fetcher;
   /** Raw bytes of document snapshots (bucket study-documents). */
   DOCUMENTS: R2Bucket;

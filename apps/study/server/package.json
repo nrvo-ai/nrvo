@@ -6,7 +6,8 @@
   "exports": {
     "./contract": "./src/contract.ts",
     "./kinds": "./src/kinds.ts",
-    "./exportTarget": "./src/exportTarget.ts"
+    "./exportTarget": "./src/exportTarget.ts",
+    "./knowledgeDescriptions": "./src/knowledgeDescriptions.ts"
   },
   "scripts": {
     "dev": "node --watch --env-file-if-exists=../../../.env.study src/main.ts",

@@ -383,7 +383,7 @@ function SpaceSidebar({ spaceId }: { spaceId: string }) {
                     badgeLabel="to approve"
                   />
                 )}
-                {has('wiki') && (
+                {has('exports') && (
                   <NavItem
                     href={`${base}/exports`}
                     icon={Package}

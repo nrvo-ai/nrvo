@@ -96,6 +96,29 @@ describe('outbox', () => {
     ).toBeNull();
   });
 
+  it('an op arriving during a delivery answers without waiting for it; the delivery sends its messages too', async () => {
+    // Two objects that deliver to each other (a team object to a space, the space back to the
+    // team index) would wait on each other's delivery for ever if a call waited for the running one.
+    const ann = await owner('ob-fay@x.test', 'ob9');
+    await account().hold();
+    const first = send(ann, 'ob9', 'n1');
+    let alarm: number | null = null;
+    for (let i = 0; i < 50 && alarm === null; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      alarm = await runInDurableObject(teamStub('ob9'), (_o, state) => state.storage.getAlarm());
+    }
+    const second = await Promise.race([
+      send(ann, 'ob9', 'n2'),
+      new Promise((r) => setTimeout(() => r('waited'), 1000)),
+    ]);
+    expect(second).toEqual({ id: 'n2' });
+    await account().release();
+    await first;
+    const got: { payload: { id: string } }[] = await account().received();
+    expect(got.map((m) => m.payload.id)).toEqual(['n1', 'n2']);
+    expect(await rows('ob9')).toEqual([]);
+  });
+
   it('keeps order', async () => {
     const ann = await owner('ob-dee@x.test', 'ob4');
     await send(ann, 'ob4', 'a');

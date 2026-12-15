@@ -225,10 +225,10 @@ describe('changes and jobs', () => {
 });
 
 describe('capabilities', () => {
-  it('reports documents ported, the wiki and recordings not yet', async () => {
+  it('reports documents and the wiki ported, recordings and exports not yet', async () => {
     const { SELF } = await import('cloudflare:test');
     const res = await SELF.fetch('http://localhost/api/capabilities');
     const { data } = (await res.json()) as { data: { ported: Record<string, boolean> } };
-    expect(data.ported).toEqual({ documents: true, wiki: false, recordings: false });
+    expect(data.ported).toEqual({ documents: true, wiki: true, recordings: false, exports: false });
   });
 });

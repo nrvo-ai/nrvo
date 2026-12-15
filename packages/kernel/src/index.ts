@@ -4,6 +4,7 @@ export * from './bus.ts';
 export * from './changes.ts';
 export * from './contract.ts';
 export * from './errors.ts';
+export * from './fts.ts';
 export * from './home.ts';
 export * from './ids.ts';
 export * from './op.ts';

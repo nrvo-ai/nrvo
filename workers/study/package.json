@@ -7,13 +7,15 @@
     "dev": "cf dev",
     "build": "cf build --mode production",
     "deploy": "ocd cf --system deploy --prebuilt --mode production",
-    "db:generate": "STUDY_DB=account drizzle-kit generate && STUDY_DB=space drizzle-kit generate",
+    "db:generate": "STUDY_DB=account drizzle-kit generate && STUDY_DB=space drizzle-kit generate && STUDY_DB=team drizzle-kit generate",
     "typecheck": "cf workers types --mode production && tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "@nrvo/host": "*",
     "@nrvo/kernel": "*",
+    "@nrvo/knowledge": "*",
+    "@nrvo/documents": "*",
     "@nrvo/study-server": "*",
     "drizzle-orm": "^0.45.0",
     "hono": "^4.10.0",
