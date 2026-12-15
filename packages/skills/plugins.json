@@ -31,6 +31,14 @@
         "category": "development",
         "tags": ["nrvo", "development", "contributing", "drizzle", "react", "shadcn", "stt"]
       }
+    },
+    {
+      "name": "agent-factory",
+      "source": "factory",
+      "marketplace": {
+        "category": "development",
+        "tags": ["factory", "agents", "github", "orchestration"]
+      }
     }
   ],
   "external": [

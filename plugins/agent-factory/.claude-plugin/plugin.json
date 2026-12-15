@@ -1,0 +1,27 @@
+{
+  "name": "agent-factory",
+  "version": "0.1.0",
+  "description": "Orchestrate Claude Code lead agents that build features from cards on the Factory board.",
+  "author": {
+    "name": "Nrvo"
+  },
+  "homepage": "https://github.com/nrvo-ai/nrvo/tree/main/plugins/agent-factory",
+  "repository": "https://github.com/nrvo-ai/nrvo",
+  "userConfig": {
+    "factory_url": {
+      "type": "string",
+      "title": "Factory URL",
+      "description": "Base URL of your Factory service, with no trailing slash",
+      "required": true
+    },
+    "factory_token": {
+      "type": "string",
+      "title": "Factory token",
+      "description": "A Factory personal access token",
+      "sensitive": true
+    }
+  },
+  "experimental": {
+    "monitors": "./monitors/monitors.json"
+  }
+}

@@ -64,6 +64,16 @@ test('copies each plugin with its shared files and a GENERATED.md', () => {
   rmSync(root, { recursive: true });
 });
 
+test('keeps a source root CLAUDE.md out of the plugin', () => {
+  const { root, skills } = fixture();
+  put(skills, 'a/CLAUDE.md', 'notes for people changing a\n');
+  put(skills, 'a/skills/s/CLAUDE.md', 'nested\n');
+  const files = buildFiles(skills);
+  assert.equal(files.has('plugins/a/CLAUDE.md'), false);
+  assert.ok(files.has('plugins/a/skills/s/CLAUDE.md'));
+  rmSync(root, { recursive: true });
+});
+
 test('writes the marketplace from plugin.json', () => {
   const { root, skills } = fixture();
   const market = JSON.parse(buildFiles(skills).get('.claude-plugin/marketplace.json').data);

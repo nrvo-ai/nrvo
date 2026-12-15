@@ -1,0 +1,9 @@
+---
+type: tool_used
+tool: Skill
+input_match: '"skill"\s*:\s*"(?:[\w-]+:)?orchestrate"'
+min: 0
+max: 0
+---
+
+The orchestrate skill does not fire for a plain question.

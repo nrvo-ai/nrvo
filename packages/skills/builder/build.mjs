@@ -74,9 +74,11 @@ export function buildFiles(skillsDir) {
   const entries = [];
   for (const p of config.plugins) {
     const sourceDir = join(skillsDir, p.source);
-    const own = walk(sourceDir);
+    // A CLAUDE.md at the source root is for people changing the plugin; Claude Code does not
+    // load it from a plugin, so it stays in the source.
+    const own = walk(sourceDir).filter(([rel]) => rel !== 'CLAUDE.md');
     const ownPaths = new Set(own.map(([rel]) => rel));
-    const out = [...own.map(([rel, abs]) => [rel, abs])];
+    const out = [...own];
     for (const rel of p.shared ?? []) {
       const abs = join(skillsDir, 'shared', rel);
       if (ownPaths.has(rel)) {

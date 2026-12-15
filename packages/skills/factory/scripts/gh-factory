@@ -1,0 +1,46 @@
+#!/usr/bin/env -S -u NO_PROXY -u no_proxy AF_NO_PROXY=${NO_PROXY} AF_no_proxy=${no_proxy} node --use-env-proxy
+// `gh-factory <dataDir> -- <gh args...>`: runs gh as the lead's GitHub token (factory[bot]).
+// The token reaches gh only through its environment, never argv. Merging or marking a PR ready is
+// refused (see lib/gh-guard.mjs).
+// The shebang: in the lead's sandbox, Factory is reachable only through the sandbox's proxy
+// (HTTPS_PROXY), which Node's fetch ignores without --use-env-proxy. The sandbox's NO_PROXY lists
+// localhost and private ranges, and the sandbox blocks direct connections, so a Factory on such a
+// host would be unreachable: node runs without NO_PROXY/no_proxy, so its Factory request always
+// goes through the proxy when one is set. With no proxy set, nothing changes. gh gets them back
+// (AF_NO_PROXY/AF_no_proxy carry them past env -u). macOS's kernel splits the shebang into words
+// itself, so env there unsets NO_PROXY but leaves `${NO_PROXY}` unexpanded: such a value is
+// ignored, and gh runs without NO_PROXY on macOS.
+
+import { spawn } from 'node:child_process';
+import { refusedGhCall } from './lib/gh-guard.mjs';
+import { leadToken } from './lib/token.mjs';
+
+const [dataDir, sep, ...args] = process.argv.slice(2);
+if (!dataDir || sep !== '--') {
+  console.error('usage: gh-factory <dataDir> -- <gh args...>');
+  process.exit(2);
+}
+// Never for a lead: merging or marking a PR ready (exit 2, one line, no token fetched).
+const refused = refusedGhCall(args);
+if (refused) {
+  console.error(`gh-factory: refused: ${refused}`);
+  process.exit(2);
+}
+let token;
+try {
+  ({ token } = await leadToken({ worktree: process.cwd(), dataDir }));
+} catch (e) {
+  console.error(`gh-factory: cannot get a GitHub token (${e?.code ?? 'error'})`);
+  process.exit(1);
+}
+// gh gets the environment gh-factory was given, NO_PROXY included.
+const { AF_NO_PROXY, AF_no_proxy, ...env } = process.env;
+const expanded = (v) => v && !v.startsWith('${');
+if (expanded(AF_NO_PROXY)) env.NO_PROXY = AF_NO_PROXY;
+if (expanded(AF_no_proxy)) env.no_proxy = AF_no_proxy;
+const child = spawn('gh', args, { stdio: 'inherit', env: { ...env, GH_TOKEN: token } });
+child.on('error', () => {
+  console.error('gh-factory: cannot run gh');
+  process.exit(127);
+});
+child.on('exit', (code, signal) => process.exit(code ?? (signal ? 128 : 1)));

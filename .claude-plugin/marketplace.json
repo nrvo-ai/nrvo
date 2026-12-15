@@ -45,6 +45,14 @@
       ]
     },
     {
+      "name": "agent-factory",
+      "source": "./plugins/agent-factory",
+      "description": "Orchestrate Claude Code lead agents that build features from cards on the Factory board.",
+      "version": "0.1.0",
+      "category": "development",
+      "tags": ["factory", "agents", "github", "orchestration"]
+    },
+    {
       "name": "react-best-practices",
       "source": {
         "source": "git-subdir",
