@@ -43,6 +43,13 @@
       "when": 1797309682352,
       "tag": "0005_knowledge_claims_fts",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797310093328,
+      "tag": "0006_knowledge_sections_fts",
+      "breakpoints": true
     }
   ]
 }

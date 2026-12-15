@@ -14,7 +14,6 @@ import {
   toFtsQuery,
 } from '@nrvo/kernel';
 import { and, asc, count, eq, gt, inArray, sql } from 'drizzle-orm';
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { ClaimHit, GateRecord, WikiCommunities } from '../contract/index.ts';
 import { communitiesOf } from '../studyCommunities.ts';
 import {
@@ -26,6 +25,7 @@ import {
 } from '../studyText.ts';
 import { hubLineTitle } from '../wikiText.ts';
 import { knowledgeWorkerExtensions, knowledgeWorkerHost } from './config.ts';
+import { wikiClaimsFts as claimsFts } from './ftsTables.ts';
 import {
   wikiApprovals as approvals,
   wikiCitations as citations,
@@ -46,14 +46,6 @@ import {
   pageHome,
   requireLayer,
 } from './wiki.ts';
-
-/** The claims' FTS5 table (claimsFts.sql), for queries only: its migration is custom. */
-const claimsFts = sqliteTable('wiki_claims_fts', {
-  title: text('title'),
-  text: text('text'),
-  pageId: text('page_id'),
-  anchor: text('anchor'),
-});
 
 function skillPage(kind: string): 'skill' | 'agent' {
   const sk = skillKindOf(knowledgeWorkerExtensions(), kind);

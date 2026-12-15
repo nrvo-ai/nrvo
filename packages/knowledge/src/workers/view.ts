@@ -10,6 +10,7 @@ import { normTitle } from '../contract/index.ts';
 import type { WikiPage } from '../contract/types.ts';
 import { chunks, insertBatched } from './rows.ts';
 import { wikiIndexLinks, wikiIndexPages, wikiLinks, wikiPages, wikiUsers } from './schema.ts';
+import type { HitDetail, RankedPage, SearchFilter, SearchTheme, SearchWords } from './search.ts';
 
 /** A space page as the team index keeps it. */
 export interface IndexedPage {
@@ -57,6 +58,13 @@ export interface TeamViewQuery {
    * those a team page or another space's page links and reaches the asking space by.
    */
   linkedNames?: string[];
+  /**
+   * wiki.search's team half: the team wiki's pages ranked under `filter` (best first, at most
+   * filter.pool) and its themes; `hub` is the hub as given when the space could not resolve it.
+   */
+  search?: { filter: SearchFilter; hub?: string };
+  /** wiki.search's listed team pages: their best section, snippet and hubs. */
+  searchDetails?: { ids: string[]; words: SearchWords; themeKind?: string };
 }
 
 /** A page of the team, as a space op sees it from the team object. */
@@ -100,6 +108,9 @@ export interface TeamView {
   pages: Record<string, TeamPageRef>;
   /** Of `linkedNames`: those a team page or another space's page links and reaches. */
   linkedNames: string[];
+  /** The `search` asked for; hubNames: the hub's names the team resolved (null: not found). */
+  search?: { hits: RankedPage[]; themes: SearchTheme[]; hubNames: string[] | null };
+  searchDetails?: Record<string, HitDetail>;
   /** True when the team object could not be reached: everything above is empty. */
   unreachable?: boolean;
 }

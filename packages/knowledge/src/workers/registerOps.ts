@@ -7,11 +7,16 @@ import { registerInternalOps } from './internalOps.ts';
 import { registerLintOp } from './lintOp.ts';
 import { registerStudyOps } from './studyOps.ts';
 import { registerWikiOps } from './wikiOps.ts';
+import { registerSearchOp } from './wikiSearch.ts';
 
 export function registerKnowledgeWorkerOps(): void {
   registerWikiOps();
   registerLintOp();
-  // Study's extension ops: only a variant that turns the extensions on gets them.
-  if (knowledgeWorkerExtensions()) registerStudyOps();
+  // Study's extension ops (and wiki.search, Study-only as on Postgres): only a variant that
+  // turns the extensions on gets them.
+  if (knowledgeWorkerExtensions()) {
+    registerStudyOps();
+    registerSearchOp();
+  }
   registerInternalOps();
 }

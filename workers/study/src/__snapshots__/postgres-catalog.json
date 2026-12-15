@@ -1630,6 +1630,78 @@
     }
   },
   {
+    "name": "wiki.search",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Ranked full-text search over a space wiki (spaceId = the space id; the team's shared wiki is searched too unless includeTeam is false) or the team's shared wiki (teamId). English stemming, web search syntax (words ANDed, \"quoted phrases\", -excluded, or). Use it to find the pages that already cover something before writing a new one, or which practice or risk page holds a claim. Pages are ranked by relevance (a title or alias match weighs most; long pages don't win just by repeating words), best first. When the server has embeddings, pages are also ranked by meaning — each page cut into its sections and chunks, so a question worded differently from the page (no words in common) still finds it — and the two rankings are fused (paging reaches the top ~400 of the fused list); meaning: false searches words only, and byMeaning in the result says whether meaning was used. Each hit: pageId, title, kind, showId / teamId (the wiki it is in), section (the headings down to the part of the page that matches best, e.g. \"Claims\"; null before the first heading), snippet (that part as read, links and citations shown as their labels, matches marked «…»), hub (the topic hub named on the page's **Hub:** [[…]] line: title and pageId, pageId null when no page has that title; hub null when the page has no such line), hubs (theme pages only, which summarise a group of related pages: the hubs the pages under its ## Pages name, with page counts, most first), rank and matchedBy (\"words\", \"meaning\" or \"both\"; a meaning-only hit's section and snippet are the chunk it matched; \"community\" for a theme page found only through its pages). A theme page with 3 or more of the pages under its ## Pages in the top 20 ranks right after the third of them, unless its own words or meaning already rank it above that page — so a broad question also gets the theme that spans it; read it with wiki_get. kinds (e.g. [\"practice\", \"risk\"]) keeps pages of those kinds; hub (a topic hub's title, alias or pageId) keeps the pages whose **Hub:** line names it; updatedSince (an ISO date or date-time, e.g. 2026-12-01) keeps pages changed at or after it. Paged: limit (default 10, max 50) and offset; nextOffset is null when there are no more. Read a page with wiki_get; for the exact raw line to patch use wiki_list find; to search the sources themselves use documents_find.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "kinds": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "hub": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "updatedSince": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:[T ][\\d:.]+(?:Z|[+-]\\d{2}:?\\d{2}))?$"
+        },
+        "includeTeam": {
+          "default": true,
+          "type": "boolean"
+        },
+        "meaning": {
+          "default": true,
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 10,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
     "name": "wiki.createUpload",
     "kind": "write",
     "surfaces": [

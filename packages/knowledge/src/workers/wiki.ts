@@ -20,14 +20,17 @@ import {
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   normTitle,
+  plainText,
   unresolvedShortCitations,
   type WikiPage,
   type WikiPageSummary,
   wikiCitations,
   wikiLinkTargets,
 } from '../contract/index.ts';
+import { pageSections } from '../sections.ts';
 import { BACKLINK_LIMIT } from '../wikiText.ts';
 import { knowledgeWorkerConfig, knowledgeWorkerExtensions, knowledgeWorkerHost } from './config.ts';
+import { wikiSectionsFts as sectionsFts } from './ftsTables.ts';
 import { layerNames, linkNormOf, type NamedPage, namesOf, uniqueAcross } from './names.ts';
 import { chunks, insertBatched } from './rows.ts';
 import {
@@ -40,6 +43,7 @@ import {
   wikiRevisions as revisions,
   wikiUsers,
 } from './schema.ts';
+import { hitDetails, hubNamesHere, rankPages } from './search.ts';
 import { indexStudy } from './study.ts';
 import {
   type BacklinkRef,
@@ -435,12 +439,35 @@ export async function teamViewHere(db: Db, teamId: string, q: TeamViewQuery): Pr
     const linked = await linkedOf(db, remote, q.spaceId);
     linkedNames = remote.filter((n) => linked.has(n));
   }
+  let search: TeamView['search'];
+  if (q.search) {
+    const { filter, hub } = q.search;
+    let hubNames = filter.hubNames;
+    if (hub)
+      hubNames = (await hubNamesHere(db, team, hub)) ?? (homeOfId(hub) ? null : [normTitle(hub)]);
+    // A hub page id no wiki here has: nothing (the asking space answers not_found).
+    search =
+      hub && !hubNames
+        ? { hits: [], themes: [], hubNames: null }
+        : { ...(await rankPages(db, team, { ...filter, hubNames })), hubNames };
+  }
+  const searchDetails = q.searchDetails
+    ? await hitDetails(
+        db,
+        team,
+        q.searchDetails.ids,
+        q.searchDetails.words,
+        q.searchDetails.themeKind,
+      )
+    : undefined;
   return {
     ...EMPTY_TEAM_VIEW,
     teamNames,
     acrossNames,
     teamPage,
     linkedNames,
+    ...(search ? { search } : {}),
+    ...(searchDetails ? { searchDetails } : {}),
     backlinks: backlinks.slice(0, BACKLINK_LIMIT),
     backlinkCount: backlinks.length,
     pages: described,
@@ -573,7 +600,26 @@ export async function indexWikiLinks(
       label: c.label,
     })),
   );
+  await indexSections(db, pageId, bodyMd);
   if (ext) await indexStudy(db, pageId);
+}
+
+/** Characters of a section's text indexed at most (as Postgres ranks at most). */
+const SECTION_MAX_CHARS = 20_000;
+
+/** Re-index a page's sections for wiki.search (wiki_sections_fts). */
+async function indexSections(db: Db, pageId: string, bodyMd: string): Promise<void> {
+  await db.delete(sectionsFts).where(eq(sectionsFts.pageId, pageId));
+  await insertBatched(
+    db,
+    sectionsFts,
+    pageSections(bodyMd).map((sec, s) => ({
+      trail: sec.trail.join(' > '),
+      text: plainText(sec.markdown).slice(0, SECTION_MAX_CHARS),
+      pageId,
+      s,
+    })),
+  );
 }
 
 /** Reject short citations without a source (`[label](@1664-1760)`) on a page that has none. */
