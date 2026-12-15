@@ -14,11 +14,12 @@ import {
   notFound,
   snapshot,
 } from '@nrvo/kernel';
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { analysisService } from '../analysis/client.ts';
 import type { EntityHit } from '../analysis/contract.ts';
 import type { LabelOut, MembershipOut } from '../kernel.ts';
 import { currentObject } from '../objects/current.ts';
+import { checkLevelChange, reaches } from '../revertGuards.ts';
 import { type LabelRow, labels, type MembershipRow, memberships } from '../schema/desk.ts';
 import { deskRef, preparing, requireDesk } from '../scopes.ts';
 import { changed, checkEntities, display, iso } from './authored.ts';
@@ -150,36 +151,6 @@ defineOp({
   },
 });
 
-/** A label moving to `level` must stay above every label it holds and below every label holding it. */
-async function checkLevelChange(ctx: Ctx, before: LabelRow, name: string, level: number) {
-  const edges = await ctx.db
-    .select()
-    .from(memberships)
-    .where(
-      and(
-        eq(memberships.memberKind, 'label'),
-        or(eq(memberships.labelId, before.id), eq(memberships.memberId, before.id)),
-      ),
-    );
-  if (!edges.length) return;
-  const others = new Map(
-    (
-      await ctx.db
-        .select()
-        .from(labels)
-        .where(inArray(labels.id, [...new Set(edges.flatMap((e) => [e.labelId, e.memberId]))]))
-    ).map((l) => [l.id, l]),
-  );
-  for (const e of edges) {
-    const parent = e.labelId === before.id ? { name, level } : others.get(e.labelId);
-    const child = e.memberId === before.id ? { name, level } : others.get(e.memberId);
-    if (parent && child && child.level >= parent.level)
-      throw badRequest(
-        `Level ${level} for ${name} would break membership ${e.id}: ${child.name} (level ${child.level}) is a member of ${parent.name} (level ${parent.level}), and a label holds only labels of a lower level. End or remove that membership first, or pick another level.`,
-      );
-  }
-}
-
 defineOp({
   name: 'labels.delete',
   description:
@@ -302,27 +273,6 @@ defineOp({
     return membershipOut(input.deskId, row);
   },
 });
-
-/** Whether label `to` is reachable from label `from` through label → label memberships (ended ones too). */
-async function reaches(ctx: Ctx, from: string, to: string): Promise<boolean> {
-  const edges = await ctx.db
-    .select({ parent: memberships.labelId, child: memberships.memberId })
-    .from(memberships)
-    .where(eq(memberships.memberKind, 'label'));
-  const below = new Map<string, string[]>();
-  for (const e of edges) below.set(e.parent, [...(below.get(e.parent) ?? []), e.child]);
-  const seen = new Set([from]);
-  const todo = [from];
-  for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
-    if (id === to) return true;
-    for (const next of below.get(id) ?? [])
-      if (!seen.has(next)) {
-        seen.add(next);
-        todo.push(next);
-      }
-  }
-  return false;
-}
 
 defineOp({
   name: 'labels.endMember',

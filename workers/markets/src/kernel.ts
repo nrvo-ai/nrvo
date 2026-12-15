@@ -5,6 +5,7 @@ import { type TokenInfo, tokenOpInputs } from '@nrvo/host';
 import { registerChangeEntity, scopeTopic, useOpInputs } from '@nrvo/kernel';
 import { z } from 'zod';
 import { Day } from './analysis/contract.ts';
+import { labelRevertGuard, membershipRevertGuard } from './revertGuards.ts';
 import {
   type Citation,
   type Evidence,
@@ -226,6 +227,11 @@ for (const [entity, table] of [
 ] as const)
   registerChangeEntity(entity, {
     table,
+    ...(entity === 'label'
+      ? labelRevertGuard
+      : entity === 'membership'
+        ? membershipRevertGuard
+        : {}),
     async afterRevert(ctx, c) {
       if (c.teamId)
         ctx.publish(scopeTopic('desk', c.teamId), { type: 'invalidate', entity, id: c.entityId });

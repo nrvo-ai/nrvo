@@ -2,6 +2,7 @@
 // contract fixtures' entities), notes, undo, and access.
 
 import { changes } from '@nrvo/kernel';
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnalysisServiceError, setAnalysisServiceForTests } from './analysis/client.ts';
 import { exposures, labels, memberships, notes } from './schema/desk.ts';
@@ -498,6 +499,116 @@ describe('labels', () => {
     ).toBe('not_found');
     expect(await denied('labels.removeMember', { deskId, membershipId: m.id })).toBe('not_found');
     expect(await denied('graph.neighbors', { deskId, entityId: ZIM })).toBe('not_found');
+  });
+});
+
+describe('undo of labels and memberships', () => {
+  const setup = async (email: string) => {
+    const me = await signUp(email, 'mcp');
+    return { me, deskId: await personalDesk(me) };
+  };
+  const latest = async (me: Awaited<ReturnType<typeof signUp>>, deskId: string) =>
+    (await call(me, 'changes.list', { deskId }, 'mcp'))[0];
+
+  it('undoing a label create is refused while a membership refers to it', async () => {
+    const { me, deskId } = await setup('xan@markets.test');
+    const lbl = await call(me, 'labels.upsert', label(deskId, 'Shipping', 0), 'mcp');
+    const created = await latest(me, deskId);
+    await call(
+      me,
+      'labels.addMember',
+      { deskId, labelId: lbl.id, memberKind: 'asset', memberId: ZIM },
+      'mcp',
+    );
+    const before = await changeCount(deskId);
+    const e = await errorOf(call(me, 'changes.revert', { changeId: created.id }, 'mcp'));
+    expect(e.code).toBe('conflict');
+    expect(e.message).toContain('1 membership(s) still refer to it');
+    expect(e.message).toContain('labels_removeMember');
+    expect(await inDesk(deskId, (db) => db.select().from(labels))).toHaveLength(1);
+    expect(await changeCount(deskId)).toBe(before);
+    // Once the membership is removed the undo works.
+    const [m] = await members(deskId);
+    await call(me, 'labels.removeMember', { deskId, membershipId: m!.id }, 'mcp');
+    await call(me, 'changes.revert', { changeId: created.id }, 'mcp');
+    expect(await inDesk(deskId, (db) => db.select().from(labels))).toEqual([]);
+  });
+
+  it('undoing a level change is refused when it would break the level rule', async () => {
+    const { me, deskId } = await setup('yan@markets.test');
+    const parent = await call(me, 'labels.upsert', label(deskId, 'Transport', 1), 'mcp');
+    const child = await call(me, 'labels.upsert', label(deskId, 'Shipping', 0), 'mcp');
+    await call(me, 'labels.upsert', label(deskId, 'Transport', 3, { id: parent.id }), 'mcp');
+    const raised = await latest(me, deskId);
+    const edge = await call(
+      me,
+      'labels.addMember',
+      { deskId, labelId: parent.id, memberKind: 'label', memberId: child.id },
+      'mcp',
+    );
+    // Level 0 for the child is fine under 3; lift the child to 2, then undoing Transport's raise breaks it.
+    await call(me, 'labels.upsert', label(deskId, 'Shipping', 2, { id: child.id }), 'mcp');
+    const e = await errorOf(call(me, 'changes.revert', { changeId: raised.id }, 'mcp'));
+    expect(e.code).toBe('conflict');
+    expect(e.message).toContain(`membership ${edge.id}`);
+    const [row] = await inDesk(deskId, (db) =>
+      db.select().from(labels).where(eq(labels.id, parent.id)),
+    );
+    expect(row!.level).toBe(3);
+  });
+
+  it('undoing a removeMember is refused when it would make a cycle or break levels', async () => {
+    const { me, deskId } = await setup('zed@markets.test');
+    const a = await call(me, 'labels.upsert', label(deskId, 'A', 2), 'mcp');
+    const b = await call(me, 'labels.upsert', label(deskId, 'B', 1), 'mcp');
+    const add = (labelId: string, memberId: string) =>
+      call(me, 'labels.addMember', { deskId, labelId, memberKind: 'label', memberId }, 'mcp');
+    const ab = await add(a.id, b.id);
+    await call(me, 'labels.removeMember', { deskId, membershipId: ab.id }, 'mcp');
+    const removed = await latest(me, deskId);
+    // Swap the levels: B ⊃ A is now legal, and restoring A ⊃ B would be a cycle and a level break.
+    await call(me, 'labels.upsert', label(deskId, 'A', 0, { id: a.id }), 'mcp');
+    await call(me, 'labels.upsert', label(deskId, 'B', 1, { id: b.id }), 'mcp');
+    await add(b.id, a.id);
+    const before = await changeCount(deskId);
+    const e = await errorOf(call(me, 'changes.revert', { changeId: removed.id }, 'mcp'));
+    expect(e.code).toBe('conflict');
+    expect(e.message).toContain(`Cannot restore membership ${ab.id}`);
+    expect(await members(deskId)).toHaveLength(1);
+    expect(await changeCount(deskId)).toBe(before);
+
+    // Missing label: remove the member, delete the label, then undo the removal.
+    const { me: me2, deskId: d2 } = await setup('zoe@markets.test');
+    const l = await call(me2, 'labels.upsert', label(d2, 'Solo', 0), 'mcp');
+    const mm = await call(
+      me2,
+      'labels.addMember',
+      { deskId: d2, labelId: l.id, memberKind: 'asset', memberId: ZIM },
+      'mcp',
+    );
+    await call(me2, 'labels.removeMember', { deskId: d2, membershipId: mm.id }, 'mcp');
+    const gone = await latest(me2, d2);
+    await call(me2, 'labels.delete', { deskId: d2, id: l.id }, 'mcp');
+    const m2 = await errorOf(call(me2, 'changes.revert', { changeId: gone.id }, 'mcp'));
+    expect(m2.code).toBe('conflict');
+    expect(m2.message).toContain('its label no longer exists');
+    expect(await members(d2)).toEqual([]);
+  });
+
+  it('a harmless undo still works', async () => {
+    const { me, deskId } = await setup('abe@markets.test');
+    const lbl = await call(me, 'labels.upsert', label(deskId, 'Shipping', 0), 'mcp');
+    const m = await call(
+      me,
+      'labels.addMember',
+      { deskId, labelId: lbl.id, memberKind: 'asset', memberId: ZIM },
+      'mcp',
+    );
+    await call(me, 'labels.removeMember', { deskId, membershipId: m.id }, 'mcp');
+    await call(me, 'changes.revert', { changeId: (await latest(me, deskId)).id }, 'mcp');
+    expect((await members(deskId))[0]!.id).toBe(m.id);
+    await call(me, 'changes.revert', { changeId: (await latest(me, deskId)).id }, 'mcp');
+    expect(await members(deskId)).toEqual([]);
   });
 });
 
