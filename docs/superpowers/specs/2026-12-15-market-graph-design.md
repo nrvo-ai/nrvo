@@ -20,6 +20,14 @@ On top of that, a team of specialist agents walks the graph over several passes 
 ("container-freight sensitive" → "import-heavy retailers exposed to Asia–US freight" → …). Labels
 feed both the dashboard and the analysis (a label is a basket the analysis measures).
 
+Every stock is also placed in a standard industry taxonomy (like GICS), so official sectors can be
+measured and compared with the groups that actually move together.
+
+Finally, an **investment agent improves itself in a Karpathy-style loop**: it runs a simulated
+portfolio over a window of 30–180 days, deciding from the graph; every decision goes in a
+ledger; each window gets a score; between windows the agent edits its own strategy and keeps the
+changes that score better.
+
 The structure is a graph (exposure chains, reaction and co-movement networks, communities that
 shift per window, label hierarchies), but at this scale (a few thousand assets, one user, batch
 analytics) it does not need a graph database: edge tables, SQL and Python graph libraries do it.
@@ -37,6 +45,12 @@ analytics) it does not need a graph database: edge tables, SQL and Python graph 
   an LLM" rule and makes every label undoable. 10-K text goes through `@nrvo/documents`
   (snapshots, sections, full-text search, quote anchors).
 - **Labels feed both the analysis and the dashboard.**
+- **Each stock carries a standard taxonomy** ("such as GICS"; see the taxonomy section for which).
+- **The investment loop runs on both kinds of window (option C):** fast iterations on disguised
+  past windows to learn, and a leaderboard of live forward windows (paper trading) as the score
+  that counts. Past-window scores alone are not trusted: the agent is an LLM that may remember
+  what happened, and authored data carries hindsight.
+- Simulated portfolios only: no real orders.
 - Daily bars are the finest scale (rolled up to weekly and monthly); "sessional" means patterns
   across the year.
 - Personal use, one user.
@@ -171,6 +185,13 @@ Python; its own pyproject, Dockerfile, CI job and `CLAUDE.md`; contract document
     (the desk shows them; the run still completes).
   - **Raw bars are source data**, kept apart from derived tables and backed up (free sources
     often can't be re-downloaded in full). Everything derived can be dropped and recomputed.
+- **Taxonomy:** each company's SEC **SIC code** (free from EDGAR for every filer) as a dated
+  attribute, with SIC's own hierarchy (division → major group → industry). GICS is proprietary
+  (MSCI and S&P) and not free to store, so it is not the default; the taxonomy tables are shaped
+  for any hierarchy (a scheme name and levels), so GICS-style levels (sector → industry group →
+  industry → sub-industry) can be added from a licensed source later. ETFs have no SIC: their
+  taxonomy exposure is the weighted mix of their holdings (project 2). Every taxonomy node is
+  also a basket the analysis measures, like a label.
 - **Ingest is separate from runs:** a scheduled ingest job (after the close) updates entities and
   bars; it is not an analysis run.
 - **Computed edge tables per window:** co-movement (correlation), reactions to drivers (lag,
@@ -198,7 +219,11 @@ Python; its own pyproject, Dockerfile, CI job and `CLAUDE.md`; contract document
 - `GET /runs/:id` — status, the snapshot sequence used, what it produced.
 - `GET /entities` — search reference entities (for op validation and agents).
 - `POST /read` — a named, parameterized read the service defines (series, reactions, communities,
-  traces, flags, basket stats), with row and size caps.
+  traces, flags, basket stats), with row and size caps. **Every read takes an optional `asOf`
+  date and an optional `mask` (a window id)** from project 1 on, so the investment loop can read
+  the world as it was, disguised, without changing the contract later: with `asOf`, nothing after
+  that date is returned (bars, events, filings, and computed results built only from data up to
+  that date); with `mask`, the service disguises the answer (below).
 - `POST /query` — guarded read-only SQL for agents: a read-only connection with external access
   and configuration locked, a row cap, an output-size cap, and a timeout enforced by interrupting
   the query.
@@ -221,6 +246,38 @@ A replay of a past shock uses each membership's `since` date and each exposure's
 where present; anything without a date is used and the replay **says how many hindsight items it
 relied on**. Results of replays are marked as replays.
 
+### The investment loop (project 5)
+
+**Strategy.** An authored, versioned document in the desk (a playbook of rules, optionally with
+code the service can run): edits are recorded changes, and every window names the version it
+ran. The agent edits it between windows; a version is kept when it beats its parent on the
+replay set, and promoted when it does well on the live leaderboard.
+
+**Windows.** A window has a kind (`replay` or `live`), a start, a length (30–180 days), a
+benchmark (an index ETF or a taxonomy/label basket), starting cash, the strategy version and the
+authored snapshot sequence it used.
+
+- **Live windows** run forward in real time. Several overlap (a new one can start every week), so
+  scores arrive weekly even though each window lasts months.
+- **Replay windows** run on the past, fast, and are **disguised** by the service: entity ids,
+  tickers and names replaced by per-window aliases; dates replaced by day numbers; prices rebased;
+  filing text with names removed. They read only data `asOf` the simulated day, and only authored
+  data dated before the window's start (memberships' `since`, exposures' citation dates); undated
+  authored data is excluded from replays used for scoring.
+- An agent acting in a replay window uses a credential that can call only that window's masked
+  reads and its own ledger ops, so it can't look up the real names.
+
+**Ledger.** Each decision: instrument, side, size, the agent's reasoning, its evidence (graph
+paths, labels, flags, the run it read). The service fills it at the next open with costs
+(commission and slippage settings) and keeps positions and cash. **Entries are append-only once
+in effect:** undo works until the next open, never after — a deliberate exception to "every
+agent write can be undone", so a score can't be improved by rewriting history.
+
+**Scores.** At a window's end the service scores it: excess return over the benchmark, a
+risk-adjusted return, maximum drawdown and turnover; the exact composite is project 5's call.
+Two leaderboards: replay (learning signal) and live (the score that counts); the dashboard shows
+both and how far they disagree, which measures how much the replay scores flatter the strategy.
+
 ### Agent and dashboard reads (ops in the Worker)
 
 - Specific read ops, each forwarding to a named `/read` or running in the desk, with documented
@@ -241,6 +298,12 @@ relied on**. Results of replays are marked as replays.
 3. **Agent tools and the specialist team:** the read ops, skills and agent definitions for the
    labelling passes and write-ups.
 4. **The dashboard.**
+5. **The investment loop:** strategies, windows, the ledger, simulated fills, scores, masked
+   replay windows and their restricted credential, the two leaderboards, and the agent's
+   improvement loop.
+
+Project 1 already fixes what the loop needs from the foundation: `asOf` and `mask` on reads, and
+dated authored data.
 
 ## Testing
 
@@ -270,6 +333,12 @@ relied on**. Results of replays are marked as replays.
   proposals are approved at once.
 - Permanent service-owned entity ids with an alias table; unresolvable references reported as
   orphans.
+- Taxonomy: SEC SIC codes (free), tables shaped for any scheme so licensed GICS can be added;
+  ETFs classified through their holdings; taxonomy nodes measured as baskets.
+- Investment loop: strategy as a versioned authored document; overlapping live windows; replay
+  windows disguised and limited to `asOf` data and dated authored data, run with a restricted
+  credential; ledger append-only once in effect; fills at the next open with costs; two
+  leaderboards.
 - Ingest separate from runs; `full` and `authored` run scopes; results kept per run, with
   referenced runs retained; raw bars backed up as source data.
 - Replays report their hindsight items instead of refusing undated ones.
@@ -281,4 +350,8 @@ relied on**. Results of replays are marked as replays.
 - Leiden variability across runs (pinned seeds; community tracking across windows).
 - DuckDB's single writer: runs and ingest are serialized; reads only see completed runs.
 - Disk growth from per-run results (bounded by retention).
+- Disguising replay windows only partly hides a company from an LLM that can recognise it from its
+  numbers; the live leaderboard is the guard.
+- Restricting an agent's credential to one window's ops may need a token-scope feature the host
+  doesn't have yet (project 5 designs it).
 - Market data licensing for personal use (choose the source in project 2).
