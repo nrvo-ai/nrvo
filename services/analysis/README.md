@@ -45,7 +45,7 @@ it started, so start a run after an ingest to see its data.
 
 **The whole market** (`--all`) is about 13,300 symbols at one request a second (`INGEST_INTERVAL_S`): some 4
 hours, about 0.8 GB more in `raw/` and 1.2 GB per generation in `market/`. Two generations stay and a third
-exists while one is written, so keep 5 GB free. These figures are estimates from a run of 8 symbols. After that
+exists while one is written, and SQL over older runs (`/query`) can keep two copies more, so keep 8 GB free. These figures are estimates from a run of 8 symbols. After that
 each night takes about as long (one request per symbol; every 28 days a symbol's answer covers a year instead of a
 month, to find what the source changed since), and nightly runs wait for it. It can be stopped and
 started again (it resumes), and if the source refuses, start it again later with a new key.
