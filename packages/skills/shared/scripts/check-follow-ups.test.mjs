@@ -37,6 +37,18 @@ test('blocks an untracked follow-up in a repo that opts in', () => {
   rmSync(dir, { recursive: true });
 });
 
+test('blocks from a subdirectory of a repo that opts in', () => {
+  const dir = repo({ optIn: true });
+  mkdirSync(join(dir, 'apps/web'), { recursive: true });
+  writeFileSync(join(dir, 'apps/web/body.md'), untracked);
+  const input = JSON.stringify({
+    cwd: join(dir, 'apps/web'),
+    tool_input: { command: 'gh pr create -F body.md' },
+  });
+  assert.equal(spawnSync(process.execPath, [hook], { input, encoding: 'utf8' }).status, 2);
+  rmSync(dir, { recursive: true });
+});
+
 test('passes issue-linked follow-ups and None', () => {
   const dir = repo({ optIn: true });
   assert.equal(run(dir, '## Follow-ups\n- #12 tidy\n').status, 0);

@@ -1,5 +1,7 @@
 // Builds every generated plugin under plugins/ and the marketplace file from packages/skills.
 // Imports only node:* so it runs before `npm ci` and depends on nothing of Nrvo's.
+
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -27,6 +29,27 @@ function walk(dir, prefix = '') {
     else out.push([rel, abs]);
   }
   return out;
+}
+
+/**
+ * The files under dir that belong to the tree: in a git checkout, tracked and untracked files
+ * except what git ignores (node_modules, eval results, local scratch); elsewhere, every file.
+ */
+function listFiles(dir) {
+  let out;
+  try {
+    out = execFileSync('git', ['-C', dir, 'ls-files', '-co', '--exclude-standard', '-z', '.'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    return walk(dir);
+  }
+  return out
+    .split('\0')
+    .filter((rel) => rel && existsSync(join(dir, rel)))
+    .sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))
+    .map((rel) => [rel, join(dir, rel)]);
 }
 
 /** JSON laid out as Biome formats it: objects expanded, short arrays of plain values on one line. */
@@ -76,7 +99,7 @@ export function buildFiles(skillsDir) {
     const sourceDir = join(skillsDir, p.source);
     // A CLAUDE.md at the source root is for people changing the plugin; Claude Code does not
     // load it from a plugin, so it stays in the source.
-    const own = walk(sourceDir).filter(([rel]) => rel !== 'CLAUDE.md');
+    const own = listFiles(sourceDir).filter(([rel]) => rel !== 'CLAUDE.md');
     const ownPaths = new Set(own.map(([rel]) => rel));
     const out = [...own];
     for (const rel of p.shared ?? []) {
@@ -132,16 +155,18 @@ function ownedOnDisk(repoRoot, pluginNames) {
   for (const name of pluginNames) {
     const dir = join(repoRoot, 'plugins', name);
     if (!existsSync(dir)) continue;
-    for (const [rel, abs] of walk(dir)) out.set(`plugins/${name}/${rel}`, abs);
+    for (const [rel, abs] of listFiles(dir)) out.set(`plugins/${name}/${rel}`, abs);
   }
   const market = join(repoRoot, MARKETPLACE);
   if (existsSync(market)) out.set(MARKETPLACE, market);
   return out;
 }
 
+/** Writes the output and removes the files the build no longer makes; ignored files stay. */
 export function writeFiles(repoRoot, files, pluginNames) {
-  for (const name of pluginNames)
-    rmSync(join(repoRoot, 'plugins', name), { recursive: true, force: true });
+  for (const path of ownedOnDisk(repoRoot, pluginNames).keys()) {
+    if (!files.has(path)) rmSync(join(repoRoot, path));
+  }
   for (const [path, { data, mode }] of files) {
     const abs = join(repoRoot, path);
     mkdirSync(dirname(abs), { recursive: true });

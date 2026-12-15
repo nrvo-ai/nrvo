@@ -125,6 +125,8 @@ jobs:
             if [ "$code" != "$1" ]; then echo "expected exit $1 for body: $3, got $code"; exit 1; fi
           }
           expect 2 "$repo" $'## What\nx\n\n## Follow-ups\n- tidy the dialog later\n'
+          mkdir "$repo/sub"
+          expect 2 "$repo/sub" $'## Follow-ups\n- tidy from a subfolder later\n'
           expect 0 "$repo" $'## Follow-ups\n- #12 tidy the dialog\n'
           expect 0 "$repo" $'## Follow-ups\nNone\n'
           expect 0 "$repo" $'## What\nno follow-ups section\n'

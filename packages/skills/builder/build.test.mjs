@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -182,4 +183,23 @@ test('imports only node builtins', () => {
       assert.ok(from.startsWith('node:') || from.startsWith('./'), `${name} imports ${from}`);
     }
   }
+});
+
+test('in a git checkout, leaves out ignored files and keeps ignored output', () => {
+  const { root, skills } = fixture();
+  execFileSync('git', ['init', '-q', root]);
+  put(root, '.gitignore', 'node_modules/\nplugins/*/evals/results/\n');
+  put(skills, 'a/node_modules/dep/index.js', 'ignored\n');
+  put(skills, 'a/new.md', 'untracked but not ignored\n');
+  const files = buildFiles(skills);
+  assert.equal(files.has('plugins/a/node_modules/dep/index.js'), false);
+  assert.ok(files.has('plugins/a/new.md'));
+  writeFiles(root, files, names);
+  put(root, 'plugins/a/evals/results/run.json', '{}\n');
+  assert.deepEqual(diffFiles(root, files, names), { changed: [], missing: [], extra: [] });
+  put(root, 'plugins/a/stray.md', 'stray\n');
+  writeFiles(root, files, names);
+  assert.equal(existsSync(join(root, 'plugins/a/stray.md')), false);
+  assert.equal(readFileSync(join(root, 'plugins/a/evals/results/run.json'), 'utf8'), '{}\n');
+  rmSync(root, { recursive: true });
 });

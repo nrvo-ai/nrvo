@@ -5,6 +5,7 @@
 // A "## Follow-ups" section passes when it is empty, says "None", or every bullet references an
 // issue (#123, owner/repo#123 or an issues URL). Exit 2 blocks the call; stderr is the reason.
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { readRepoFile } from './lib/repo-file.mjs';
@@ -24,8 +25,15 @@ try {
 // Plain gh, or the lead's wrapper: `gh-factory <dataDir> -- pr create …`.
 if (!/\bgh(?:-factory\S*\s+\S+\s+--)?\s+pr\s+(create|edit)\b/.test(command)) process.exit(0);
 
-// Scope: only repos that opt in.
-if (readRepoFile(cwd)?.follow_ups !== 'issues') process.exit(0);
+// Scope: only repos that opt in. The setting sits at the repo root, wherever in it the call runs.
+let repoRoot = cwd;
+try {
+  repoRoot = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
+} catch {}
+if (readRepoFile(repoRoot)?.follow_ups !== 'issues') process.exit(0);
 
 // Find the body: --body/-b "<text>" or --body-file/-F <path>.
 function argAfter(flags) {

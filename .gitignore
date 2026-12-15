@@ -10,6 +10,7 @@ coverage/
 
 # claude plugin eval output
 plugins/*/evals/results/
+packages/skills/*/evals/results/
 
 # Study run-time data: local export repositories (STUDY_EXPORT_DIR, default data/exports)
 apps/study/server/data/

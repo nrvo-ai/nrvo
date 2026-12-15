@@ -107,11 +107,18 @@ if (migrations && !isCustomMigration(migrations.outDir)) {
 }
 
 // Plugins and the marketplace file are generated from packages/skills (@nrvo/skills).
-const pluginDir = rel.match(/^plugins\/([^/]+)\//)?.[1];
-if (pluginDir && existsSync(join(root, 'plugins', pluginDir, 'GENERATED.md'))) {
+const generated = rel.match(/^plugins\/([^/]+)\/(.+)$/);
+const note = generated && join(root, 'plugins', generated[1], 'GENERATED.md');
+if (note && existsSync(note)) {
+  const [, pluginDir, inner] = generated;
+  let source = 'packages/skills/<source>/';
+  try {
+    source = readFileSync(note, 'utf8').match(/packages\/skills\/[^/\s]+\//)?.[0] ?? source;
+  } catch {}
+  const shared = `packages/skills/shared/${inner}`;
+  const from = existsSync(join(root, shared)) ? shared : `${source}${inner}`;
   console.error(
-    `${rel} is generated from packages/skills/ (see plugins/${pluginDir}/GENERATED.md for its ` +
-      'source folder; shared files are in packages/skills/shared/). Edit the source, then run ' +
+    `${rel} is generated (plugins/${pluginDir}/GENERATED.md). Edit ${from} instead, then run ` +
       '`npm run build -w @nrvo/skills` and commit both.',
   );
   process.exit(2);
