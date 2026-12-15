@@ -1,0 +1,11 @@
+{
+  "name": "@nrvo/skills",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node builder/cli.mjs build",
+    "check": "node builder/cli.mjs check",
+    "test": "node --test builder/"
+  }
+}
