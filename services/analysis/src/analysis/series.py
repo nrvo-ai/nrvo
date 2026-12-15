@@ -64,30 +64,45 @@ FROM series_bars b ASOF LEFT JOIN series_factors f ON b.entity_id = f.entity_id 
 """
 
 
-def rollup_sql(daily: str, interval: Interval, as_of: date, latest: date | None) -> str:
+def rollup_sql(daily: str, interval: Interval, as_of: date, sessions: str) -> str:
     """A SELECT of one row per entity and period over ``daily_sql``'s result (pass it in parentheses).
 
-    ``date`` is the period's first day (a Monday, or the 1st), ``through`` its last session so far and ``sessions``
-    their number. ``latest`` is the last bar date of the whole store, None when it is empty. ``complete`` says the
-    period's last weekday is behind both days, so no more bars can come: a holiday week is complete with fewer
-    sessions, and one that ends on a holiday once the store holds a later bar.
+    ``date`` is the period's first day (a Monday, or the 1st), ``first`` and ``through`` its first and last session so
+    far and ``sessions`` their number. A value that a day needs and does not have makes the period's null.
+
+    ``sessions`` (the argument) is a relation with the column ``date``: the days on which anything traded, as known on
+    ``as_of``. ``complete`` says that no more bars can come: the period's last weekday is behind ``as_of`` and the last
+    of those days, and the entity has a bar on the period's last session, or a later one. So a holiday week is complete
+    with fewer sessions, and a week after which the entity's bars stop early is not.
     """
     if interval == "1w":
-        start, last_weekday = "date_trunc('week', date)", "date_trunc('week', date) + INTERVAL 4 DAY"
+        period, last_weekday = "date_trunc('week', date)", "date_trunc('week', date) + INTERVAL 4 DAY"
     elif interval == "1mo":
-        start = "date_trunc('month', date)"
+        period = "date_trunc('month', date)"
         last_weekday = "last_day(date) - CAST(greatest(isodow(last_day(date)) - 5, 0) AS INTEGER)"
     else:
         raise ValueError(f"bad interval {interval!r}")
-    day = _day(as_of)
-    known = "FALSE" if latest is None else f"any_value(CAST({last_weekday} AS DATE)) <= {_day(min(as_of, latest))}"
+    day, start = _day(as_of), f"CAST({period} AS DATE)"
+
+    def whole(aggregate: str, column: str) -> str:
+        return f"CASE WHEN count({column}) = count(*) THEN {aggregate}({column}) END"
+
     return f"""
-SELECT entity_id, CAST({start} AS DATE) AS date,
-  arg_min(open, date) AS open, max(high) AS high, min(low) AS low, arg_max(close, date) AS close,
-  CAST(sum(volume) AS BIGINT) AS volume,
-  max(date) AS through, CAST(count(*) AS INTEGER) AS sessions, {known} AS complete
-FROM {daily} WHERE date <= {day}
-GROUP BY entity_id, CAST({start} AS DATE)
+WITH period_sessions AS (
+  SELECT {start} AS period, max(date) AS last, max(max(date)) OVER () AS newest
+  FROM {sessions} WHERE date <= {day} GROUP BY ALL
+), period_days AS (
+  SELECT *, {start} AS period, CAST({last_weekday} AS DATE) AS last_weekday,
+    max(date) OVER (PARTITION BY entity_id) AS own_last
+  FROM {daily} WHERE date <= {day}
+)
+SELECT entity_id, period AS date, first(open ORDER BY date) AS open, {whole("max", "high")} AS high,
+  {whole("min", "low")} AS low, arg_max(close, date) AS close, CAST({whole("sum", "volume")} AS BIGINT) AS volume,
+  min(date) AS first, max(date) AS through, CAST(count(*) AS INTEGER) AS sessions,
+  coalesce(any_value(last_weekday) <= least({day}, any_value(newest))
+    AND any_value(own_last) >= any_value(last), FALSE) AS complete
+FROM period_days LEFT JOIN period_sessions USING (period)
+GROUP BY entity_id, period
 """
 
 

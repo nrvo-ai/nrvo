@@ -100,6 +100,14 @@ IngestSource { source: listings|drivers|bars, status: pending|running|done|faile
   `fetched` and `failed` count symbols for `bars` and files for the others; `rows` is the number of rows
   loaded. `message` says why a source failed. A `done` source can still have `failed` symbols: `message` then
   names the first ones.
+- **`bars` needs the listings of the last session:** a symbol can pass to another company, and only the listings show
+  it. When the newest listings file is older than the last closed session (its download failed, or `bars` was asked for
+  alone), `bars` fails without a request and the next ingest catches up. Bars from after the day of the listings an
+  answer was fetched with wait for the next ingest.
+- **An unusable source fails:** `bars` stops after a few answers in a row that are neither a chart nor the source's own
+  "unknown symbol", and is `failed` when almost none of the symbols gave a usable answer. One bad answer fails its symbol only.
+- **How much is asked for:** one request per asset and night, for the last month, or from the last bar or an action in doubt
+  (see Market reads) when that is longer. Every 28 days, spread over the assets, it covers a year.
 - **Order:** one ingest executes at a time. A backfill (an ingest with `symbols` or `allSymbols`) lets the other
   waiting ingests go first between its batches, so it never holds up a nightly one.
 - **Restarts:** an ingest survives a restart of the service: it resumes, and does not fetch again what it
@@ -237,7 +245,9 @@ ReadResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: strin
   `run.orphans` masks the orphan `id` as well as `entityId`. As a last guard, a masked result containing
   anything shaped like a real entity id is refused with `500 mask_leak` (`permanent: true`).
   Request `params` still carry **real** ids (they are matched before masking), so a replaying caller
-  sends real ids and receives masked ones. `/query` is never available with `mask`.
+  sends real ids and receives masked ones. `/query` is never available with `mask`. Rows are ordered by the masked id.
+  **Masking hides ids and names, not identity:** prices, dates, splits and dividends are exact, so whoever knows the
+  market can recognise an asset from them.
   **Masked reads fail closed on hindsight:** a request with `mask` and no `asOf`, or whose run's
   `snapshotAt` falls on a day after `asOf`, is refused with `422 hindsight` (`permanent: true`). So is any masked
   `ingest.coverage` or `ingest.status`: they describe the service as it is today.
@@ -261,12 +271,15 @@ data answers `422 no_market_data` (`permanent: false`).
 - a bar is public on its own date, a split or dividend on its ex-date, whenever the service downloaded it;
   such rows carry no `backfilled` label, unlike the catalog's: that the date itself says when they were public is the
   rule, and masked reads return them;
-- a correction (another price or amount, a dividend that was taken back while the answer still has others, an action that moved to another day or was
-  missing from an earlier download that covered its day) is known on the day the service downloaded it: before that
-  the earlier version is returned;
+- a correction (another price or amount, an action that was taken back, moved or added late) is known on the day the
+  service downloaded it: before that the earlier version is returned;
+- a split or dividend that is missing from an answer covering its day is **in doubt**: it stays valid, and the next
+  downloads reach back to it, until the answer has it on another day, or a second one at least 7 days after the first
+  still lacks it. Then it is taken back, known on that download's day. `ingest.coverage` by asset counts them
+  (`actionsInDoubt`);
 - an answer of the source that does not continue the stored history is not loaded: its closes differ by one
-  ratio over all the common days or over the first of them, it has no day in common, or a stored split is
-  missing from it. The asset gets no new bars until the source agrees again; `ingest.coverage` by asset and the
+  ratio over all the common days or over the first of them, it has no day in common, or it lists a split that its
+  volumes or dividends do not carry yet. The asset gets no new bars until the source agrees again; `ingest.coverage` by asset and the
   ingest's `message` give the reason;
 - an asset that took a symbol another one had before, as the listings files show, has nothing from up to the day
   of the first file with the new holder (its `symbolSince`): the source may go on giving the old company's bars
@@ -280,6 +293,17 @@ data answers `422 no_market_data` (`permanent: false`).
   download there are no rows: the index is revised, and what was published then is not known;
 - prices are adjusted only for splits and dividends with an ex-date on or before D.
 
+**Precision.** The source adjusts old values for later splits and rounds them, which would show on day D that a split was
+still to come. So `volume` is given to three significant digits and in hundreds of shares for every asset (a traded volume
+is at least 100; 0 stays 0), in all reads and in `mkt.*`: sums of it are as exact as that. Prices and dividends from before a later split
+are the simplest numbers (cents, fractions of a dollar, then up to 4 decimals; 6 for dividends and prices under 1 USD) that the source's value
+stands for. After a large reverse split a very small old volume can be 0 at the source and stays so.
+
+**Before the listing.** When the listings files showed an asset's listing begin (a symbol that was not in the files
+before), the source can still have bars from before that day: the company's own from another market, or those of an earlier company with that
+symbol. Nothing tells them apart, so they are kept and marked: `beforeListing` is true on such rows of `bars.series` and
+`actions.list`, whatever `asOf` (a period is marked when it begins before that day). Masked reads leave them out.
+
 **Ids.** `ids` are entity ids, 1 to 20. One that was merged into another is read as the live one, as the catalog
 frozen in the run knows it, and its rows carry the id **asked for**. Unknown ids give no rows.
 
@@ -288,10 +312,10 @@ both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`):
 `from` set to the day after the last one returned for an id. Unknown params are `422 invalid_request`.
 
 - **`bars.series`**: `params { ids, interval: "1d"|"1w"|"1mo" (default "1d"), adjust: "none"|"split"|"full" (default
-  "split"), from, to, last: 1..2000 }`; rows `{entityId, date, open, high, low, close, volume}`, for `1w` and `1mo`
+  "split"), from, to, last: 1..2000 }`; rows `{entityId, date, open, high, low, close, volume, beforeListing}`, for `1w` and `1mo`
   also `{through, sessions, complete}`. Prices are USD per share, `volume` is in shares; a `volume` of 0 means
   that the source reports no trading that day, and its bar then usually repeats the last price; `open`, `high`, `low` and
-  `volume` can be null.
+  `volume` can be null: the source has none, or one that cannot be (0, or a high below the close).
   - `last` keeps the newest n rows of each id, after `from` and `to`.
   - `adjust`: `none` is as traded; `split` divides prices and multiplies volumes by the later splits, up to D;
     `full` also takes the later dividends out of the prices, so a change between two days is the total return.
@@ -299,10 +323,12 @@ both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`):
   - `1w` and `1mo` are made from the adjusted daily bars: `date` is the period's first day (a Monday, or the 1st),
     `through` its last session so far, `sessions` their number. `from` and `to` compare with that `date`, so a
     period is never cut in two. `complete` is true once no more sessions can come: the period's last weekday is
-    neither after D nor after the last session known by D of any asset. A period that ends on a holiday is
-    therefore complete only once a later session is there.
+    neither after D nor after the last session known by D of any asset, and the asset has a bar on the period's last
+    session or a later one. A period that ends on a holiday is therefore complete only once a later session is there,
+    and the one in which an asset's bars stop early never is. `open` is null when the first session's is, and `high`,
+    `low` and `volume` when any session's is.
 - **`actions.list`**: `params { ids, kinds: ["split"|"dividend"] (default both), from, to }` (by ex-date); rows
-  `{entityId, exDate, kind, ratio, amount, knownOn}`. `ratio` (splits) is new shares per old one; `amount`
+  `{entityId, exDate, kind, ratio, amount, knownOn, beforeListing}`. `ratio` (splits) is new shares per old one; `amount`
   (dividends) is USD per share as paid, not adjusted for later splits; the other one is null. `knownOn` is the
   ex-date, or the download day of a corrected version.
 - **`drivers.series`**: `params { ids, from, to }`; rows `{entityId, date, value, vintage, knownBasis}`. `vintage` is the
@@ -310,21 +336,24 @@ both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`):
   monthly, dated on the month's last day, in standard deviations from its average.
 - **`ingest.coverage`**: `params { by: "summary"|"year"|"asset" (default "summary"), ids (with "asset", and only then) }`.
   It says counts, never a share alone. Never masked (`hindsight`).
-  - `summary`: one row `{assets, listed, delisted, unknown, listedInFiles, symbolsReused, bars, firstBar, lastBar,
-    listingsSince, note}`. `assets` have bars, and `listed`, `delisted` and `unknown` divide them; `listedInFiles` counts the assets
+  - `summary`: one row `{assets, listed, delisted, unknown, delistedWithoutBars, listedInFiles, symbolsReused,
+    barsBeforeListing, bars, firstBar, lastBar, listingsSince, barsSince, note}`. `assets` have bars, and `listed`, `delisted` and `unknown` divide them; `listedInFiles` counts the assets
     the listings files show as listed, with or without bars here; `symbolsReused` counts the
-    assets with bars whose symbol another one had before (see `asset`). `listingsSince` is the day of the first listings
-    file (null: none by D), and `note` says in words what that means: companies delisted before it have no price
-    history here.
-  - `year`: one row per calendar year with bars `{year, assets, delisted, survivorsOnly}`: assets with bars in that
-    year, and how many of those are known by D to be delisted. `survivorsOnly` is true for every year before that of
-    the first listings file, and for that year too when the file came after its first trading week.
+    assets with bars whose symbol another one had before (see `asset`), `barsBeforeListing` those with bars from before
+    their listing. `listingsSince` is the day of the first listings file (null: none by D) and `barsSince` the download
+    day of the first bars. `delistedWithoutBars` counts the companies that the files showed, and that were delisted
+    before their bars were ever downloaded; `assets` does not include them. `note` says in words what that means.
+  - `year`: one row per calendar year with bars `{year, assets, delisted, delistedWithoutBars, survivorsOnly}`: assets
+    with bars in that year, how many of those are known by D to be delisted, and how many without any bars were delisted in that year or
+    later. `survivorsOnly` is true for every year before the one in which both listings and bars were first collected, for
+    that year too when that was after its first trading week, and for any in which only `delistedWithoutBars` is above 0.
   - `asset`: one row per id `{entityId, firstBar, lastBar, sessions, missingSessions, firstTradeDate, status,
-    symbolSince, formerHolder, nextHolder, lastFetchStatus, lastFetchAt, lastFetchError}`. `missingSessions` counts
+    listedSince, barsBeforeListing, actionsInDoubt, symbolSince, formerHolder, nextHolder, lastFetchStatus, lastFetchAt, lastFetchError}`. `missingSessions` counts
     the days between the first and the last bar on which some asset in the store traded and this one has no bar:
     with few assets in the store it can miss gaps. `firstTradeDate` is the source's, as the run has it (null when
     after D). `status` is `listed`, `delisted`, or `unknown` (no listings file has shown it, or its symbol has
-    passed to another asset). `symbolSince` is the first file day of the last symbol the asset took that another
+    passed to another asset). `listedSince` is the first file day of a listing that the files showed begin (null: it was
+    in the first file), and `barsBeforeListing` how many bars are from before it. `symbolSince` is the first file day of the last symbol the asset took that another
     one had before, and `formerHolder` the id that had it; `nextHolder` is the first id that took a symbol over
     from this one. They are null when there is none. A new name on the same symbol is taken for a rename only
     within 10 days of the last file, and when just legal forms differ or it keeps more than half of the old name's
@@ -397,7 +426,8 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
   - `mkt.bar_revisions`: for each bar that was ever corrected, every version, the first included, with `known_on`.
   - `mkt.corporate_actions`: every version of each split and dividend; a `voided` one says there was no such action.
   - `mkt.driver_values`: every vintage, whole; the rows of one `src_seq` are one release.
-  - `mkt.series`: what the source says about an asset's series; the row with the greatest `src_seq` holds.
+  - `mkt.series`: what the source says about an asset's series, with `known_on`, the day of the download; the row with
+    the greatest `src_seq` holds.
 
   `asOf` is not applied here either. For what was known by day D (what the market reads do):
   - bars: `SELECT * FROM (SELECT * FROM mkt.bars UNION ALL SELECT * FROM mkt.bar_revisions) WHERE known_on <= D
@@ -405,13 +435,18 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
     entities, or it sorts every bar);
   - actions: the same over `mkt.corporate_actions` by `entity_id, ex_date, kind`, then drop the `voided` ones;
   - drivers: of the rows with `known_on <= D`, those of the entity's `src_seq` with the latest `known_on`, then
-    `src_seq`.
-
-  SQL that names the attached file behind these views (`mkt_file`) is `query_refused`: it can hold later data.
+    `src_seq`;
+  - bars and actions from before a listing (see Market reads) are not marked here: compare `date` with the least `valid_from`
+    of the entity's `listed` facts in `cat.entity_attrs` with a `src_seq` and `known_basis = 'published'`.
 - **Guards:**
   - exactly one statement, and it must be a `SELECT` (so no `INSERT`, `CREATE`, `SET`, `ATTACH`,
     `INSTALL`, `LOAD`, `PRAGMA`, `COPY` or `EXPORT`);
-  - defence in depth: the files are attached `READ_ONLY`; `threads = 2`, `memory_limit = '1GB'`,
+  - it can read `run.*`, `cat.*`, `mkt.*`, its own CTEs and the table functions `range`, `generate_series`, `unnest`,
+    `json_each` and `json_tree`; anything else in a `FROM` is `query_refused`, DuckDB's own views and functions too.
+    The file behind `mkt.*` holds nothing later than the run. For a run that newer ingests have overtaken, that file is
+    made first, which takes some seconds once;
+  - defence in depth: the files are attached `READ_ONLY`; `threads = 2`, `memory_limit = '1GB'`, at most 1 GB of
+    temporary files,
     external access (files, URLs, `read_csv` and friends) and extension auto-install/auto-load are off,
     and the configuration is locked before the SQL runs;
   - a timer interrupts the query at `timeoutMs` (DuckDB checks between vectors, so one value built in a
@@ -423,7 +458,7 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
     values are JSON-safe as for `/read`.
 - **`mask`:** `/query` is never available in a replay window: any `mask` is `422 query_not_in_replay`
   (permanent), before any run is touched.
-- **Errors:** `422 query_refused` (permanent; not one statement, not a `SELECT`, or external access),
+- **Errors:** `422 query_refused` (permanent; not one statement, not a `SELECT`, external access, or a table that is not the run's),
   `422 query_invalid` (permanent; a parse, binder or runtime error, with DuckDB's message),
   `422 query_timeout` (`permanent: false`; retry with a cheaper query or a longer `timeoutMs`),
   `422 query_not_in_replay`, `422 unknown_run`, `422 no_run` (not permanent), `422 invalid_request`

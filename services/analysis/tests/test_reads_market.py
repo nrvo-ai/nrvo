@@ -1,13 +1,14 @@
 """The market reads, over stores loaded from synthetic archive items as the ingest would load them."""
 
 import json
+import math
 import shutil
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import duckdb
 import pytest
-from fake_sources import Service
+from fake_sources import Service, weekdays
 from market_items import D, World, chart
 
 from analysis import query as query_mod
@@ -27,6 +28,9 @@ from analysis.store.tables import run_file
 FIXTURES = Path(__file__).parent.parent / "contract-fixtures"
 OWNER = "team_7k2m9q4x1c0zab"
 A, B, OLD, NOBODY = (f"e_{c * 16}" for c in "abcd")
+
+
+B_ROW = ("BBB", "Beta Inc")
 
 
 def run_request(key, owner=OWNER, at="2020-01-01T00:00:00.000Z", **more):
@@ -116,8 +120,8 @@ def test_apple_before_and_after_its_split(apple):
     assert closes(apple, asOf="2020-08-31")["2020-08-28"] == pytest.approx(124.8075)
     assert closes(apple, adjust="none", asOf="2020-08-31")["2020-08-28"] == 499.23
     (friday,) = apple.read("bars.series", {"ids": [A], "from": "2020-08-28", "to": "2020-08-28"})
-    assert list(friday) == ["entityId", "date", "open", "high", "low", "close", "volume"]
-    assert (friday["entityId"], friday["volume"]) == (A, 187630000)
+    assert list(friday) == ["entityId", "date", "open", "high", "low", "close", "volume", "beforeListing"]
+    assert (friday["entityId"], friday["volume"]) == (A, 187600000)
     # The dividend comes out of the prices before its ex-date only.
     full = closes(apple, adjust="full", asOf="2020-08-28")
     assert full["2020-08-06"] == pytest.approx(455.61 - 0.82) and full["2020-08-07"] == 444.45
@@ -127,6 +131,7 @@ def test_apple_actions(apple):
     dividend = {"entityId": A, "exDate": "2020-08-07", "kind": "dividend", "ratio": None, "amount": 0.82}
     split = {"entityId": A, "exDate": "2020-08-31", "kind": "split", "ratio": 4.0, "amount": None}
     rows = [{**dividend, "knownOn": "2020-08-07"}, {**split, "knownOn": "2020-08-31"}]
+    rows = [{**r, "beforeListing": False} for r in rows]
     assert apple.read("actions.list", {"ids": [A]}) == rows
     assert apple.read("actions.list", {"ids": [A]}, asOf="2020-08-30") == rows[:1]
     assert apple.read("actions.list", {"ids": [A]}, asOf="2020-08-06") == []
@@ -142,8 +147,8 @@ def test_periods(apple):
         ("2020-08-24", "2020-08-28", 1, True),
         ("2020-08-31", "2020-08-31", 1, False),
     ]
-    assert list(weeks[0])[7:] == ["through", "sessions", "complete"]
-    assert (weeks[0]["open"], weeks[0]["close"], weeks[0]["volume"]) == (455.61, 444.45, 100060500)
+    assert list(weeks[0])[7:] == ["through", "sessions", "complete", "beforeListing"]
+    assert (weeks[0]["open"], weeks[0]["close"], weeks[0]["volume"]) == (455.61, 444.45, 100100000)
     (month,) = apple.read("bars.series", {"ids": [A], "interval": "1mo"})
     assert (month["date"], month["sessions"], month["complete"]) == ("2020-08-01", 4, True)
     # from and to choose whole periods by their first day, so no period is cut in two.
@@ -439,7 +444,8 @@ def test_coverage(full):
     note = row.pop("note")
     n = len(HISTORY + SESSIONS)
     assert row == {
-        "assets": 2, "listed": 1, "delisted": 1, "unknown": 0, "symbolsReused": 0,
+        "assets": 2, "listed": 1, "delisted": 1, "unknown": 0, "symbolsReused": 0, "delistedWithoutBars": 0,
+        "barsBeforeListing": 0, "barsSince": "2026-03-23",
         "listedInFiles": len(full.ids()) - 1,
         "bars": n + len([d for d in HISTORY + SESSIONS if d < D("2026-04-02")]) - 1,
         "firstBar": "2025-12-30", "lastBar": str(SESSIONS[-1]), "listingsSince": "2026-03-23",
@@ -447,12 +453,21 @@ def test_coverage(full):
     assert "2026-03-23" in note and "delisted before then have no price history here" in note
 
     assert full.read("ingest.coverage", {"by": "year"}) == [
-        {"year": 2025, "assets": 2, "delisted": 1, "survivorsOnly": True},
-        {"year": 2026, "assets": 2, "delisted": 1, "survivorsOnly": True},  # listings began in March
+        {"year": 2025, "assets": 2, "delisted": 1, "delistedWithoutBars": 0, "survivorsOnly": True},
+        {
+            "year": 2026,
+            "assets": 2,
+            "delisted": 1,
+            "delistedWithoutBars": 0,
+            "survivorsOnly": True,
+        },  # listings began in March
     ]
 
     rows = {r["entityId"]: r for r in full.read("ingest.coverage", {"by": "asset", "ids": [A, gone, GSCPI_ID, NOBODY]})}
     fetch = {
+        "listedSince": None,
+        "barsBeforeListing": 0,
+        "actionsInDoubt": 0,
         "symbolSince": None,
         "formerHolder": None,
         "nextHolder": None,
@@ -505,6 +520,136 @@ def test_coverage_shows_a_symbol_that_changed_hands(desk):
     assert seen() == (None, None, "2026-03-05", 0)
 
 
+def test_bars_from_before_a_listing_say_so(desk):
+    """NEW is listed on 2026-03-10 and the source also gives bars of 2019, its own from another market or those of the
+    company that had the symbol then."""
+    for day, rows in (("2026-03-02", [B_ROW]), ("2026-03-10", [B_ROW, ("NEW", "Newco Inc")])):
+        desk.put_listings(day, rows)
+        desk.load()
+    new, other = desk.ids()["NEW"], desk.ids()["BBB"]
+    past = [("2019-01-07", 40.0, 900), ("2019-01-08", 41.0, 900)]
+    now = [("2026-03-09", 12.0, 500), ("2026-03-10", 12.0, 500), ("2026-03-11", 12.5, 500)]
+    paid = {"dividends": [("2019-01-08", 1.0), ("2026-03-11", 0.1)]}
+    both = ((s, id, chart(s, past + now, **paid)) for s, id in (("NEW", new), ("BBB", other)))
+    desk.put_bars(evening("2026-03-12"), *both)
+    desk.load()
+    desk.run()
+
+    def marks(name="bars.series", id=new, day="date", **params):
+        return {r[day][2:]: r["beforeListing"] for r in desk.read(name, {"ids": [id], **params})}
+
+    desk.run(at="2018-01-01T00:00:00.000Z")
+    assert marks() == {"19-01-07": True, "19-01-08": True, "26-03-09": True, "26-03-10": False, "26-03-11": False}
+    assert marks(interval="1w") == {"19-01-07": True, "26-03-09": True}
+    assert marks("actions.list", day="exDate") == {"19-01-08": True, "26-03-11": False}
+    assert set(marks(id=other).values()) == {False}
+
+    def masked(name, as_of, **params):
+        return len(desk.read(name, {"ids": [new], **params}, asOf=as_of, mask="w1"))
+
+    # A scored window never rests on them, whether the listing is still to come or long known.
+    assert [masked("bars.series", d) for d in ("2019-02-01", "2026-03-12")] == [0, 2]
+    assert [masked("actions.list", d) for d in ("2019-02-01", "2026-03-12")] == [0, 1]
+
+    rows = {r["entityId"]: r for r in desk.read("ingest.coverage", {"by": "asset", "ids": [new, other]})}
+    assert (rows[new]["listedSince"], rows[new]["barsBeforeListing"]) == ("2026-03-10", 3)
+    assert (rows[other]["listedSince"], rows[other]["barsBeforeListing"]) == (None, 0)
+    assert desk.read("ingest.coverage")[0]["barsBeforeListing"] == 1
+    sql = "SELECT count(*) FROM mkt.bars b JOIN ({}) l ON l.entity_id = b.entity_id AND b.date < l.day"
+    listed = "SELECT entity_id, valid_from AS day FROM cat.entity_attrs WHERE attr = 'listed' AND src_seq IS NOT NULL "
+    assert desk.query(sql.format(listed + "AND known_basis = 'published'")) == [[3]]
+
+
+def test_companies_gone_before_their_bars_came_are_counted(desk):
+    """XCO leaves the files before anyone asked for its bars, although listings and bars of others were there."""
+    for day in map(str, weekdays(date(2025, 1, 17), 15)):  # from 2024-12-30 on
+        desk.put_listings(day, [B_ROW, *([("XCO", "Xco Widgets Inc")] if day < "2025-01-08" else [])])
+    desk.load()
+    for day in (date(2024, 12, 31), date(2025, 1, 17)):
+        bars = [(str(d), 10.0, 100) for d in weekdays(day, 290)]
+        desk.put_bars(evening(str(day)), ("BBB", desk.ids()["BBB"], chart("BBB", bars)))
+    desk.load()
+    desk.run()
+    (row,) = desk.read("ingest.coverage")
+    assert (row["delisted"], row["delistedWithoutBars"], row["barsSince"]) == (0, 1, "2024-12-31")
+    assert "1 of the companies delisted since has no price history" in row["note"]
+    years = desk.read("ingest.coverage", {"by": "year"})
+    assert [(r["year"], r["delistedWithoutBars"], r["survivorsOnly"]) for r in years] == [
+        (2023, 1, True), (2024, 1, True), (2025, 1, True),
+    ]  # fmt: skip
+    # Five file days are needed to know that it is gone.
+    assert desk.read("ingest.coverage", asOf="2025-01-13")[0]["delistedWithoutBars"] == 0
+    assert desk.read("ingest.coverage", {"by": "year"}, asOf="2025-01-13")[-1]["survivorsOnly"] is False
+
+
+def test_survivors_only_until_the_first_bars(desk):
+    """Listings alone do not help: whoever left before its bars came is not here."""
+    desk.put_listings("2025-12-30", LISTED, at="12:00")
+    days = [(str(d), 5.0, 1) for d in weekdays(date(2026, 2, 2), 30)]
+    desk.put_bars(evening("2026-02-02"), ("ZIM", A, chart("ZIM", days)))
+    desk.load()
+    desk.run()
+    assert [r["survivorsOnly"] for r in desk.read("ingest.coverage", {"by": "year"})] == [True, True]
+
+
+def test_an_action_in_doubt_shows_in_the_coverage(desk):
+    bars = [(str(d), 10.0, 1) for d in weekdays(date(2026, 3, 6), 5)]
+    for day, paid in (("2026-03-06", [("2026-03-04", 0.5)]), ("2026-03-09", [])):
+        desk.put_bars(evening(day), ("AAA", A, chart("AAA", bars, dividends=paid)))
+    desk.load()
+    desk.run()
+    doubt = lambda d: desk.read("ingest.coverage", {"by": "asset", "ids": [A]}, asOf=d)[0]["actionsInDoubt"]  # noqa: E731
+    assert [doubt("2026-03-06"), doubt("2026-03-09")] == [0, 1]
+    assert len(desk.read("actions.list", {"ids": [A]})) == 1
+
+
+def gcd_of_volumes(rows):
+    return math.gcd(*(r["volume"] for r in rows))
+
+
+@pytest.mark.parametrize("mask", [None, "w1"])
+def test_no_volume_tells_of_a_later_reverse_split(desk, mask):
+    """Two assets with the same trading, one of which has a 1:150 split months later. Volumes of the other are what
+    was traded, to the share; the source has the first one's only in units of 150."""
+    days = [str(d) for d in weekdays(date(2024, 3, 1), 120)]
+    raw = [(d, 3.0, 400 + 7_919 * i * i) for i, d in enumerate(days)]
+    late = [("2024-06-03", 450.0, 1000)]
+    desk.put_bars(
+        evening("2024-06-07"),
+        ("AAA", A, chart("AAA", raw + late, splits=[("2024-06-03", 1, 150)])),
+        ("BBB", B, chart("BBB", raw + late)),
+    )
+    desk.load()
+    desk.run()
+    split, plain = (desk.read("bars.series", {"ids": [i]}, asOf="2024-03-01", mask=mask) for i in (A, B))
+    assert gcd_of_volumes(split) == gcd_of_volumes(plain) == 100
+    for rows in (split, plain):
+        assert all(len(str(r["volume"]).rstrip("0")) <= 3 for r in rows)
+    off = [abs(x["volume"] - y["volume"]) for x, y in zip(split, plain, strict=True)]
+    assert all(d <= 0.011 * y["volume"] + 200 for d, y in zip(off, plain, strict=True))
+
+
+def test_masked_rows_are_not_in_the_order_of_the_real_ids(desk):
+    ids = [f"e_{c * 16}" for c in "abcdefgh"]
+    day = [("2026-03-02", 5.0, 1), ("2026-03-03", 5.0, 1)]
+    desk.put_bars(evening("2026-03-04"), *((f"{c}X", id, chart(f"{c}X", day)) for c, id in zip("ABCDEFGH", ids)))  # noqa: B905
+    for id in ids:
+        insert_attrs(desk.catalog.cursor(), [AttrFact(id, "sic", "1", D("2020-01-01"), None, evening("2020-01-01"),
+                     "published")], datetime(2026, 3, 1))  # fmt: skip
+    desk.load()
+    desk.run()
+    for name, more in (("bars.series", {}), ("entity.attrs", {})):
+        for mask in ("w1", "w2"):
+            rows = desk.read(name, {"ids": ids, **more}, asOf="2026-03-03", mask=mask)
+            shown = list(dict.fromkeys(r["entityId"] for r in rows))
+            assert len(shown) == 8 and shown == sorted(shown)
+        real = desk.read(name, {"ids": ids}, asOf="2026-03-03")
+        assert list(dict.fromkeys(r["entityId"] for r in real)) == ids
+    # Nor does what is cut off tell which ids come first.
+    (first, _) = desk.read("bars.series", {"ids": ids}, asOf="2026-03-03", mask="w1", limit=2)
+    assert first["entityId"] == min(mask_id("mask-key", "w1", id) for id in ids)
+
+
 def test_coverage_without_listings(apple):
     (row,) = apple.read("ingest.coverage")
     assert (row["assets"], row["unknown"], row["listedInFiles"], row["listingsSince"]) == (1, 1, 0, None)
@@ -515,7 +660,7 @@ def test_coverage_without_listings(apple):
 @pytest.mark.parametrize(("first_file", "survivors"), [("2026-01-02", [True, False]), ("2026-01-05", [True, True])])
 def test_survivors_only_until_the_first_listings(desk, first_file, survivors):
     desk.put_listings(first_file, LISTED, at="12:00")
-    desk.put_bars(evening("2026-01-05"), ("ZIM", A, chart("ZIM", [(str(d), 5.0, 1) for d in HISTORY[:4]])))
+    desk.put_bars(evening("2026-01-02"), ("ZIM", A, chart("ZIM", [(str(d), 5.0, 1) for d in HISTORY[:3]])))
     desk.load()
     desk.run()
     assert [r["survivorsOnly"] for r in desk.read("ingest.coverage", {"by": "year"})] == survivors
@@ -713,8 +858,78 @@ def test_query_refuses_mask_before_opening_anything(apple, monkeypatch):
     assert (e.value.code, e.value.permanent) == ("query_not_in_replay", True)
 
 
-@pytest.mark.parametrize("sql", ["SELECT * FROM mkt_file.bars", 'SELECT * FROM "MKT_FILE".main.bars'])
-def test_query_refuses_the_file_behind_the_views(apple, sql):
+REFUSED_SQL = [
+    "SELECT * FROM mkt_file.bars",
+    'SELECT * FROM "MKT_FILE".main.bars',
+    "SELECT max(date) FROM query_table('mkt' || '_file.bars')",
+    "SELECT * FROM query('SELECT max(date) FROM mkt' || '_file.bars')",
+    "SELECT * FROM pragma_storage_info('mkt' || '_file.bars')",
+    "SELECT (SELECT max(estimated_size) FROM duckdb_tables()) AS n",
+    "SELECT path FROM duckdb_databases()",
+    "SELECT * FROM duckdb_tables",
+    "SELECT * FROM information_schema.tables",
+    "SELECT * FROM pg_catalog.pg_tables",
+    "WITH duckdb_tables AS (SELECT 1) SELECT * FROM duckdb_tables",
+    "WITH d AS (FROM duckdb_databases()) SELECT * FROM d",
+    "SHOW ALL TABLES",
+    "SELECT * FROM runs",
+    "SELECT * FROM '/etc/passwd'",
+]
+
+
+@pytest.mark.parametrize("sql", REFUSED_SQL)
+def test_query_reads_only_the_runs_tables(apple, sql):
     with pytest.raises(ReadError) as e:
         apple.query(sql)
     assert (e.value.code, e.value.permanent) == ("query_refused", True)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT count(*) FROM mkt.bars",
+        "SELECT count(*) FROM memory.mkt.bars b JOIN run.main.run_info i ON true LEFT JOIN cat.aliases ON true",
+        "WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 4), "
+        "b AS (FROM mkt.bars) SELECT (SELECT max(i) FROM N) FROM b LIMIT 1",
+        "SELECT count(*) FROM (SUMMARIZE mkt.bars) WHERE column_name <= 'known_on' AND column_name <> 'high'",
+        "SELECT count(*) FROM range(4) t(i), LATERAL (SELECT unnest([i]))",
+        "SELECT count(*) FROM (PIVOT mkt.bars ON entity_id IN ('e_a') USING sum(close) GROUP BY date)",
+    ],
+)
+def test_query_allows_plain_sql_over_them(apple, sql):
+    assert apple.query(sql) == [[4]]
+
+
+def test_nothing_later_than_the_run_is_in_reach_of_a_query(desk):
+    """Neither rows nor statistics: also when two newer generations have replaced the run's own."""
+    late = [("2020-09-01", 134.18, 1), ("2020-09-02", 131.4, 2), ("2020-09-03", 120.0, 3)]
+    splits = {"splits": [("2020-08-31", 4, 1)], "dividends": [("2020-08-07", 0.82)]}
+    runs = []
+    for i in range(4):
+        desk.put_bars(evening(f"2020-09-0{i + 1}"), ("AAPL", A, chart("AAPL", APPLE_BARS + late[:i], **splits)))
+        desk.load()
+        runs.append(desk.run())
+    for i, run in enumerate(runs):
+        for sql in (
+            "SELECT max(date) FROM mkt.bars",
+            "SELECT stats(date).max FROM mkt.bars LIMIT 1",
+            "SELECT max FROM (SUMMARIZE mkt.bars) WHERE column_name = 'date'",
+        ):
+            assert desk.query(sql, run_id=run.run_id)[0][0][:10] == (["2020-08-31"] + [b[0] for b in late])[i], sql
+        assert (
+            desk.read("bars.series", {"ids": [A]}, runId=run.run_id)[-1]["date"]
+            == [*["2020-08-31"], *[b[0] for b in late]][i]
+        )
+    assert len(list((desk.market.directory / "cut").iterdir())) == 2
+    desk.loader.rebuild()
+    assert not (desk.market.directory / "cut").exists()
+    assert desk.query("SELECT max(date) FROM mkt.bars", run_id=runs[0].run_id) == [["2020-08-31"]]
+
+
+def test_a_query_cannot_fill_the_disk(apple):
+    with pytest.raises(ReadError, match="(?i)temp"):
+        apple.query(
+            "SELECT max(x) FROM (SELECT h - lag(h) OVER (ORDER BY h) AS x FROM "
+            "(SELECT hash(range)::HUGEINT AS h FROM range(120000000)))",
+            timeout_ms=30000,
+        )

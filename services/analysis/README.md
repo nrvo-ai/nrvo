@@ -20,7 +20,7 @@ Or with Docker from the repo root: `docker compose -f compose.market.yaml --env-
 | `ANALYSIS_SECRET`   | required | HMAC secret shared with the Worker (`ANALYSIS_SECRET` there too) |
 | `ANALYSIS_MASK_KEY` | required | key for masking replay-window reads                              |
 | `ANALYSIS_DATA_DIR` | `/data`  | catalog, run files and raw archive                               |
-| `PORT`              | `8791`   | listen port                                                      |
+| `PORT`              | `8791`   | listen port (with Docker: the port on the host)                  |
 | `RUN_RETENTION`     | `30`     | full runs kept per owner (desk) before pruning; at least 1       |
 | `INGEST_INTERVAL_S` | `1.0`    | seconds between two requests to one data source; at least 0.5    |
 
@@ -37,6 +37,8 @@ python -m analysis.ingest start --all                            # every listed 
 python -m analysis.ingest status <ingest id>
 ```
 
+Prices need the listings of the last session, so leave `listings` in when you name `--sources`.
+
 A symbol is tracked once an answer of the source for it was loaded, also while it waits for its first bars
 because another company had it before: every later ingest updates it. A run shows the data that was there when
 it started, so start a run after an ingest to see its data.
@@ -44,7 +46,8 @@ it started, so start a run after an ingest to see its data.
 **The whole market** (`--all`) is about 13,300 symbols at one request a second (`INGEST_INTERVAL_S`): some 4
 hours, about 0.8 GB more in `raw/` and 1.2 GB per generation in `market/`. Two generations stay and a third
 exists while one is written, so keep 5 GB free. These figures are estimates from a run of 8 symbols. After that
-each night takes about as long (one request per symbol), and nightly runs wait for it. It can be stopped and
+each night takes about as long (one request per symbol; every 28 days a symbol's answer covers a year instead of a
+month, to find what the source changed since), and nightly runs wait for it. It can be stopped and
 started again (it resumes), and if the source refuses, start it again later with a new key.
 
 | Source                         | Contract name | Adapter            | Known since                                   |
@@ -53,15 +56,27 @@ started again (it resumes), and if the source refuses, start it again later with
 | Yahoo chart endpoint           | `bars`        | `ingest/yahoo.py`  | the session's date; corrections: the download |
 | NY Fed GSCPI (`.xls`, revised) | `drivers`     | `ingest/gscpi.py`  | the download, one vintage per change          |
 
-**Survivorship.** Listings are collected from the first ingest on. Companies delisted before it have no
-price history here, so earlier years hold survivors only; `ingest.coverage` says so for every year.
+**Survivorship.** Listings are collected from the first ingest on. Companies delisted before it, or
+before their own bars were first downloaded, have no price history here, so earlier years hold survivors only;
+`ingest.coverage` says so for every year.
 
 ### The data folder
 
 `raw/` (every download, unchanged) and `catalog.duckdb` (ids, facts, runs) are what to back up. `market/` is
-built from `raw/`: delete it with the service stopped, start the service, and it is built again.
-`python -m analysis.ingest rebuild` (service stopped) also rebuilds the ingested facts in the catalog. The
-service upgrades an older catalog at start and leaves a copy in `backups/`.
+built from `raw/`: delete it with the service stopped, and the next ingest builds it again. The service upgrades an
+older catalog at start and leaves a copy in `backups/`.
+
+**Rebuild** also the ingested facts in the catalog, with the service stopped. It builds beside the old stores and
+replaces them only when it is complete, so it needs their size again in free space:
+
+```
+docker compose -f compose.market.yaml --env-file .env.market stop
+docker compose -f compose.market.yaml --env-file .env.market run --rm analysis /app/.venv/bin/python -m analysis.ingest rebuild
+docker compose -f compose.market.yaml --env-file .env.market up -d
+```
+
+**Restore** `raw/` and `catalog.duckdb` from the same backup, with the service stopped. An older `raw/` beside a newer
+catalog is refused. A newer `market/` may stay: the next ingest replaces it.
 
 ### Stooq cross-check
 
@@ -71,6 +86,9 @@ Stooq's files are for personal use and only checked against, never loaded:
 python -m analysis.ingest stooq-import /path/to/d_us_txt.zip   # copies it into raw/, unchanged
 python -m analysis.ingest stooq-check --symbols AAPL,WMT       # our fully adjusted closes against Stooq's
 ```
+
+Both are safe while the service runs. In Docker the path is one inside the container, so copy the file there first:
+`docker cp d_us_txt.zip market-analysis-1:/tmp/`, then import `/tmp/d_us_txt.zip` and delete it.
 
 For a symbol that looks wrong it names the days without volume and the dividends and splits at which the two part.
 Three known differences, none of them an error of ours (December 2026): Stooq lacks ZIM's dividend of December 2024;

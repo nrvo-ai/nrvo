@@ -111,9 +111,15 @@ def test_entities_do_not_mix(con):
     assert daily(con, "full", "2024-01-03", entity="other") == [3.5, 8.0]
 
 
-def rollup(con, interval, as_of, latest, adjust="split"):
-    sql = rollup_sql(f"({daily_sql('bars', 'actions', adjust, D(as_of))})", interval, D(as_of), latest and D(latest))
-    rows = con.execute(f"SELECT * EXCLUDE entity_id FROM ({sql}) ORDER BY date").fetchall()
+def rollup(con, interval, as_of, latest, adjust="split", entity="e"):
+    """``latest``: the last session of the store, where the bars say nothing later."""
+    sessions = (
+        f"(SELECT date FROM bars UNION ALL SELECT DATE '{latest}')" if latest else "(SELECT date FROM bars LIMIT 0)"
+    )
+    sql = rollup_sql(f"({daily_sql('bars', 'actions', adjust, D(as_of))})", interval, D(as_of), sessions)
+    rows = con.execute(
+        f"SELECT * EXCLUDE (entity_id, first) FROM ({sql}) WHERE entity_id = ? ORDER BY date", [entity]
+    ).fetchall()
     return [(str(r[0]), *r[1:6], str(r[6]), *r[7:]) for r in rows]
 
 
@@ -137,23 +143,43 @@ def test_complete_needs_the_last_weekday_behind_as_of_and_the_store(easter):
         return [r[-1] for r in rollup(easter, interval, as_of, latest)]
 
     assert complete("2024-03-28", "2024-04-02") == [False]
-    assert complete("2024-03-29", "2024-04-02") == [True]
     assert complete("2024-03-29", "2024-03-28") == [False]  # the store cannot tell a holiday from a missing bar yet
     assert complete("2024-04-02", None) == [False, False]
+    bars(easter, ("2024-04-05", 7.0, 1))
     assert complete("2024-04-30", "2024-04-05") == [True, True]
 
 
 def test_months(easter):
     march = ("2024-03-01", 5.0, 7.5, 3.5, 6.0, 20, "2024-03-28", 4)
-    april = ("2024-04-01", 6.0, 8.0, 5.5, 7.0, 16, "2024-04-02", 2)
+    april = ("2024-04-01", 6.0, 8.0, 5.5, 7.0, 16, "2024-04-30", 3)
+    bars(easter, ("2024-04-30", 7.0, 0))
     # March 2024 ends on a Sunday: its last weekday is Friday the 29th.
-    assert rollup(easter, "1mo", "2024-04-29", "2024-04-29") == [(*march, True), (*april, False)]
+    assert [r[-1] for r in rollup(easter, "1mo", "2024-04-29", "2024-04-29")] == [True, False]
     assert rollup(easter, "1mo", "2024-04-30", "2024-04-30") == [(*march, True), (*april, True)]
     assert rollup(easter, "1mo", "2024-03-28", "2024-03-28")[0][-1] is False
+
+
+def test_a_period_that_the_assets_own_bars_stop_in_is_not_complete(con):
+    """Others traded on to the Friday. Once it has a later bar too, the gap is one, and nothing is still to come."""
+    bars(con, ("2024-03-04", 10.0, 1), ("2024-03-05", 11.0, 2))
+    bars(con, ("2024-03-04", 5.0, 1), ("2024-03-08", 5.0, 1), ("2024-03-11", 5.0, 1), entity="other")
+    assert [r[-1] for r in rollup(con, "1w", "2024-03-11", "2024-03-11")] == [False]
+    assert [r[-1] for r in rollup(con, "1w", "2024-03-11", "2024-03-11", entity="other")] == [True, False]
+    bars(con, ("2024-03-11", 11.0, 2))
+    assert [r[-1] for r in rollup(con, "1w", "2024-03-11", "2024-03-11")] == [True, False]
+
+
+def test_a_missing_value_is_missing_from_its_period(con):
+    bars(con, ("2024-03-04", 10.0, 1), ("2024-03-05", 11.0, 2), ("2024-03-12", 11.0, 2), ("2024-03-13", 12.0, 3))
+    con.execute("UPDATE bars SET open = NULL, volume = NULL WHERE date = '2024-03-04'")
+    con.execute("UPDATE bars SET open = NULL, high = NULL WHERE date = '2024-03-13'")
+    first, second = (r[1:6] for r in rollup(con, "1w", "2024-03-15", "2024-03-15"))
+    assert first == (None, 12.0, 9.0, 11.0, None)
+    assert second == (11.0, None, 10.0, 12.0, 5)
 
 
 def test_bad_arguments():
     with pytest.raises(ValueError):
         daily_sql("bars", "actions", "dividends", D("2024-01-01"))
     with pytest.raises(ValueError):
-        rollup_sql("bars", "1d", D("2024-01-01"), None)
+        rollup_sql("bars", "1d", D("2024-01-01"), "bars")

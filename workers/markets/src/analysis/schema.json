@@ -305,6 +305,10 @@
           "type": "DATE"
         },
         {
+          "name": "known_on",
+          "type": "DATE"
+        },
+        {
           "name": "src_seq",
           "type": "BIGINT"
         }

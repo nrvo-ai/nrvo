@@ -74,6 +74,9 @@ class ReadCtx:
     market_seq: int | None = None
     # How many rows the caller takes. A read may stop at one more, which tells that there are more.
     limit: int = 2000
+    # An entity id as the caller gets it. Order ids by this: in the order of the real ones, the masked ids of two
+    # windows could be matched up.
+    shown: Callable[[str], str] = str
     # Rows of a query on the live catalog; None unless the read is registered as ``live``.
     live: Callable[[str, list], list[tuple]] | None = None
 
@@ -267,10 +270,10 @@ def attach_market(con: duckdb.DuckDBPyConnection, market: MarketStore, seq: int 
     """The views ``mkt.*`` over the current generation, cut at ``seq``; empty ones when the run has no market data.
 
     Any generation from ``seq`` on gives the same rows. An older one, or none, means the store is being rebuilt.
+    ``exact``: over a file without anything later, for SQL that is not ours.
     """
     if seq is None:
         attach_empty(con)
-    ``exact``: over a file without anything later, for SQL that is not ours.
         create_views(con, None)
         return
     for _ in range(ATTACH_TRIES):
@@ -281,12 +284,12 @@ def attach_market(con: duckdb.DuckDBPyConnection, market: MarketStore, seq: int 
             )
         path = current.path
         try:
-            con.execute(f"ATTACH '{quoted}' AS {ATTACHED} (READ_ONLY)")
-        except duckdb.IOException:
-            if not path.exists():
             if exact and (path := market.exact(seq)) is None:
                 continue
             quoted = str(path).replace("'", "''")
+            con.execute(f"ATTACH '{quoted}' AS {ATTACHED} (READ_ONLY)")
+        except duckdb.IOException:
+            if not path.exists():
                 continue  # newer generations have replaced it since we looked
             log.exception("attaching %s failed", path)
             break
@@ -333,6 +336,8 @@ def execute_read(settings: Settings, runs: RunManager, catalog: Catalog, req: Re
                 permanent=False,
             )
         ctx = ReadCtx(con=con, as_of=as_of, run=run, mask=req.mask, market_seq=market_seq, limit=req.limit)
+        if req.mask:
+            ctx.shown = lambda id: mask_id(settings.mask_key, req.mask, id)
         if read.live:
             ctx.live = lambda sql, params: catalog.cursor().execute(sql, params).fetchall()
         try:
@@ -342,11 +347,9 @@ def execute_read(settings: Settings, runs: RunManager, catalog: Catalog, req: Re
             where = ".".join(["params", *(str(p) for p in first["loc"])])
             raise ReadError("invalid_request", f"{where}: {first['msg']}") from None
     if req.mask:
-        key = settings.mask_key
-        rows = [
-            {k: mask_id(key, req.mask, v) if k in read.entity_columns and v is not None else v for k, v in r.items()}
-            for r in rows
-        ]
+        masked = read.entity_columns
+        rows = [{k: ctx.shown(v) if k in masked and v is not None else v for k, v in r.items()} for r in rows]
+        rows.sort(key=lambda r: [r[c] or "" for c in masked if c in r])
     kept, truncated = cap([json_safe(r) for r in rows], req.limit)
     if req.mask and _REAL_ID.search(json.dumps(kept)):
         log.error("read %s: a real entity id reached a masked result; refused", req.name)
