@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 
 // OAuth smoke check (README, "Smoke checks"): can an MCP client that signs in with OAuth connect
-// to a deployed Factory? It walks the flow a client such as a claude.ai connector takes, with the
+// to a deployed Factory (or any app on @nrvo/host, such as Study on Workers)? It walks the flow a client such as a claude.ai connector takes, with the
 // person's part (the consent page's Approve) done through the same consent API the page calls:
 //
 //   node workers/factory/scripts/smoke-oauth.mjs --url http://factory.<account-id>.localhost:8787
+//   node workers/factory/scripts/smoke-oauth.mjs --url http://study.<account-id>.localhost:8787 \
+//     --expect-tool spaces_list
 //
 // register a client → authorize (signed in) → the consent page is served → the request reads back
-// → approve → exchange the code (PKCE) → MCP initialize and tools/list with the access token.
+// → approve → exchange the code (PKCE) → MCP initialize and tools/list with the access token, which
+// must list --expect-tool (default cards_list, Factory's) and no web-only tokens_list.
 // Needs the dev sign-in (DEV_LOGIN=1): it signs in as smoke-oauth@example.com. Each run registers
 // one client and leaves its grant; no token is printed. Exits 0 when every step passes, else 1.
 
@@ -19,9 +22,10 @@ const arg = (name) => {
 };
 const url = arg('url')?.replace(/\/+$/, '');
 if (!url) {
-  console.error('usage: smoke-oauth.mjs --url <factory origin>');
+  console.error('usage: smoke-oauth.mjs --url <app origin> [--expect-tool <tool name>]');
   process.exit(2);
 }
+const expectTool = arg('expect-tool') ?? 'cards_list';
 
 let step = 0;
 function pass(what) {
@@ -145,6 +149,6 @@ const init = await mcp('initialize', {
 });
 if (init.status !== 200 || !init.json?.result) fail(`MCP initialize answered ${init.status}`);
 const names = ((await mcp('tools/list')).json?.result?.tools ?? []).map((t) => t.name);
-if (!names.includes('cards_list') || names.includes('tokens_list'))
+if (!names.includes(expectTool) || names.includes('tokens_list'))
   fail(`tools/list: ${names.join(', ') || 'none'}`);
 pass(`MCP tools/list as the user (${names.length} tools, no web-only ones)`);

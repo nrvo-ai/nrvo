@@ -10,6 +10,7 @@
       "!**/dist",
       "!**/node_modules",
       "!**/drizzle",
+      "!**/__snapshots__",
       "!**/.claude",
       "!apps/stt",
       "!**/evals/results"
@@ -440,7 +441,8 @@
                 "paths": {
                   "@nrvo/study-server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
                   "@nrvo/study-web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
-                  "@nrvo/factory": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module)."
+                  "@nrvo/factory": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
+                  "@nrvo/study-worker": "Workers never import each other; move shared code into a package."
                 },
                 "patterns": [
                   {
@@ -470,7 +472,8 @@
                   "@autologger/contract": "Study is its own variant: @autologger/contract is AutoLogger's aggregate contract. Import the module's /contract subpath.",
                   "@autologger/server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
                   "@autologger/web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
-                  "@nrvo/factory": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module)."
+                  "@nrvo/factory": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
+                  "@nrvo/study-worker": "Workers never import each other; move shared code into a package."
                 },
                 "patterns": [
                   {
@@ -503,7 +506,8 @@
                   "@nrvo/study-server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
                   "@nrvo/study-web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
                   "@nrvo/kernel-pg": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
-                  "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host."
+                  "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
+                  "@nrvo/study-worker": "Workers never import each other; move shared code into a package."
                 },
                 "patterns": [
                   {
@@ -512,6 +516,44 @@
                   },
                   {
                     "group": ["**/workers/**"],
+                    "message": "Workers never import each other; move shared code into a package."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["workers/study/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@autologger/contract": "Study is its own variant: @autologger/contract is AutoLogger's aggregate contract.",
+                  "@autologger/server": "Variants never import each other; move shared code into a package (packages/host-node, the kernel or a module).",
+                  "@autologger/web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
+                  "@nrvo/study-web": "Variants never import each other; shared browser code lives in @nrvo/ui.",
+                  "@nrvo/kernel-pg": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
+                  "@nrvo/host-node": "The Postgres platform is frozen for AutoLogger and Study: Workers use @nrvo/kernel and @nrvo/host.",
+                  "@nrvo/study-server": "Only @nrvo/study-server/contract (pure zod, the op inputs until plan 2b moves it here): never the Postgres server.",
+                  "@nrvo/factory": "Workers never import each other; move shared code into a package."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "**/apps/autologger/**",
+                      "**/apps/study/server/**",
+                      "**/apps/study/web/**"
+                    ],
+                    "message": "Variants never import each other; move shared code into a package."
+                  },
+                  {
+                    "group": ["**/workers/factory/**"],
                     "message": "Workers never import each other; move shared code into a package."
                   }
                 ]

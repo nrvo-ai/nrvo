@@ -21,11 +21,14 @@ src/account.ts   AccountObjectBase: identity, sessions, tokens, OAuth, teams and
 src/scoped.ts    ScopedObjectBase: one object per scope, named `kind:id`; runOp (as a person, with
                  the role the router read) and runSystemOp (internal ops, as systemActor)
 src/auth.ts, tokens.ts, oauth.ts, oauth-core.ts   sign-in, token hashing, OAuth endpoints, pure helpers
+src/tokenOps.ts  registerTokenOps: tokens.list/create/revoke (web-only), with the app's descriptions
 src/mcp.ts, mcpConfig.ts, coerce.ts, rpc.ts       MCP tools per op, configureMcp, RPC route
 src/config.ts    HostConfig (public URL, sign-in options, naming); assertHostConfig
 src/origin.ts    crossOriginProblem: the same-origin rule for cookie-authenticated writes
 src/github.ts    appJwt: the GitHub App JWT for apps that act as a GitHub App
 src/schema.ts    the host's identity tables (Drizzle; apps' account sets generate them)
+src/outbox.ts    enqueue / drainOutbox: messages a scoped object owes another, sent after commit;
+                 outboxSchema.ts is its table (in every scoped object's set that enqueues)
 src/migrate.ts   migrateWithBaseline: an object's set, marking the baseline on DDL-made objects
 src/testing.ts   (@nrvo/host/testing) the legacy DDL and schemaSnapshot, for upgrade tests only
 test/            vitest in the Workers pool (@cloudflare/vitest-pool-workers), real objects
@@ -62,6 +65,14 @@ test/            vitest in the Workers pool (@cloudflare/vitest-pool-workers), r
   test sets (`npm run db:generate -w @nrvo/host`); never edit a generated migration.
   `migrateWithBaseline` is only for apps whose objects predate this (Factory): it marks the set's
   baseline on objects the old DDL made.
+- **Cross-object writes after commit go through the outbox:** `enqueue(ctx.db, { kind, payload })`
+  in the op; the object overrides `deliver(kind, payload)` (idempotent: an RPC to the receiver).
+  The base delivers after each op and from `alarm()`, oldest first, retrying with backoff
+  (2^attempts s, at most 10 min); a message is never dropped and its payload is never logged.
+  An op that leaves messages also arms the alarm in its own commit (30 s), so a crash before
+  delivery cannot strand them. An object with an outbox gives the base its only alarm: a subclass
+  that needs one of its own must merge its deadline with the outbox's and call `super.alarm()`.
+  `afterCommit(task, { required: true })` is for follow-up work whose failure the caller must see.
 - **Long-polls** cannot carry an `AbortSignal` across RPC: they end at their own deadline.
 - Erasable TypeScript only; relative imports end in `.ts`.
 

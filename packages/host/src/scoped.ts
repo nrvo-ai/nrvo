@@ -22,7 +22,11 @@ import {
   type TeamRole,
 } from '@nrvo/kernel';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
+import { drainOutbox } from './outbox.ts';
 import { type OpOutcome, objectName, outcome, type ScopedRpc } from './router.ts';
+
+/** How long after a commit the alarm delivers outbox messages the object did not get to send. */
+const OUTBOX_GUARD_MS = 30_000;
 
 /** The storage key holding the object's ref. */
 export const SELF_KEY = 'nrvo:self';
@@ -33,6 +37,11 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
   readonly bus = new Bus();
   readonly queue = createOpQueue();
   #self: ObjectRef | null = null;
+  /** Whether this object's set has the outbox table (outboxSchema.ts). */
+  #hasOutbox = false;
+  /** The delivery run in progress, and whether another must follow it. */
+  #delivering: Promise<void> | null = null;
+  #again = false;
 
   constructor(ctx: DurableObjectState, env: E) {
     super(ctx, env);
@@ -41,6 +50,10 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
       // After construction, so a subclass's migrate() can use its own fields.
       await Promise.resolve();
       await this.migrate();
+      this.#hasOutbox =
+        ctx.storage.sql
+          .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbox'")
+          .toArray().length > 0;
       this.#self = (await ctx.storage.get<ObjectRef>(SELF_KEY)) ?? null;
     });
   }
@@ -53,6 +66,65 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
    * object; a throw fails the object's start.
    */
   abstract migrate(): void | Promise<void>;
+
+  /**
+   * Send one outbox message (`enqueue`, outbox.ts) to the object it is for, e.g. an RPC to the
+   * app's account object. Must be idempotent: a message can arrive again after a delivery whose
+   * answer was lost. A throw is retried later. The default refuses: an app that enqueues
+   * overrides it.
+   */
+  protected deliver(kind: string, _payload: unknown): Promise<void> {
+    return Promise.reject(new Error(`no delivery for outbox message ${kind}`));
+  }
+
+  /**
+   * The storage an op runs in: its transaction also arms the alarm when the op leaves messages in
+   * the outbox, in the same commit. Should the object die before delivering them, the alarm still
+   * does. (The kernel uses only `transaction`.)
+   */
+  readonly #opStorage = {
+    transaction: <T>(fn: (txn: DurableObjectTransaction) => Promise<T>): Promise<T> =>
+      this.ctx.storage.transaction(async (txn) => {
+        const out = await fn(txn);
+        if (this.#hasOutbox && (await this.ctx.storage.getAlarm()) === null) {
+          const waiting = this.ctx.storage.sql.exec('SELECT 1 FROM outbox LIMIT 1').toArray();
+          if (waiting.length) await this.ctx.storage.setAlarm(Date.now() + OUTBOX_GUARD_MS);
+        }
+        return out;
+      }),
+  } as unknown as DurableObjectStorage;
+
+  /** Retries the outbox's failed deliveries when their backoff ends. */
+  override async alarm(): Promise<void> {
+    await this.#flushOutbox();
+  }
+
+  /** Deliver due outbox messages (one run at a time); set the alarm for what is left. */
+  #flushOutbox(): Promise<void> {
+    if (!this.#hasOutbox) return Promise.resolve();
+    if (this.#delivering) {
+      this.#again = true;
+      return this.#delivering;
+    }
+    this.#delivering = (async () => {
+      do {
+        this.#again = false;
+        const next = await drainOutbox(this.db, (kind, payload) => this.deliver(kind, payload));
+        if (next !== null) await this.ctx.storage.setAlarm(next);
+        else await this.ctx.storage.deleteAlarm();
+      } while (this.#again);
+    })().finally(() => {
+      this.#delivering = null;
+    });
+    return this.#delivering;
+  }
+
+  /** Run an op, then (committed) deliver what it put in the outbox; delivery never fails it. */
+  async #afterOp<T>(run: () => Promise<T>): Promise<T> {
+    const out = await run();
+    await this.#flushOutbox().catch((e) => console.error('outbox:', (e as Error).message));
+    return out;
+  }
 
   /** This object's ref, once a call has named it (null before the first call). */
   get self(): ObjectRef | null {
@@ -71,8 +143,8 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
     return outcome(async () => {
       await this.#claim(self);
       const { db, bus, queue } = this;
-      const env = { db, storage: this.ctx.storage, bus, queue, self, role };
-      return executeOp(env, name as OpName, input, actor, surface);
+      const env = { db, storage: this.#opStorage, bus, queue, self, role };
+      return this.#afterOp(() => executeOp(env, name as OpName, input, actor, surface));
     });
   }
 
@@ -90,8 +162,10 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
     return outcome(async () => {
       await this.#claim(self);
       const { db, bus, queue } = this;
-      const env = { db, storage: this.ctx.storage, bus, queue, self, role: null };
-      return executeOp(env, name as OpName, input, systemActor(clientName), 'internal');
+      const env = { db, storage: this.#opStorage, bus, queue, self, role: null };
+      return this.#afterOp(() =>
+        executeOp(env, name as OpName, input, systemActor(clientName), 'internal'),
+      );
     });
   }
 

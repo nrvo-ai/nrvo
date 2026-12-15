@@ -163,9 +163,12 @@ export interface Ctx {
   publish(topic: Topic, message: BusMessage): void;
   /**
    * Queue slow external work (e.g. deleting stored files) to run after the transaction commits.
-   * Skipped when the op fails; best effort: errors are logged, never thrown to the caller.
+   * Skipped when the op fails; best effort: errors are logged, never thrown to the caller. With
+   * `required`, the call answers the task's error instead of the op's result (after every task
+   * ran; the committed writes stay): for follow-up work the caller must know failed, such as
+   * creating the object a new index row names. The caller may retry; the task must be idempotent.
    */
-  afterCommit(task: () => Promise<void>): void;
+  afterCommit(task: () => Promise<void>, opts?: { required?: boolean }): void;
 }
 
 export interface OpDef<N extends OpName, P = undefined> {
@@ -449,7 +452,7 @@ async function runInTransaction<N extends OpName>(
 ): Promise<OpResult<N, OpParsed<N>>> {
   const name = op.name;
   const outbox: [Topic, BusMessage][] = [];
-  const tasks: (() => Promise<void>)[] = [];
+  const tasks: { task: () => Promise<void>; required: boolean }[] = [];
   // In a scoped object, change and group ids name it, so an op on a change id (undo) is routed
   // home like any entity id; the account object (self null) keeps plain ids.
   const idOf = (prefix: string) => (env.self ? newScopedId(prefix, env.self) : newId(prefix));
@@ -462,7 +465,7 @@ async function runInTransaction<N extends OpName>(
     role: env.role ?? null,
     groupId,
     publish: (topic, message) => outbox.push([topic, message]),
-    afterCommit: (task) => tasks.push(task),
+    afterCommit: (task, opts) => tasks.push({ task, required: opts?.required === true }),
     async record(c) {
       const [id] = await ctx.recordMany([c]);
       return id!;
@@ -511,12 +514,15 @@ async function runInTransaction<N extends OpName>(
     sent.add(key);
     env.bus.publish(topic, message);
   }
-  for (const task of tasks) {
+  let failed: { error: unknown } | null = null;
+  for (const { task, required } of tasks) {
     try {
       await task();
     } catch (e) {
       console.warn(`${name}: after-commit task failed: ${(e as Error).message}`);
+      if (required && !failed) failed = { error: e };
     }
   }
+  if (failed) throw failed.error;
   return result;
 }

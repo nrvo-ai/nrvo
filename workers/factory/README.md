@@ -182,7 +182,8 @@ After a deploy, check each of these (`$URL` as above, `$J` a cookie jar):
     node workers/factory/scripts/smoke-oauth.mjs --url $URL
     ```
 
-    Seven lines say PASS (exit 0). Then open the consent page once in a browser (connect any MCP
+    Seven lines say PASS (exit 0); the last checks that the tools include `cards_list` (another
+    app's tool with `--expect-tool <name>`: Study's smoke check runs it that way). Then open the consent page once in a browser (connect any MCP
     client that signs in, such as a claude.ai connector) and check it shows Factory's text.
 
 ## Register a GitHub App

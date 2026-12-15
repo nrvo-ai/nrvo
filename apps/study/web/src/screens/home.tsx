@@ -25,6 +25,7 @@ import {
   useLinkedPages,
   useLint,
   useOp,
+  usePorted,
   useProposedCount,
   useWikiPages,
 } from '../api.ts';
@@ -36,6 +37,10 @@ import { plainSummary } from './wikiList.tsx';
 type ListPage = OpOutput<'wiki.list'>['pages'][number];
 
 export function SpaceHome({ space }: { space: Space }) {
+  // The numbers and the to-do list read the wiki and the documents: left out where this server
+  // does not run them yet.
+  const has = usePorted();
+  const full = has('wiki') && has('documents');
   return (
     <div className="flex flex-col gap-2">
       <ScreenHeader
@@ -47,10 +52,10 @@ export function SpaceHome({ space }: { space: Space }) {
         }
         description={space.description || undefined}
       />
-      <Stats space={space} />
+      {full && <Stats space={space} />}
       <div className="mt-6 grid gap-x-10 gap-y-8 @5xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-w-0 flex-col gap-10">
-          <NeedsYou space={space} />
+          {full && <NeedsYou space={space} />}
           <TopicHubs space={space} />
         </div>
         <RecentActivity space={space} />
@@ -288,7 +293,8 @@ function NeedsYou({ space }: { space: Space }) {
 
 function TopicHubs({ space }: { space: Space }) {
   const headingId = useId();
-  const pages = useWikiPages(space.id);
+  const wiki = usePorted()('wiki');
+  const pages = useWikiPages(space.id, wiki);
   const list = pages.data ?? [];
   const byTitle = new Map(list.map((p) => [p.title.toLowerCase(), p]));
   const hub = list.find((p) => p.kind === 'hub');
@@ -312,7 +318,7 @@ function TopicHubs({ space }: { space: Space }) {
       </div>
       {pages.error ? (
         <LoadError what="the wiki’s pages" query={pages} />
-      ) : !pages.data ? (
+      ) : wiki && !pages.data ? (
         <Loading />
       ) : space.topicMap.length === 0 ? (
         <p className="m-0 text-sm text-si-muted">
@@ -394,7 +400,7 @@ const singular = (k: StudyKind) => KIND_PLURAL[k].replace(/s$/, '');
 function RecentActivity({ space }: { space: Space }) {
   const headingId = useId();
   const changes = useOp(qk.changes(space.id), 'changes.list', { spaceId: space.id, limit: 200 });
-  const pages = useWikiPages(space.id);
+  const pages = useWikiPages(space.id, usePorted()('wiki'));
   const titles = new Map((pages.data ?? []).map((p) => [p.id, p.title]));
   const groups = changes.data ? summariseActivity(changes.data).slice(0, 8) : [];
   let lastDay = '';
