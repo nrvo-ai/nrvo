@@ -66,6 +66,10 @@ def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+def _draw_id() -> str:
+    return "e_" + "".join(secrets.choice(_ALPHABET) for _ in range(16))
+
+
 def _day(d: date | str) -> date:
     return d if isinstance(d, date) else date.fromisoformat(d)
 
@@ -92,23 +96,30 @@ class Catalog:
 
     def _fresh_id(self) -> str:
         while True:
-            candidate = "e_" + "".join(secrets.choice(_ALPHABET) for _ in range(16))
+            candidate = _draw_id()
             if not self._con.execute("SELECT 1 FROM entities WHERE id = ?", [candidate]).fetchone():
                 return candidate
 
     def add_entity(self, kind: str, attrs: list[dict]) -> str:
         """Create an entity with dated attrs ``{attr, value, valid_from, valid_to?}``; returns its id."""
+        if kind not in KINDS:
+            raise ValueError(f"unknown entity kind {kind!r}; expected one of {KINDS}")
+        for a in attrs:
+            if a["attr"] not in ATTRS:
+                raise ValueError(f"unknown attr {a['attr']!r}; expected one of {ATTRS}")
         known_at = _now()
         with self._lock:
             self._con.begin()
             try:
                 while True:
-                    eid = self._fresh_id()
-                    try:
-                        self._con.execute("INSERT INTO entities VALUES (?, ?, ?)", [eid, kind, known_at])
+                    eid = _draw_id()
+                    # ON CONFLICT keeps the transaction alive on a primary-key collision; draw again.
+                    inserted = self._con.execute(
+                        "INSERT INTO entities VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
+                        [eid, kind, known_at],
+                    ).fetchone()
+                    if inserted:
                         break
-                    except duckdb.ConstraintException:
-                        continue  # lost a race on the primary key: draw again
                 for a in attrs:
                     to = a.get("valid_to")
                     self._con.execute(

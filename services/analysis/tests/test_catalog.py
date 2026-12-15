@@ -93,3 +93,25 @@ def test_schema_idempotent_and_persistent(tmp_path):
 def test_fixture_shape():
     data = json.loads(FIXTURE.read_text())
     assert {"asset", "company", "driver"} <= {d["kind"] for d in data}
+
+
+def test_add_entity_rejects_unknown_kind(cat):
+    before = cat.cursor().execute("SELECT count(*) FROM entities").fetchone()[0]
+    with pytest.raises(ValueError):
+        cat.add_entity("bogus", [])
+    with pytest.raises(ValueError):
+        cat.add_entity("asset", [{"attr": "bogus", "value": "x", "valid_from": "2020-01-01"}])
+    assert cat.cursor().execute("SELECT count(*) FROM entities").fetchone()[0] == before
+    assert cat.add_entity("asset", [])  # the connection is still usable
+
+
+def test_add_entity_retries_on_id_collision(cat, monkeypatch):
+    from analysis.store import catalog as mod
+
+    existing = cat.add_entity("asset", [])
+    draws = iter([existing, "e_" + "a" * 16])
+    monkeypatch.setattr(mod, "_draw_id", lambda: next(draws))
+    # the first draw collides with an existing id at the INSERT
+    new = cat.add_entity("asset", [{"attr": "ticker", "value": "QQ", "valid_from": "2020-01-01"}])
+    assert new == "e_" + "a" * 16
+    assert cat.attrs_as_of(new, date(2021, 1, 1)) == {"ticker": "QQ"}
