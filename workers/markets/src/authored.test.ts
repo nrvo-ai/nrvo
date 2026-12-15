@@ -4,7 +4,7 @@
 import { changes } from '@nrvo/kernel';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnalysisServiceError, setAnalysisServiceForTests } from './analysis/client.ts';
-import { exposures, notes } from './schema/desk.ts';
+import { exposures, labels, memberships, notes } from './schema/desk.ts';
 import {
   call,
   codeOf,
@@ -19,6 +19,7 @@ import {
 const ZIM = FIXTURE_IDS.ZIM!;
 const WMT = FIXTURE_IDS.WMT!;
 const PPI = FIXTURE_IDS['Freight PPI']!;
+const META = FIXTURE_IDS.FB!;
 
 const exposure = (deskId: string, over: Record<string, unknown> = {}) => ({
   deskId,
@@ -156,6 +157,410 @@ describe('exposures', () => {
     expect(await codeOf(call(me, 'changes.revertGroup', { groupId: deleted.groupId }))).toBe(
       'conflict',
     );
+  });
+});
+
+const label = (
+  deskId: string,
+  name: string,
+  level: number,
+  over: Record<string, unknown> = {},
+) => ({
+  deskId,
+  name,
+  description: '',
+  level,
+  specialist: 'shipping',
+  evidence: [],
+  ...over,
+});
+
+const members = (deskId: string) => inDesk(deskId, (db) => db.select().from(memberships));
+const changeCount = (deskId: string) =>
+  inDesk(deskId, (db) => db.select().from(changes)).then((r) => r.length);
+
+describe('labels', () => {
+  it('labels.upsert creates, updates and labels.delete removes, each undoable', async () => {
+    const me = await signUp('lia@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const made = await call(me, 'labels.upsert', label(deskId, 'Shipping exposed', 1), 'mcp');
+    expect(made).toMatchObject({ deskId, name: 'Shipping exposed', level: 1, weighting: 'equal' });
+    await call(
+      me,
+      'labels.upsert',
+      label(deskId, 'Shipping exposed', 1, { id: made.id, description: 'Carriers' }),
+      'mcp',
+    );
+    await call(me, 'labels.delete', { deskId, id: made.id }, 'mcp');
+    const [del, upd, add] = await call(me, 'changes.list', { deskId }, 'mcp');
+    expect([del.summary, upd.summary, add.summary]).toEqual([
+      'Deleted label Shipping exposed (level 1)',
+      'Updated label Shipping exposed (level 1)',
+      'Label Shipping exposed (level 1)',
+    ]);
+    expect(add.entity).toBe('label');
+    await call(me, 'changes.revert', { changeId: del.id }, 'mcp');
+    const [row] = await inDesk(deskId, (db) => db.select().from(labels));
+    expect(row).toMatchObject({ id: made.id, description: 'Carriers' });
+  });
+
+  it('labels.upsert refuses a level that breaks an existing membership', async () => {
+    const me = await signUp('lou@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const parent = await call(me, 'labels.upsert', label(deskId, 'Transport', 2), 'mcp');
+    const child = await call(me, 'labels.upsert', label(deskId, 'Shipping', 1), 'mcp');
+    const m = await call(
+      me,
+      'labels.addMember',
+      { deskId, labelId: parent.id, memberKind: 'label', memberId: child.id },
+      'mcp',
+    );
+    const before = await changeCount(deskId);
+    for (const [id, name, level, who] of [
+      [parent.id, 'Transport', 1, 'Shipping'],
+      [child.id, 'Shipping', 2, 'Transport'],
+    ] as const) {
+      const e = await errorOf(call(me, 'labels.upsert', label(deskId, name, level, { id }), 'mcp'));
+      expect(e.code).toBe('bad_request');
+      expect(e.message).toContain(`membership ${m.id}`);
+      expect(e.message).toContain(who);
+    }
+    expect(await changeCount(deskId)).toBe(before);
+    const rows = await inDesk(deskId, (db) => db.select().from(labels));
+    expect(rows.map((r) => r.level).sort()).toEqual([1, 2]);
+    // A level that keeps the rule is fine.
+    await call(me, 'labels.upsert', label(deskId, 'Shipping', 0, { id: child.id }), 'mcp');
+  });
+
+  it('labels.addMember refuses a cycle', async () => {
+    const me = await signUp('max@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const [a, b, c] = [
+      await call(me, 'labels.upsert', label(deskId, 'A', 3), 'mcp'),
+      await call(me, 'labels.upsert', label(deskId, 'B', 2), 'mcp'),
+      await call(me, 'labels.upsert', label(deskId, 'C', 1), 'mcp'),
+    ];
+    const add = (labelId: string, memberId: string) =>
+      call(me, 'labels.addMember', { deskId, labelId, memberKind: 'label', memberId }, 'mcp');
+    await add(a.id, b.id);
+    await add(b.id, c.id);
+    const before = await changeCount(deskId);
+    // B ⊃ A directly, and C ⊃ A through the chain A ⊃ B ⊃ C.
+    for (const [parent, child] of [
+      [b, a],
+      [c, a],
+    ] as const) {
+      const e = await errorOf(add(parent.id, child.id));
+      expect(e.code).toBe('bad_request');
+      expect(e.message).toBe(
+        `Adding ${child.name} to ${parent.name} would make a cycle: ${parent.name} is already inside ${child.name}.`,
+      );
+    }
+    expect(await members(deskId)).toHaveLength(2);
+    expect(await changeCount(deskId)).toBe(before);
+    // An ended membership still counts: history stays acyclic.
+    const [ab] = (await members(deskId)).filter((m) => m.labelId === a.id);
+    await call(
+      me,
+      'labels.endMember',
+      { deskId, membershipId: ab!.id, until: '2026-06-30' },
+      'mcp',
+    );
+    expect((await errorOf(add(b.id, a.id))).message).toContain('would make a cycle');
+  });
+
+  it('labels.addMember refuses a child label of the same or higher level', async () => {
+    const me = await signUp('nia@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const parent = await call(me, 'labels.upsert', label(deskId, 'Parent', 1), 'mcp');
+    const same = await call(me, 'labels.upsert', label(deskId, 'Same', 1), 'mcp');
+    const higher = await call(me, 'labels.upsert', label(deskId, 'Higher', 2), 'mcp');
+    for (const child of [parent, same, higher]) {
+      const e = await errorOf(
+        call(
+          me,
+          'labels.addMember',
+          { deskId, labelId: parent.id, memberKind: 'label', memberId: child.id },
+          'mcp',
+        ),
+      );
+      expect(e.code).toBe('bad_request');
+      expect(e.message).toBe(
+        `A label holds only labels of a lower level: ${child.name} is level ${child.level}, ${parent.name} is level 1.`,
+      );
+    }
+    const unknown = await errorOf(
+      call(
+        me,
+        'labels.addMember',
+        { deskId, labelId: parent.id, memberKind: 'label', memberId: 'lbl_nope' },
+        'mcp',
+      ),
+    );
+    expect(unknown).toEqual({
+      code: 'bad_request',
+      message: 'Unknown label id lbl_nope on this desk (ids come from labels_upsert).',
+    });
+    expect(await members(deskId)).toEqual([]);
+  });
+
+  it('labels.addMember checks an asset with the service and refuses duplicates', async () => {
+    const me = await signUp('ora@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const lbl = await call(me, 'labels.upsert', label(deskId, 'Container shippers', 0), 'mcp');
+    const add = (memberId: string, over: Record<string, unknown> = {}) =>
+      call(
+        me,
+        'labels.addMember',
+        { deskId, labelId: lbl.id, memberKind: 'asset', memberId, ...over },
+        'mcp',
+      );
+    const ticker = await errorOf(add('ZIM'));
+    expect(ticker.code).toBe('bad_request');
+    expect(ticker.message).toContain('Unknown entity id ZIM');
+    expect(ticker.message).toContain(ZIM);
+    expect(await members(deskId)).toEqual([]);
+
+    const made = await add(ZIM, { since: '2026-01-01' });
+    expect(made).toMatchObject({
+      labelId: lbl.id,
+      memberKind: 'asset',
+      memberId: ZIM,
+      since: '2026-01-01',
+      until: null,
+    });
+    const [change] = await call(me, 'changes.list', { deskId }, 'mcp');
+    expect(change).toMatchObject({
+      entity: 'membership',
+      summary: 'Membership ZIM in Container shippers',
+    });
+
+    const dupe = `Already a member of this label (membership ${made.id}); use labels.endMember / a new label instead`;
+    expect(await errorOf(add(ZIM))).toEqual({ code: 'conflict', message: dupe });
+    // Also once ended.
+    await call(
+      me,
+      'labels.endMember',
+      { deskId, membershipId: made.id, until: '2026-03-01' },
+      'mcp',
+    );
+    expect(await errorOf(add(ZIM))).toEqual({ code: 'conflict', message: dupe });
+    expect(await members(deskId)).toHaveLength(1);
+  });
+
+  it('labels.addMember names a label member by its name', async () => {
+    const me = await signUp('pat@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const parent = await call(me, 'labels.upsert', label(deskId, 'Transport', 2), 'mcp');
+    const child = await call(me, 'labels.upsert', label(deskId, 'Shipping', 1), 'mcp');
+    await call(
+      me,
+      'labels.addMember',
+      { deskId, labelId: parent.id, memberKind: 'label', memberId: child.id },
+      'mcp',
+    );
+    const [change] = await call(me, 'changes.list', { deskId }, 'mcp');
+    expect(change.summary).toBe('Membership Shipping in Transport');
+  });
+
+  it('labels.endMember keeps the row and sets until', async () => {
+    const me = await signUp('quin@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const lbl = await call(me, 'labels.upsert', label(deskId, 'Container shippers', 0), 'mcp');
+    const made = await call(
+      me,
+      'labels.addMember',
+      { deskId, labelId: lbl.id, memberKind: 'asset', memberId: ZIM, since: '2026-02-01' },
+      'mcp',
+    );
+    const end = (until: string) =>
+      call(me, 'labels.endMember', { deskId, membershipId: made.id, until }, 'mcp');
+    const before = await changeCount(deskId);
+    const early = await errorOf(end('2026-01-31'));
+    expect(early).toEqual({
+      code: 'bad_request',
+      message: 'until 2026-01-31 is before since 2026-02-01.',
+    });
+    expect(await changeCount(deskId)).toBe(before);
+    expect((await members(deskId))[0]!.until).toBeNull();
+
+    const ended = await end('2026-02-01');
+    expect(ended).toMatchObject({ id: made.id, since: '2026-02-01', until: '2026-02-01' });
+    const rows = await members(deskId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: made.id, until: '2026-02-01' });
+    const [change] = await call(me, 'changes.list', { deskId }, 'mcp');
+    expect(change).toMatchObject({
+      kind: 'update',
+      summary: 'Ended membership ZIM in Container shippers (until 2026-02-01)',
+    });
+
+    expect(await errorOf(end('2026-05-01'))).toEqual({
+      code: 'conflict',
+      message: 'This membership already ended on 2026-02-01.',
+    });
+    expect((await members(deskId))[0]!.until).toBe('2026-02-01');
+    await call(me, 'changes.revert', { changeId: change.id }, 'mcp');
+    expect((await members(deskId))[0]!.until).toBeNull();
+  });
+
+  it('labels.removeMember deletes', async () => {
+    const me = await signUp('rae@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const lbl = await call(me, 'labels.upsert', label(deskId, 'Container shippers', 0), 'mcp');
+    const made = await call(
+      me,
+      'labels.addMember',
+      { deskId, labelId: lbl.id, memberKind: 'asset', memberId: ZIM },
+      'mcp',
+    );
+    expect(await call(me, 'labels.removeMember', { deskId, membershipId: made.id }, 'mcp')).toEqual(
+      {
+        id: made.id,
+        deleted: true,
+      },
+    );
+    expect(await members(deskId)).toEqual([]);
+    const [change] = await call(me, 'changes.list', { deskId }, 'mcp');
+    expect(change).toMatchObject({
+      kind: 'delete',
+      summary: 'Removed membership ZIM from Container shippers',
+    });
+    await call(me, 'changes.revert', { changeId: change.id }, 'mcp');
+    expect((await members(deskId))[0]!.id).toBe(made.id);
+    expect(
+      await codeOf(call(me, 'labels.removeMember', { deskId, membershipId: 'mem_none' }, 'mcp')),
+    ).toBe('not_found');
+  });
+
+  it('labels.delete is refused while the label has members or is a member', async () => {
+    const me = await signUp('sam@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const parent = await call(me, 'labels.upsert', label(deskId, 'Transport', 1), 'mcp');
+    const child = await call(me, 'labels.upsert', label(deskId, 'Shipping', 0), 'mcp');
+    const asset = await call(
+      me,
+      'labels.addMember',
+      { deskId, labelId: child.id, memberKind: 'asset', memberId: ZIM },
+      'mcp',
+    );
+    const edge = await call(
+      me,
+      'labels.addMember',
+      { deskId, labelId: parent.id, memberKind: 'label', memberId: child.id },
+      'mcp',
+    );
+    const before = await changeCount(deskId);
+    const own = await errorOf(call(me, 'labels.delete', { deskId, id: parent.id }, 'mcp'));
+    expect(own.code).toBe('conflict');
+    expect(own.message).toContain('Transport has 1 membership of its own');
+    expect(own.message).toContain('labels_removeMember');
+    const both = await errorOf(call(me, 'labels.delete', { deskId, id: child.id }, 'mcp'));
+    expect(both.code).toBe('conflict');
+    expect(both.message).toContain(
+      'Shipping has 1 membership of its own and is a member of 1 label',
+    );
+    expect(await inDesk(deskId, (db) => db.select().from(labels))).toHaveLength(2);
+    expect(await changeCount(deskId)).toBe(before);
+
+    // Once the memberships are removed, both can go.
+    await call(me, 'labels.removeMember', { deskId, membershipId: edge.id }, 'mcp');
+    await call(me, 'labels.removeMember', { deskId, membershipId: asset.id }, 'mcp');
+    await call(me, 'labels.delete', { deskId, id: child.id }, 'mcp');
+    await call(me, 'labels.delete', { deskId, id: parent.id }, 'mcp');
+    expect(await inDesk(deskId, (db) => db.select().from(labels))).toEqual([]);
+  });
+
+  it('a member of another team gets not_found on label ops', async () => {
+    const owner = await signUp('tim@markets.test', 'mcp');
+    const other = await signUp('uma@markets.test', 'mcp');
+    const deskId = await personalDesk(owner);
+    const lbl = await call(owner, 'labels.upsert', label(deskId, 'Shipping', 0), 'mcp');
+    const m = await call(
+      owner,
+      'labels.addMember',
+      { deskId, labelId: lbl.id, memberKind: 'asset', memberId: ZIM },
+      'mcp',
+    );
+    const denied = (op: string, input: unknown) => codeOf(call(other, op, input, 'mcp'));
+    expect(await denied('labels.upsert', label(deskId, 'X', 0))).toBe('not_found');
+    expect(await denied('labels.delete', { deskId, id: lbl.id })).toBe('not_found');
+    expect(
+      await denied('labels.addMember', {
+        deskId,
+        labelId: lbl.id,
+        memberKind: 'asset',
+        memberId: WMT,
+      }),
+    ).toBe('not_found');
+    expect(
+      await denied('labels.endMember', { deskId, membershipId: m.id, until: '2026-01-01' }),
+    ).toBe('not_found');
+    expect(await denied('labels.removeMember', { deskId, membershipId: m.id })).toBe('not_found');
+    expect(await denied('graph.neighbors', { deskId, entityId: ZIM })).toBe('not_found');
+  });
+});
+
+describe('graph.neighbors', () => {
+  const chain = async (me: Awaited<ReturnType<typeof signUp>>, deskId: string) => {
+    // ZIM → WMT → Freight PPI → FB (META), and a back edge FB → ZIM.
+    const ids: string[] = [];
+    for (const [fromId, toId] of [
+      [ZIM, WMT],
+      [WMT, PPI],
+      [PPI, META],
+      [META, ZIM],
+    ] as const)
+      ids.push((await call(me, 'exposures.upsert', exposure(deskId, { fromId, toId }), 'mcp')).id);
+    return ids;
+  };
+
+  it('graph.neighbors respects depth', async () => {
+    const me = await signUp('vic@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const [ab, bc, cd] = await chain(me, deskId);
+    const out = (depth?: number) =>
+      call(me, 'graph.neighbors', { deskId, entityId: ZIM, direction: 'out', depth }, 'mcp');
+    const one = await out();
+    expect(one.truncated).toBe(false);
+    expect(one.edges.map((e: { id: string; depth: number }) => [e.id, e.depth])).toEqual([[ab, 1]]);
+    expect(one.edges[0]).toMatchObject({
+      fromId: ZIM,
+      toId: WMT,
+      kind: 'input_cost',
+      strength: 0.7,
+    });
+    const two = await out(2);
+    expect(two.edges.map((e: { id: string; depth: number }) => [e.id, e.depth])).toEqual([
+      [ab, 1],
+      [bc, 2],
+    ]);
+    const three = await out(3);
+    expect(three.edges.map((e: { id: string }) => e.id)).toEqual([ab, bc, cd]);
+  });
+
+  it('graph.neighbors follows direction, never revisits, and says when truncated', async () => {
+    const me = await signUp('wes@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    const [ab, bc, cd, da] = await chain(me, deskId);
+    const ask = (input: Record<string, unknown>) =>
+      call(me, 'graph.neighbors', { deskId, entityId: ZIM, ...input }, 'mcp');
+    // In: the edge into ZIM first, then the one into META.
+    const inward = await ask({ direction: 'in', depth: 2 });
+    expect(inward.edges.map((e: { id: string; depth: number }) => [e.id, e.depth])).toEqual([
+      [da, 1],
+      [cd, 2],
+    ]);
+    // Both, around a ring of four edges: each edge once, at its nearest depth, ordered by depth then id.
+    const both = await ask({ depth: 3 });
+    const got = both.edges.map((e: { id: string; depth: number }) => [e.id, e.depth]);
+    expect(got.map(([, d]: [string, number]) => d)).toEqual([1, 1, 2, 2]);
+    expect(new Set(got.map(([id]: [string, number]) => id))).toEqual(new Set([ab, bc, cd, da]));
+    expect(got.slice(0, 2).map(([id]: [string, number]) => id)).toEqual([ab, da].sort());
+    const capped = await ask({ depth: 3, limit: 3 });
+    expect(capped.edges).toHaveLength(3);
+    expect(capped.truncated).toBe(true);
+    expect((await ask({ entityId: FIXTURE_IDS.BBBY!, depth: 3 })).edges).toEqual([]);
   });
 });
 

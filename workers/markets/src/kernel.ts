@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { Day } from './analysis/contract.ts';
 import {
   type Citation,
+  type Evidence,
   EXPOSURE_EFFECTS,
   EXPOSURE_KINDS,
   exposures,
@@ -44,6 +45,12 @@ const noteRef: z.ZodType<NoteRef> = z.strictObject({
   runId: z.string().min(1).max(64).optional(),
 });
 
+const evidence: z.ZodType<Evidence> = z.strictObject({
+  kind: z.enum(['exposure', 'anchor', 'filing', 'run']),
+  ref: z.string().trim().min(1).max(500),
+  runId: z.string().min(1).max(64).optional(),
+});
+
 export const marketOpInputs = {
   ...tokenOpInputs,
   'desks.list': z.object({}),
@@ -69,6 +76,32 @@ export const marketOpInputs = {
     refs: z.array(noteRef).max(100),
   }),
   'notes.delete': z.object({ deskId, id: itemId }),
+  'labels.upsert': z.object({
+    deskId,
+    id: itemId.optional(),
+    name: z.string().trim().min(1).max(200),
+    description: z.string().max(4000).default(''),
+    level: z.number().int().min(0).max(10),
+    specialist: z.string().trim().min(1).max(100),
+    evidence: z.array(evidence).max(100),
+  }),
+  'labels.delete': z.object({ deskId, id: itemId }),
+  'labels.addMember': z.object({
+    deskId,
+    labelId: itemId,
+    memberKind: z.enum(['asset', 'label']),
+    memberId: z.string().trim().min(1).max(128),
+    since: Day.nullable().optional(),
+  }),
+  'labels.endMember': z.object({ deskId, membershipId: itemId, until: Day }),
+  'labels.removeMember': z.object({ deskId, membershipId: itemId }),
+  'graph.neighbors': z.object({
+    deskId,
+    entityId,
+    depth: z.number().int().min(1).max(3).default(1),
+    limit: z.number().int().min(1).max(200).default(50),
+    direction: z.enum(['out', 'in', 'both']).default('both'),
+  }),
   'changes.list': z.object({
     deskId,
     limit: z.number().int().min(1).max(200).default(50),
@@ -102,6 +135,34 @@ export interface NoteOut {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface LabelOut {
+  id: string;
+  deskId: string;
+  name: string;
+  description: string;
+  level: number;
+  specialist: string;
+  weighting: 'equal';
+  evidence: Evidence[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MembershipOut {
+  id: string;
+  deskId: string;
+  labelId: string;
+  memberKind: 'asset' | 'label';
+  memberId: string;
+  since: string | null;
+  until: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** An exposure reached by graph.neighbors: `depth` is its hops from the start entity (1 = touches it). */
+export type NeighborEdge = ExposureOut & { depth: number };
 
 export interface ChangeOut {
   id: string;
@@ -138,6 +199,12 @@ declare module '@nrvo/kernel' {
       'exposures.delete': { id: string; deleted: true };
       'notes.upsert': NoteOut;
       'notes.delete': { id: string; deleted: true };
+      'labels.upsert': LabelOut;
+      'labels.delete': { id: string; deleted: true };
+      'labels.addMember': MembershipOut;
+      'labels.endMember': MembershipOut;
+      'labels.removeMember': { id: string; deleted: true };
+      'graph.neighbors': { edges: NeighborEdge[]; truncated: boolean };
       'changes.list': ChangeOut[];
       'changes.revert': { changeId: string };
       'changes.revertGroup': { groupId: string; reverted: number };

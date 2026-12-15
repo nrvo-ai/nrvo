@@ -6,7 +6,7 @@
       "web",
       "mcp"
     ],
-    "description": "Recent changes on a desk (newest first, at most `limit`, default 50): what changed (entity exposure or note, its id, create/update/delete and a summary such as \"Exposure ZIM → WMT (input_cost)\"), who made it (actorName; via mcp for agents, with clientName) and whether it was undone (revertedAt). Every write made by one tool call shares a groupId. Undo one change with changes_revert(changeId) or a whole call with changes_revertGroup(groupId).",
+    "description": "Recent changes on a desk (newest first, at most `limit`, default 50): what changed (entity exposure, label, membership or note, its id, create/update/delete and a summary such as \"Exposure ZIM → WMT (input_cost)\"), who made it (actorName; via mcp for agents, with clientName) and whether it was undone (revertedAt). Every write made by one tool call shares a groupId. Undo one change with changes_revert(changeId) or a whole call with changes_revertGroup(groupId).",
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -248,6 +248,293 @@
         "effect",
         "strength",
         "citations"
+      ]
+    }
+  },
+  {
+    "name": "graph.neighbors",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "The exposures around one entity on the desk, within `depth` hops (1..3, default 1), nearest first. An edge reads: fromId is exposed to toId through kind (supplier, customer, input_cost, competitor, holding, route, other), with effect on the \"to\" side (positive, negative, unknown) and strength 0..1. entityId is an analysis-service entity id (from market_entities), never a ticker. direction out follows edges from the entity onward (fromId = the entity, then the toId it reaches), in follows them backwards (toId = the entity), both (default) either way. Depth 1 is the edges touching the entity; depth 2 adds the edges touching the entities those reach; an entity is never visited twice. Returns { edges: [the exposure plus depth], truncated } ordered by depth then id; truncated is true when more than `limit` (1..200, default 50) edges qualified. Reads the authored data only; nothing is written.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "depth": {
+          "default": 1,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "direction": {
+          "default": "both",
+          "type": "string",
+          "enum": [
+            "out",
+            "in",
+            "both"
+          ]
+        }
+      },
+      "required": [
+        "deskId",
+        "entityId"
+      ]
+    }
+  },
+  {
+    "name": "labels.addMember",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Add a member to a label (labelId from labels_upsert): memberKind asset (memberId: an entity id of the analysis service, e_ followed by 16 letters and digits, never a ticker; an unknown id is refused with bad_request naming the closest entities) or label (memberId: another label of this desk whose level is lower than this label's; adding must not make a label its own ancestor, which is refused with bad_request). since (YYYY-MM-DD, optional) is when the membership started; it stays open until labels_endMember. Adding a member the label already has, ended or not, is refused with conflict. Recorded in the change log and undoable (changes_revert). Returns the membership.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "labelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "memberKind": {
+          "type": "string",
+          "enum": [
+            "asset",
+            "label"
+          ]
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "since": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "deskId",
+        "labelId",
+        "memberKind",
+        "memberId"
+      ]
+    }
+  },
+  {
+    "name": "labels.delete",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Delete a label of the desk (id from labels_upsert or changes_list). Refused with conflict while the label has memberships of its own (members it holds) or is a member of another label: remove them first with labels_removeMember (labels_endMember only closes a membership and keeps its row, which still blocks deletion). Recorded in the change log and undoable (changes_revert restores it).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "deskId",
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "labels.endMember",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "End a membership (membershipId from labels_addMember or changes_list): it stops belonging on `until` (YYYY-MM-DD, not before its since). The row stays, so the label's past membership is still known; use this when a member left the label. An already ended membership is refused with conflict. Recorded in the change log and undoable (changes_revert). Returns the membership.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "membershipId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "until": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        }
+      },
+      "required": [
+        "deskId",
+        "membershipId",
+        "until"
+      ]
+    }
+  },
+  {
+    "name": "labels.removeMember",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Delete a membership (membershipId from labels_addMember or changes_list), as if it had never been: for mistakes. When the member stopped belonging, use labels_endMember instead, which keeps the history. Recorded in the change log and undoable (changes_revert restores it).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "membershipId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "deskId",
+        "membershipId"
+      ]
+    }
+  },
+  {
+    "name": "labels.upsert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Write a label: a named group of assets (level 0) or of labels of a lower level (level 1, 2, …; a label holds only labels whose level is below its own, so levels also order the hierarchy), with a description, the specialist that wrote it (a short name such as \"shipping\" or \"retail\") and its evidence: what supports the grouping, each { kind, ref, runId? } with kind exposure (ref: an exposure id on this desk), anchor (a documents quote anchor), filing (an SEC accession number) or run (ref: a run id of the analysis service). Members are equally weighted. Without id it creates a label; with id (from an earlier answer) it replaces that label's fields; a new level is refused with bad_request, naming the membership, when it would break the level rule for the label's existing memberships. Add members with labels_addMember. Recorded in the desk's change log (changes_list) and undoable (changes_revert). Returns the label.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "default": "",
+          "type": "string",
+          "maxLength": 4000
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "specialist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "evidence": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "exposure",
+                  "anchor",
+                  "filing",
+                  "run"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "deskId",
+        "name",
+        "level",
+        "specialist",
+        "evidence"
       ]
     }
   },

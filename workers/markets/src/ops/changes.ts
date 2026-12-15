@@ -38,7 +38,7 @@ function deskOfId(id: string, what: string): ObjectRef {
 defineOp({
   name: 'changes.list',
   description:
-    'Recent changes on a desk (newest first, at most `limit`, default 50): what changed (entity exposure or note, its id, create/update/delete and a summary such as "Exposure ZIM → WMT (input_cost)"), who made it (actorName; via mcp for agents, with clientName) and whether it was undone (revertedAt). Every write made by one tool call shares a groupId. Undo one change with changes_revert(changeId) or a whole call with changes_revertGroup(groupId).',
+    'Recent changes on a desk (newest first, at most `limit`, default 50): what changed (entity exposure, label, membership or note, its id, create/update/delete and a summary such as "Exposure ZIM → WMT (input_cost)"), who made it (actorName; via mcp for agents, with clientName) and whether it was undone (revertedAt). Every write made by one tool call shares a groupId. Undo one change with changes_revert(changeId) or a whole call with changes_revertGroup(groupId).',
   kind: 'read',
   surfaces: ['web', 'mcp'],
   home: ({ deskId }) => ({ kind: 'desk', id: deskId }),

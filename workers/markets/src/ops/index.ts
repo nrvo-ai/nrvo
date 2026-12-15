@@ -3,4 +3,6 @@
 import '../kernel.ts';
 import './account.ts';
 import './authored.ts';
+import './labels.ts';
+import './graph.ts';
 import './changes.ts';

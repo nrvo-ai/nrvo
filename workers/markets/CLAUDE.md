@@ -1,6 +1,6 @@
 # workers/markets — working notes for agents
 
-The market Worker: a team's authored market data (exposures and notes so far) on a desk object
+The market Worker: a team's authored market data (exposures, labels with memberships, and notes) on a desk object
 with undo, MCP and OAuth for agents, and the signed client of the analysis service
 (`services/analysis`). No web app in this project. Design:
 `docs/superpowers/specs/2026-12-15-market-graph-design.md`; contract with the service:
@@ -21,7 +21,8 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
   schema/         account.ts and desk.ts: the SQLite tables on each side; columns.ts
   analysis/       contract.ts (zod mirror of the service's wire models), client.ts (signed client,
                   setAnalysisServiceForTests)
-  ops/            account.ts (desks.list, tokens), authored.ts (exposures, notes), changes.ts
+  ops/            account.ts (desks.list, tokens), authored.ts (exposures, notes), labels.ts (labels,
+                  memberships), graph.ts (graph.neighbors), changes.ts
   test/           helpers (sign-up, call through the router, a fake service over the fixtures)
 drizzle/        account/ and desk/: one migration set per kind of object
 ```

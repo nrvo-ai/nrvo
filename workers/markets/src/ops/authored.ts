@@ -22,13 +22,13 @@ import { currentObject } from '../objects/current.ts';
 import { type ExposureRow, exposures, type NoteRow, notes } from '../schema/desk.ts';
 import { deskRef, preparing, requireDesk } from '../scopes.ts';
 
-const iso = (d: Date) => d.toISOString();
+export const iso = (d: Date) => d.toISOString();
 
-const changed = (ctx: Ctx, deskId: string, entity: ChangeEntity, id: string) =>
+export const changed = (ctx: Ctx, deskId: string, entity: ChangeEntity, id: string) =>
   ctx.publish(scopeTopic('desk', deskId), { type: 'invalidate', entity, id });
 
 /** How a change summary names an entity: its ticker, else its name, else its id. */
-const display = (hit: EntityHit | undefined, id: string) => hit?.ticker ?? hit?.name ?? id;
+export const display = (hit: EntityHit | undefined, id: string) => hit?.ticker ?? hit?.name ?? id;
 
 /** "ZIM → WMT (input_cost)". */
 const exposureLabel = (from: string, to: string, kind: string) => `${from} → ${to} (${kind})`;
@@ -43,7 +43,7 @@ const describeHit = (h: EntityHit) => {
  * is the live one), or bad_request naming each unknown id with up to 3 closest entities. The
  * service unreachable or refusing is unavailable: nothing unchecked is written.
  */
-async function checkEntities(ids: string[]): Promise<Map<string, EntityHit>> {
+export async function checkEntities(ids: string[]): Promise<Map<string, EntityHit>> {
   const service = analysisService(currentObject().env);
   const wanted = [...new Set(ids)];
   // Only the service failing is unavailable; any other error is a bug and propagates as one.
@@ -85,7 +85,7 @@ async function checkEntities(ids: string[]): Promise<Map<string, EntityHit>> {
   );
 }
 
-const exposureOut = (deskId: string, r: ExposureRow): ExposureOut => ({
+export const exposureOut = (deskId: string, r: ExposureRow): ExposureOut => ({
   id: r.id,
   deskId,
   fromId: r.fromId,
