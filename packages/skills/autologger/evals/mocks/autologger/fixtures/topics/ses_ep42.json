@@ -1,0 +1,26 @@
+[
+  {
+    "id": "tp_42a",
+    "startSec": 0,
+    "durationSec": 300,
+    "level": 1,
+    "title": "Meet Jordan Reyes",
+    "summary": "Jordan Reyes runs the scheduling app Slotwise."
+  },
+  {
+    "id": "tp_42b",
+    "startSec": 300,
+    "durationSec": 900,
+    "level": 1,
+    "title": "Dropping the free tier",
+    "summary": "Jordan explains why Slotwise replaced its free tier with a 14-day trial: support load and hosting costs; signups halved, paid conversions doubled; free accounts got six months of the team plan."
+  },
+  {
+    "id": "tp_42c",
+    "startSec": 1200,
+    "durationSec": 420,
+    "level": 1,
+    "title": "What he'd do differently",
+    "summary": "Announce pricing changes with more notice."
+  }
+]

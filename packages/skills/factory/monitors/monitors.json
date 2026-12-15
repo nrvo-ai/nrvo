@@ -1,0 +1,7 @@
+[
+  {
+    "name": "factory-inbox",
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox-monitor.mjs\" \"${CLAUDE_PLUGIN_DATA}\"",
+    "description": "Factory inbox"
+  }
+]

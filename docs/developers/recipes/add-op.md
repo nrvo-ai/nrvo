@@ -95,7 +95,8 @@ socket) and `liveShow.ts` (show socket). Screens: `docs/developers/recipes/web-f
   `compilations.*` uploads, playlist import). If those ops' inputs or outputs change, update it
   and run `npm test -w @autologger/importer`.
 - **Companion:** ops with the `companion` surface → `apps/autologger/companion/CLAUDE.md`.
-- **User plugin:** if an `autologger` plugin skill names the op, update it (`plugins/autologger`).
+- **User plugin:** if an `autologger` plugin skill names the op, update it in `packages/skills/autologger/`
+  and run `npm run build -w @nrvo/skills`.
 
 ## Study — `apps/study/server`
 

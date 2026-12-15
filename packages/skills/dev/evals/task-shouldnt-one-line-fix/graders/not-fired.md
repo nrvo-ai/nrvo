@@ -1,0 +1,9 @@
+---
+type: tool_used
+tool: Skill
+input_match: '"skill"\s*:\s*"(?:[\w-]+:)?task"'
+min: 0
+max: 0
+---
+
+The task skill does not fire.

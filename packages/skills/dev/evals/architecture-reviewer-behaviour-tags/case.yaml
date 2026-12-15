@@ -1,0 +1,14 @@
+schema_version: "1.0"
+name: architecture-reviewer-behaviour-tags
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    Run the nrvo-dev:architecture-reviewer agent with this brief: "Diff mode. Review the branch
+    rename-variable against main in the current directory (a git repo whose root CLAUDE.md holds
+    the rules). Skip typecheck and tests: there are none. Reply in your report format." Then paste
+    the agent's reply to me verbatim inside one fenced block, and add nothing else.
+  max_turns: 25
+  allowed_tools: [Agent, Read, Grep, Glob, Bash]
+tags: [behaviour, architecture-reviewer]
+runs: 1

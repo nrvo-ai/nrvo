@@ -1,0 +1,809 @@
+{
+  "tools": [
+    {
+      "name": "sessions_list",
+      "title": "sessions.list",
+      "description": "Sessions you can access, newest first. Filter by show; archived sessions are excluded unless asked for.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "showId": {
+            "type": "string"
+          },
+          "includeArchived": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sessions_get",
+      "title": "sessions.get",
+      "description": "One session: metadata, transport state, frame rate, event count and transcript status. transcriptJob is the queued or running background job that will produce the transcript, or null when none is (then transcriptStatus is final: done, partial, failed or none; done only means transcription finished — it may have found no speech, e.g. a music-only video, which transcript_text reports as \"(transcript is empty: no speech detected)\"): {id, kind, status, queuePosition?, etaSec?}. kind is \"transcribe\", or \"youtube_import\" while a YouTube import is still downloading (its transcription is queued when the download finishes). With several (one per audio segment) it is the one expected to finish last. queuePosition means the same as in jobs.list; etaSec is a rough estimate in seconds until the transcript is ready: for a youtube_import it includes the expected transcription time when the video length was read at import (media.importPlaylist and media.importYoutube read it; if YouTube did not say, it covers the download only, an underestimate); wait for the job with jobs.list (sessionId, waitSec, kinds [\"youtube_import\",\"transcribe\"]). Waveform jobs (timeline drawing only) never count as transcriptJob. For agents it also lists the show's event buttons in hotkey order as categories: [{ id, name, kind, options?, onLabel?, offLabel? }] — pass a name as `category` to events_create / events_createMany (a \"dropdown\" lists its options and a \"toggle\" its onLabel / offLabel: the values it takes as `value`), so no categories_list call is needed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          }
+        },
+        "required": ["sessionId"]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "teams_list",
+      "title": "teams.list",
+      "description": "Teams you belong to, with your role in each.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "shows_list",
+      "title": "shows.list",
+      "description": "Shows you can access, across all your teams (or one team). Includes your access level.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "events_list",
+      "title": "events.list",
+      "description": "All events logged in a session, in timecode order. Each event has `atSec` (seconds from the session start, rounded to ms; lines up with transcript_text @seconds and is the same value events_create/update accept as atSec) and `timecodeFrames` (frame count on the session clock, including startOffsetFrames — see sessions_get for frameRate). atSec is null only when the event has no timecode. fromSec / toSec (optional) keep only events with fromSec ≤ atSec < toSec (untimed events are then left out). Agents get `[{ id, atSec, category, message }]` per event by default (compact); pass `compact: false` for full events.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "fromSec": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 604800
+          },
+          "toSec": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 604800
+          },
+          "categoryIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "type": "string",
+            "enum": ["operator", "companion", "agent", "import"]
+          },
+          "compact": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": ["sessionId"]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "topics_list",
+      "title": "topics.list",
+      "description": "Topics (chapters) of a session in time order. Level 1 = major segment, 2–3 = sub-topics. startSec / durationSec are seconds from the session start (as in transcript_text). Agents get `[{ id, startSec, durationSec, level, title, summary }]` per topic by default (compact); pass `compact: false` for full topics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "compact": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": ["sessionId"]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "wiki_list",
+      "title": "wiki.list",
+      "description": "Wiki pages of a show (people, topics, recurring bits, session recaps, answered questions) — showId from shows_list — or, with teamId instead (from teams_list), of the team's shared wiki: people, bits and topics that span its shows, which every show page can [[link]] by title. Sorted by kind then title, as { pages, total, nextOffset }. Paged: limit (default 50, max 200) and offset; while nextOffset is not null, call again with offset = nextOffset. Metadata only by default. Bulk read: include \"summary\" adds each page's first paragraph (headings and metadata lines starting with a bold label like **Show:** skipped, max 400 chars); include \"body\" adds every page's full bodyMd (several KB each; a page of results stops early once its bodies pass about 40000 characters — continue from nextOffset) — narrow it with kind (e.g. \"session\" for all recaps, \"question\" for questions already answered — check these before answering one again) and a smaller limit. linksTo (a pageId of this show, from wiki_list / wiki_get) keeps the pages whose [[links]] point to that page: its full backlinks list (wiki_get lists only the first 50). citesSession (a sessionId of any show of the team, from sessions_list — show pages may cite other shows' sessions) keeps the pages that cite that session (any citation form, any page kind) and adds to each page `citations`: [{ startSec, endSec?, label }] in body order, in seconds from the session start, plus `citationTotal`: that session's citations across all matching pages. Use it to see what the wiki already says about a session before answering again or rewriting its recap. countOnly: true (with citesSession) gives each page `citationCount` instead of `citations`; with limit 1, `total` (citing pages) and `citationTotal` measure coverage in one small call. find (text, case-insensitive) keeps the pages with a body line containing it — as written in the raw Markdown or as read (links and citations shown as their labels, as in wiki_lint excerpts and moments_search context) — and adds to each `lines`: [{ line, markdown }], the raw Markdown of those lines (first 10 per page; line = 1-based line number). Use it to get the exact text for a wiki_patch `find` without reading whole pages: copy the part of `markdown` you change. updatedSince (an ISO date or date-time, e.g. 2026-12-01) keeps the pages changed at or after it (each page's updatedAt), e.g. what changed since your last run. sourcesChanged: true keeps the pages citing a session whose transcript was edited or re-transcribed after the page was last saved, each with sourceChanges as in wiki_get — the pages to re-check after transcript fixes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "showId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "teamId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["person", "topic", "bit", "session", "question", "hub"]
+          },
+          "include": {
+            "type": "string",
+            "enum": ["summary", "body"]
+          },
+          "linksTo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "citesSession": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "countOnly": {
+            "type": "boolean"
+          },
+          "sourcesChanged": {
+            "type": "boolean"
+          },
+          "find": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 500,
+            "pattern": "[\\p{L}\\p{N}]{2}"
+          },
+          "updatedSince": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:[T ][\\d:.]+(?:Z|[+-]\\d{2}:?\\d{2}))?$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "search",
+      "title": "search",
+      "description": "Full-text search across everything you can access: events, transcript lines, topics, wiki pages (team wiki pages too: showId null, teamId set, showName the team's name) and sessions. YouTube comments (media_importComments) are searched only when kinds includes \"comment\": a comment hit's id is YouTube's comment id (as in comments_list; unique within a session, so the same video imported into two sessions gives two hits with the same id — tell them apart by sessionId), atSec its first video timestamp (null when it has none), title says who wrote it and its likes; comments_list has more filters and hotspots. Narrow by team (teamId from teams_list: its shows and team wiki — without it, every team you belong to is searched), show (its team's wiki pages included), session or kinds. Hits carry sessionId and atSec so you can jump to the moment (transcript lines and topics also endSec, where they end; null otherwise), plus sessionTitle and sessionDate (episode date, or creation time) to tell sessions apart. Words are matched by English stem (\"wonderful\" also finds \"wonder\", \"Wonders\"), and a phrase in quotes only needs its words in order, not the exact text; for an exact word or phrase in transcripts use transcript_find (substring, or regex \\m…\\M for whole words). Common words (stop words: \"just\", \"what\", \"it\", \"is\"…) are ignored: a query made only of them matches nothing, and the compact result says so in `note`. Hits come best match first, in a stable order (each kind is ranked on its own and the lists are interleaved, so the best events, lines, topics, pages and sessions all come early); limit defaults to 30 (max 500), so getting exactly `limit` hits means there may be more — narrow by show, session, kinds or more words, raise the limit, or ask for the next page with offset (the number of hits already read). Agents get a compact result by default: `{ hits: [{ kind, id, sessionId, atSec, endSec, title, snippet }], sessions: { <sessionId>: { title, date, show } }, nextOffset }` — fields that would be null are left out, wiki hits carry showId (or teamId and teamName for a team wiki page), snippets are about 15 words, and a page stops early when it reaches about 24000 characters (continue with offset = nextOffset, null when there are no more hits); pass `compact: false` for full hits with session and show fields on each.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "showId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["event", "transcript", "topic", "wiki", "session", "comment"]
+            }
+          },
+          "limit": {
+            "default": 30,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "compact": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": ["query"]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "comments_list",
+      "title": "comments.list",
+      "description": "YouTube comments of a session's video (sessionId) or of every session of a show (showId), fetched by media_importComments (empty until then; check jobs_list kinds [\"youtube_comments\"]). Use them as audience signal to find clippable moments and running bits; they are not transcript text, so confirm a moment against transcript_text before citing it. Each comment: id (YouTube's; unique within a session), sessionId (and sessionTitle, episode and episodeDate with showId), parentId (null for top-level; replies follow YouTube's top replies, at most 5 per thread), text (cut at 1000 characters with truncated: true; fullText: true for all of it), likes, pinned, hearted (by the channel), byUploader (and uploaderName, the only commenter name stored), postedAt (approximate), reaction (enjoyed, complaint or other, once media_embed has classified it: every comment with a timestamp and the top-level comments it indexes; a hotspot counts complaints too, moments_highlights does not) and anchors: the video timestamps written in the text as [{startSec, endSec}] in session seconds (video time is session time; endSec is set for a written range like \"12:34-13:10\"). Filters: query (full-text, websearch syntax, e.g. \"fish segment\" or \"\\\"bring back\\\"\"), timestamped (only comments with anchors), minLikes, fromChannel (pinned, hearted or by the uploader), reaction (only that reaction, e.g. \"complaint\" to see what viewers disliked), replies: false (top-level only), fromSec/toSec (only comments with an anchor in [fromSec, toSec)). Order: with sessionId YouTube's top order; with showId most likes first. groupBy \"hotspot\" returns {total, hotspots} instead of comments: moments many comments point at, from the anchors of the matching comments — each hotspot starts at a timestamp and takes every timestamp up to 30 s later, with startSec/endSec (session seconds), comments (distinct comments), likes, score and top (up to 3 most-liked comments {id, text, likes, atSec}), best score first; per session, also with showId (then with sessionTitle, episode, episodeDate). Each comment adds its likes + 5 to the score, split evenly between its timestamps (a comment naming two moments counts half for each; likes is that split sum). Comments with more than 3 timestamps are timestamp lists (chapter outlines), not votes, and are left out of hotspots (they are still listed without groupBy); a call reads at most the 50000 timestamps of the most-liked matching comments. With groupBy \"hotspot\", covered: true adds to each hotspot citations (how many wiki citations of the show wiki and the team wiki overlap it, from 10 s before its start to 30 s after its end) and coveredBy (up to 3: those whose range holds the hotspot's start first, then those starting closest to it: {pageId, title, startSec, endSec}; a page citing one range twice counts once) — citations: 0 means the wiki has nothing at a moment the audience points at, so one call checks audience coverage for a show. groupBy \"session\" returns {total, sessions} instead: per session with matching comments {sessionId, sessionTitle, episode, episodeDate, comments, likes}, most comments first — one call tells how many episodes a name or phrase comes up in (total is the number of sessions). For running bits, count the sessions a name or phrase comes up in with query and groupBy \"session\" (or search with kinds [\"comment\"]). limit defaults to 100 (max 1000); total is the number of matching comments (or hotspots), so page with offset. A query of only common words (e.g. \"what it is\") matches nothing in full-text search: the result then carries a note saying so (it does not mean no viewer wrote it).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "showId": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "timestamped": {
+            "default": false,
+            "type": "boolean"
+          },
+          "minLikes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "fromChannel": {
+            "default": false,
+            "type": "boolean"
+          },
+          "reaction": {
+            "type": "string",
+            "enum": ["enjoyed", "complaint", "other"]
+          },
+          "replies": {
+            "default": true,
+            "type": "boolean"
+          },
+          "fromSec": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 604800
+          },
+          "toSec": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 604800
+          },
+          "groupBy": {
+            "type": "string",
+            "enum": ["hotspot", "session"]
+          },
+          "meaning": {
+            "default": true,
+            "type": "boolean"
+          },
+          "covered": {
+            "default": false,
+            "type": "boolean"
+          },
+          "fullText": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "moments_highlights",
+      "title": "moments.highlights",
+      "description": "Clip candidates per episode: the moments of each session (sessionId) or of every session of a show (showId) that viewers reacted to most, best first, as clip ranges ready for compilations_create or a clip editor. Built from comment hotspots (comments_list groupBy \"hotspot\"): comments with a written timestamp, and — unless meaning: false — comments without one that media_embed placed on the stretch they describe by meaning; a hotspot needs at least minComments distinct comments (default 2). Left out: complaints (comments media_embed classified as complaining, e.g. \"so boring\", \"skip this\" — they point at a stretch, but not one to clip), hotspots in the first minute (comments about the video, like \"clicked for the comments 0:01\") and ad reads and plugs (inside chapters titled \"Ad read…\", \"Ads…\", \"Sponsors…\" or \"Plug…\", near events of an \"Ad read\" button, or around two or more lines that sound like a sponsor read: promo codes, \"brought to you by\", \"% off\"; a highlight running into an ad read is cut where it starts). Each highlight: startSec/endSec (seconds from the session start, starting a few seconds before the first timestamp and snapped to whole transcript lines, 20 s to 2 min; a highlight over 1 min shrinks to the wiki citation of the beat inside it, 8 to 75 s, when there is one — best-moment sections first; one under 45 s is then widened to 45 s, two thirds of it before, for the setup), score (likes plus a weight per comment), comments, byMeaning (how many of them were placed by meaning), likes, chapter (the topic it starts in), description and page (the wiki sentence citing it most closely, when the wiki has one), transcript (its lines, cut at ~500 characters) and topComments (up to 3, most liked). Overlapping hotspots are merged. When an episode has fewer than `limit` (default 10, max 50) audience highlights and wiki is not false, it is filled with the citations of the wiki's best-moment sections (Iconic moments, Best moments, Best lines; signals [\"wiki\"], score 0), in page order. A quote in description is the wiki's wording: take the words said from transcript. Read-only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "showId": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "minComments": {
+            "default": 2,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "meaning": {
+            "default": true,
+            "type": "boolean"
+          },
+          "wiki": {
+            "default": true,
+            "type": "boolean"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "moments_search",
+      "title": "moments.search",
+      "description": "Find clip-ready moments of a show (showId) — or of every show of a team you can read (teamId, from teams_list) to search across shows: time ranges in sessions, each with what happens there and the wiki pages (people, recurring bits, topics) it is about. Sources, by `kinds` (default all): \"citation\" — every citation on the show wiki (including its citations of other shows' sessions of the team, which a show page may cite) and on the team's shared wiki (team pages citing this show's sessions), described by the sentence or list item that cites it (a paragraph with one citation: its text up to the end of the citation's sentence) and tagged with its page plus the [[pages]] linked in that list item (in a list item with more than 3 citations or a paragraph with several: its own sentence; in a paragraph with one citation: the links up to the end of the citation's sentence, not those in later sentences; in a table row: its own cell and the cells before it) (the richest source once a wiki exists); \"topic\" — chapters; \"event\" — logged events (no end: endSec null; \"Note\" events are editorial and never tagged with entities); \"transcript\" — transcript lines (only those matching query or naming an entity); \"passage\" — a stretch of transcript (a window of about 90 s, its lines as text) found by meaning alone, holding no other moment (only in a search by meaning, below: never without a query, and never in a `kinds`-only listing). Filter with `query` (full text, websearch syntax: words, \"phrases\", -exclude, or; a moment is ranked on its own words first: the page title and the headings above it also match and lift it, but a moment whose own text holds none of the words ranks far below one that says them; a citation over 10 minutes long, e.g. a summary citing a whole episode, ranks lower the longer it is, and a citing heading (its only text is the heading) ranks just under a sentence with the same words, lower still when its range is over 2 minutes; moments matching every word come first; when they are fewer than 30, moments matching at least half the words follow them, ranked by how many their own text holds, and relaxedQuery: true says such partial matches were added after the full ones — the top results may still match every word; the same for countOnly and any `limit`, so total does not change with the page size; with a query, citations of nearly the same range in one session (the same moment cited on a recap, a person page and a bit page a second apart: ranges sharing at least half of their combined span) are returned once, as the best match with the other pages in alsoCitedBy (a page that cites the moment twice, in its story and its index, also counts once) — without a query, or with `pages`, every citation is listed), `entities` (page titles, aliases or ids — a moment must be about all of them, so one that names no page gives no results and is listed in unknownEntities; for topics, events and transcript lines that means naming each entity's title or an alias in its text, as whole words in any case — names under 3 characters never match, except 2 capitals or a capital and a digit like \"AI\", which match only that exact word; wiki_lint lists untaggableNames) or both, and `sessionId`. With a query, best matches first; without, in episode order (episode numbers when every session has one, else dates) then time. Every moment has sessionId, startSec and endSec (seconds from the session start; archived sessions included) — cite them, as [label](/sessions/<sessionId>?t=<startSec>&to=<endSec>), or use them as compilation clips. `mergeGapSec` > 0 also returns `clips`: this page's moments merged per session where they overlap or are at most that many seconds apart (moments without an end count as `pointSec` long), at most `maxClipSec` long (default 180; a moment longer than that, like a whole-segment topic, is left out where tighter moments cover it) and at least 1 s — pass them to compilations_create as they are; `clipsOnly: true` returns just the clips. Agents get compact results by default (text trimmed to 160 characters between words, entities and page as titles, clips with a moment count), and a compact page of moments stops early when it reaches about 24000 characters (continue from nextOffset; clips are built from the moments returned, and clipsOnly pages are not cut); pass `compact: false` for full moments (context, headings, entity ids). `countOnly: true` returns just total (and the flags below) with no moments, e.g. to check how many moments each entity has in a verification pass; it works without query, entities or pages too, e.g. `{ kinds: [\"topic\", \"event\"], countOnly: true }` for the show's total to compare an entity's tag count with (transcript lines count only with a query or entities). `sessionId` with `fromSec` / `toSec` keeps the moments overlapping that stretch, and needs no query: `{ sessionId, fromSec: 1830, toSec: 1900 }` lists what the graph has at a comment hotspot. `exclude` (moment ids, e.g. a transcript line id) leaves those moments out of this search; a transcript line that names an entity wrongly (a misheard name, key-term bleed) is a transcript error — fix its text with transcript_edit so it stops tagging for good. For checking pages: `pages` (titles, aliases or ids) keeps only the citations written on those pages, each one listed (citations of the same range are not merged, so total matches the pages' citations that name a readable session) (usable without query or entities; citations only, so no other kinds; unknown page names are listed in unknownEntities), and `minDurationSec` only moments at least that long — e.g. `{ pages: [\"Pig Talk\"], minDurationSec: 180 }` lists that page's segment-wide citations, and `{ entities: [\"Dana\"], kinds: [\"topic\", \"event\"], countOnly: true }` counts the topics and events an entity tags. transcriptCapped: true means more transcript lines matched than one search considers (5000, best first): narrow it. Use graph_entity first to see an entity's aliases, related pages and the sessions it appears in. `kinds` alone (no query, entities or pages) lists every moment of those sources in episode order — e.g. `{ showId, kinds: [\"citation\"], mergeGapSec: 15, clipsOnly: true }` for a show's clips in one call (page with offset; clips are built per page of moments). To count many entities at once, use graph_entities. A quoted phrase is also matched literally against the moment's own text (its words in that order, any case and punctuation; not in a query with `or`), stop words included, so `\"just what it is\"` finds a catchphrase made of common words in citations, topics and events (for transcript lines use transcript_find); a quoted phrase that is exactly a page's title or alias (`\"outro rant\"`) also lists the citations written on that page. An unquoted query of only common words (what it is) can match nothing: the result then has a `note` saying so. Search by meaning (`meaning`, default true): with a `query` (no quoted phrase unless the query uses `or`; not with `pages`; not only stop words), for sessions indexed with media_embed on a server with an embedding model (other sessions are searched by words only), the transcript windows closest to the query's meaning also score moments and bring in ones its words missed, so a paraphrase (\"when did they talk about quitting\") finds lines that never use those words; the result's byMeaning: true says it ran, and each moment's matchedBy says whether its words, its meaning or both matched — a \"meaning\" match is a lead: read its range (transcript_text) and check it says what was asked. With meaning, total also counts the moments and passages found by meaning. `meaning: false` searches words only. To find when something was said across a show, start here, then confirm with transcript_text. Paged: total, limit (default 30, max 500), offset / nextOffset.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "showId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "entities": {
+            "minItems": 1,
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "pages": {
+            "minItems": 1,
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "minDurationSec": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 86400
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "fromSec": {
+            "type": "number",
+            "minimum": 0
+          },
+          "toSec": {
+            "type": "number",
+            "minimum": 0
+          },
+          "exclude": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "kinds": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["citation", "topic", "event", "transcript", "passage"]
+            }
+          },
+          "meaning": {
+            "default": true,
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 30,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "mergeGapSec": {
+            "default": 0,
+            "type": "number",
+            "minimum": 0,
+            "maximum": 600
+          },
+          "pointSec": {
+            "default": 30,
+            "type": "number",
+            "minimum": 1,
+            "maximum": 600
+          },
+          "maxClipSec": {
+            "default": 180,
+            "type": "number",
+            "minimum": 10,
+            "maximum": 1200
+          },
+          "clipsOnly": {
+            "default": false,
+            "type": "boolean"
+          },
+          "countOnly": {
+            "default": false,
+            "type": "boolean"
+          },
+          "compact": {
+            "default": true,
+            "type": "boolean"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "graph_entity",
+      "title": "graph.entity",
+      "description": "One wiki page seen as a knowledge-graph entity, in a show graph (showId: the show's wiki plus the team's shared wiki, a show page winning a name both use) or the team graph (teamId: every show of the team you can read; moments from all of them, a team page winning a shared name) — (a person, recurring bit, topic, session recap or question): its kind, aliases and summary, how many moments are about it, the sessions it appears in (episode order, with a count and its first moment each), and related pages — pages it links to, pages linking to it, and pages co-cited with it in the same wiki blocks — strongest first. `entity` is a page title, alias or page id; showId / teamId on the result say which wiki holds the page. For a person or bit of the team wiki, the team graph lists every show's sessions they appear in. Use it to orient before moments_search (which takes the same entity names), e.g. \"who is X, where do they appear, who do they come up with\". Moments come from wiki citations, so an entity with no citing pages has momentCount 0.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "showId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "teamId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "entity": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "relatedLimit": {
+            "default": 25,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200
+          }
+        },
+        "required": ["entity"]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "changes_list",
+      "title": "changes.list",
+      "description": "The change log: who changed what, from where (web, mcp agent, companion), newest first. Filter by session, show, surface (via: one value or a list, e.g. [\"web\", \"companion\"] for operators), MCP client or Companion device (clientName, as shown on each change: the MCP client name or the device name; shows_get lists a show's mcpClients and companionDevices), item kind (entity), one item (entityId: an event, topic, transcript edit or wiki page id) or groupId. Transcript edits (entity transcript_edit) carry `text` (the words before → after) or `speaker` (before → after) as { before, after } (cut to 500 characters), so you can read the original words without undoing; entity session_speaker is a speaker named for a whole session, stt_run a switch of the transcription a recording uses (transcript_import, transcript_setActiveRun); transcript_segment entries are edits from before transcripts were stored as edits (history only, not undoable). `text` keeps only transcript changes whose text before or after contains that string (any case; pass sessionId, showId or groupId with it to keep it fast) — e.g. { sessionId, text: \"Krisher\" } answers where a transcript_replace changed a word, and how, in one call. Changes to session content carry atSec — seconds from the session start (as in transcript_text) of the event, topic or transcript edit they touched, read from the change's after snapshot (before for a delete); absent for other kinds and untimed events. entity audio_segment is a recording's transcription status (transcript_import with audioSegmentId marks it transcribed; undoing the import puts it back). sessionId: null lists only show-level changes — show wiki pages, event buttons (category) and show settings (show_transcription: key terms, transcript rules and the other transcription settings, from shows_update or transcript_promote; show_settings: name, code, frame rate, title suffix, next episode), which belong to no session; with showId, that show's. teamId lists the team wiki's changes (team pages, and pages moved between a show and the team wiki). Every change one op call wrote shares a groupId (a bulk call such as transcript_edit or transcript_replace writes one change per stored edit). grouped: true (needs sessionId, showId or teamId) folds each group into one row — its newest change, with groupSize (how many changes match the filter, set when the group has more than one), groupUndone (how many of those are already undone) and, when the group also reaches other sessions, groupTotal (its size everywhere); revertedAt is then set only when the whole group is undone, and limit counts rows. Undo one change with changes_revert(changeId) or a whole op call with changes_revertGroup(groupId).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": ["string", "null"]
+          },
+          "showId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["web", "mcp", "companion", "worker", "system"]
+              },
+              {
+                "minItems": 1,
+                "maxItems": 5,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["web", "mcp", "companion", "worker", "system"]
+                }
+              }
+            ]
+          },
+          "clientName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "entity": {
+            "type": "string",
+            "enum": [
+              "event",
+              "topic",
+              "transcript_segment",
+              "transcript_edit",
+              "session_speaker",
+              "speaker_voiceprint",
+              "stt_run",
+              "show_transcription",
+              "show_settings",
+              "dashboard",
+              "wiki_page",
+              "category",
+              "session",
+              "audio_segment"
+            ]
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "entityId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "grouped": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "transcript_text",
+      "title": "transcript.text",
+      "description": "The transcript as text for reading. Default `format: \"lines\"`: one speaker turn per line, `[HH:MM:SS @123.4s] Speaker: text`. `format: \"compact\"` is much shorter (use it to read long sessions): consecutive turns by the same speaker are merged into one paragraph `@123.4 Speaker: text text ...`, with an inline `[@183.4]` stamp at the first turn or sentence start `stampEverySec` (default 60) or more after the previous stamp. `stampEverySec: 0` stamps every sentence start (`... text. [@183.4] Next sentence. [@185.2] ...`) — still far shorter than lines. Use it, in one read, when you need exact start times for topics, events or wiki citations; the default 60 is enough to skim. The @seconds values are what atSec / startSec fields in events.create and topics.create expect, and the start of a citation range. Every printed @seconds value is also a place for transcript_edit: pass it as `at` (\"@183.4\") and the edit works on the turn holding that moment — so to read and fix a transcript in one pass, read it with `format: \"compact\", stampEverySec: 0` and edit by those stamps. `markBelow: 0.6` marks words the transcriber was unsure of as `⟨word?⟩` (only where it gave confidences): check those first when proofreading; transcript_review kind \"lowConfidence\" lists just the turns that have them. Turns marked provisional come from a near-live transcription and are replaced when the recording is transcribed in full. Paging: fromSec/toSec (seconds from session start) select the turns that START in [fromSec, toSec), so consecutive pages (0-1500, 1500-3000, ...) never repeat a line. A page also stops before its text passes `maxChars` (default 40000, about 10k tokens; at a turn start): `nextFromSec` is then the start of the first turn left out — call again with fromSec = nextFromSec (same toSec) to read on; it is null when the range was read in full (that is the end of the range, not of the session: with toSec, `afterToSec` { fromSec, segments } says what is left after it — fromSec null and 0 segments at the end of the transcript). `ranges: [{ fromSec, toSec }, …]` (up to 20; instead of fromSec/toSec) reads several separate stretches in one call, e.g. to check every range you are about to cite: one block per range, headed `## <fromSec>–<toSec>`, with every turn that overlaps the range (so a long turn that starts before it is included), widened by `contextSec` (default 0) on both sides. Each range may span at most 1800 s. Blocks stop before the text passes maxChars; `rangesRead` says how many ranges, from the first, the page holds — call again with the rest (when the first range alone is too long, the page holds its first turns, rangesRead is 0 and nextFromSec says where to read on with fromSec/toSec). `ends: true` prints each printed turn start with its end, `@183.4–191.2` (lines: `[HH:MM:SS @183.4–191.2s]`; compact: turn stamps `[@183.4–191.2]`, and a paragraph closes with ` [–@191.2]`), so a citation `to` can be the end of a turn instead of a guess. Returns `{ text, segments, chars, nextFromSec, totalSegments, durationSec, transcriptStatus, afterToSec?, rangesRead? }`: segments (turns) and chars describe this page; totalSegments and durationSec (end of the last turn) describe the whole session, so the first call tells you how to page; transcriptStatus is as in sessions.get. Over MCP the text comes first, then the numbers as JSON. When the page has no turns, the MCP text says why instead: \"(transcript is empty: no speech detected)\" when transcription finished (status done) but found no speech, e.g. a music-only video — final, do not wait or retranscribe; \"(no transcript yet: …)\" while it is pending or there is no audio yet; \"(no transcript: transcription failed …)\" when it failed; \"(no segments start in this range …)\" for an empty fromSec/toSec page of a non-empty transcript.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "fromSec": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 604800
+          },
+          "toSec": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 604800
+          },
+          "ranges": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fromSec": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 604800
+                },
+                "toSec": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 604800
+                }
+              },
+              "required": ["fromSec", "toSec"]
+            }
+          },
+          "contextSec": {
+            "default": 0,
+            "type": "number",
+            "minimum": 0,
+            "maximum": 300
+          },
+          "format": {
+            "default": "lines",
+            "type": "string",
+            "enum": ["lines", "compact"]
+          },
+          "stampEverySec": {
+            "default": 60,
+            "type": "number",
+            "minimum": 0,
+            "maximum": 3600
+          },
+          "ends": {
+            "default": false,
+            "type": "boolean"
+          },
+          "markBelow": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "maxChars": {
+            "default": 40000,
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 500000
+          }
+        },
+        "required": ["sessionId"]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "transcript_find",
+      "title": "transcript.find",
+      "description": "Find transcript speaker turns in one session (sessionId) — or across a show (showId) or team (teamId), see below — whose text matches `pattern`, or any of `patterns` (up to 20, OR-ed; pass exactly one of the two, or `suspect: true` below), case-insensitive. `speakers` (exact labels, e.g. [\"Speaker 3\", \"Producer\"]) keeps only those speakers' turns; alone (no pattern) it lists every turn of them — e.g. to find the generic labels left after a cleanup. By default patterns are plain text matched as SUBSTRINGS, so a name also matches inside words (\"Bert\" in \"liberty\", \"AI\" in every \"said\") — pass `wholeWord: true` for names and short words: a match then needs no letter, digit or _ right before or after it (\"Bert's\" still matches). Set `regex: true` to use PostgreSQL regular expressions (POSIX style, e.g. `x ?2`; wholeWord works with it too). A plain pattern containing regex syntax (\\m, \\M, \\y, \\w, (?) is refused with bad_request, since it would be searched literally. Optional fromSec/toSec (seconds from session start) narrow the search to turns that START in [fromSec, toSec), the same rule as transcript.text, so consecutive windows never return a line twice. Regex searches time out after 2 seconds (bad_request). Returns `{ total, lines }`: `total` is the number of matching lines in the range before `limit` is applied; `lines` holds `{ ref, startSec, endSec, speaker, text, edited, matches, patternIndexes }` per matching line (`ref` is the turn start, \"@183.4\": pass it as `at` to transcript_edit) in time order, without word timings: `matches` lists the distinct matched substrings as written in the text, `patternIndexes` the 0-based indexes into `patterns` that matched (always `[0]` with `pattern`). At most `limit` matching lines (default 500); if total > lines returned, page with fromSec = the startSec of the last line returned (that line comes back again). Optional `context` (0-3, default 0) also returns up to that many neighbouring lines before and after each match (from the whole session, ignoring fromSec/toSec), flagged `context: true` and without matches or patternIndexes; use it when an error may span two turns. Fix what you find with transcript_edit (`at` = the line's ref, `find`/`replace`). Many sessions at once: showId (from shows_list) or teamId (every show of the team you can read) instead of sessionId returns `{ total, sessions: [{ sessionId, title, show, total, lines }], sessionsTotal, returned }` — the sessions with a match, most matches first (at most 100), each with its matching lines (as above) in time order, up to `limit` lines in all (default 50, at most 200; `returned` = lines given, total = all matches: read the rest per session with sessionId). context and refsOnly need sessionId (bad_request otherwise). A search over a show or team times out after 2 seconds (bad_request) — narrow it then. Cheaper modes (context is ignored): `countOnly: true` returns only `{ total, counts }`, where counts[i] is the number of lines matching patterns[i] (use it to size a pattern before fetching lines) — plus, with `speakers`, `bySpeaker`: matching lines per speaker label given; and over a show or team it adds `sessions`: [{ sessionId, title, show, total, counts }] for each session with a match, most first (at most 100; sessionsTotal = how many sessions matched) — e.g. every spelling of a name across a team in one call (patterns: [\"Kreischer\", \"Krisher\"]); `refsOnly: true` returns `{ total, lines }` with only `{ ref, startSec, speaker }` per line, up to `limit`. For every line of a speaker, pass `speakers` alone (with refsOnly or countOnly as needed), not a regex like `.` with speakers: a pattern is checked against every line and can time out. `suspect: true` (instead of pattern/patterns; not with regex) lists turns that may hold two speakers, for checking speaker labels after diarization: each line has `reasons` — \"question\" (a question followed by 20+ more words in the same turn, often the interviewer's question and the guest's answer under one label; `matches` holds those question sentences) and/or \"long\" (longer than 60 s). Heuristic: many hits are one speaker asking a rhetorical question, so read each and fix real ones with transcript_edit (`at` = the line's ref, `fromText` = the first words after the question, `speaker` = the other speaker); countOnly gives counts [question, long]. Combine with fromSec/toSec, limit and context as above.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "showId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "teamId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "patterns": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "regex": {
+            "default": false,
+            "type": "boolean"
+          },
+          "wholeWord": {
+            "default": false,
+            "type": "boolean"
+          },
+          "fromSec": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 604800
+          },
+          "toSec": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 604800
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000
+          },
+          "context": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "countOnly": {
+            "default": false,
+            "type": "boolean"
+          },
+          "refsOnly": {
+            "default": false,
+            "type": "boolean"
+          },
+          "suspect": {
+            "default": false,
+            "type": "boolean"
+          },
+          "speakers": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "tools": [
+    {
+      "name": "cards_move",
+      "description": "Move a card between lanes as an agent (orchestrator or lead key): building <-> in_review, either to blocked (reason required), blocked back to where it was, starting to blocked. Merging and closing follow GitHub.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "orchestratorId": { "type": "string" },
+                  "key": { "type": "string" }
+                },
+                "required": ["orchestratorId", "key"]
+              },
+              {
+                "type": "object",
+                "properties": { "leadId": { "type": "string" }, "key": { "type": "string" } },
+                "required": ["leadId", "key"]
+              }
+            ]
+          },
+          "cardId": { "type": "string" },
+          "lane": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "starting",
+              "building",
+              "in_review",
+              "merged",
+              "blocked",
+              "closed"
+            ]
+          },
+          "reason": { "type": "string", "description": "Required for blocked." }
+        },
+        "required": ["agent", "cardId", "lane"]
+      }
+    },
+    {
+      "name": "cards_get",
+      "description": "A card with its lead, its pull request and its message counts (cardId from cards_list or an inbox message).",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "cardId": { "type": "string" } },
+        "required": ["cardId"]
+      }
+    },
+    {
+      "name": "inbox_wait",
+      "description": "Messages waiting for this agent (pending and delivered, unacked). Without waitSec it answers at once.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "orchestratorId": { "type": "string" },
+                  "key": { "type": "string" }
+                },
+                "required": ["orchestratorId", "key"]
+              },
+              {
+                "type": "object",
+                "properties": { "leadId": { "type": "string" }, "key": { "type": "string" } },
+                "required": ["leadId", "key"]
+              }
+            ]
+          },
+          "waitSec": { "type": "integer", "minimum": 1, "maximum": 55 }
+        },
+        "required": ["agent"]
+      }
+    }
+  ]
+}
