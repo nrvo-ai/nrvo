@@ -1,6 +1,6 @@
 // Feed polls, the sweep for due feeds, and waiting on jobs (jobs.list waitSec).
 
-import { env } from 'cloudflare:test';
+import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import type { FeedResult } from '@nrvo/documents/service';
 import { docSources } from '@nrvo/documents/workers';
 import { eq } from 'drizzle-orm';
@@ -140,12 +140,6 @@ describe('feed polls', () => {
     await spaceObject(s.spaceId).pollDueFeeds();
     expect((await jobsOf(s.spaceId)).filter((j) => j.kind === 'feed_poll')).toHaveLength(2);
   });
-
-  it('the account lists its spaces for the sweep', async () => {
-    const s = await spaceWith([]);
-    const { accountObject } = await import('./objects/stubs.ts');
-    expect(await accountObject(env).spaceIds()).toContain(s.spaceId);
-  });
 });
 
 describe('jobs.list waitSec', () => {
@@ -183,5 +177,57 @@ describe('jobs.list waitSec', () => {
     ).toEqual([]);
     expect(Date.now() - t0).toBeLessThan(2_000);
     await inSpace(s.spaceId, (db) => db.select().from(jobs));
+  });
+});
+
+describe("a space's own feed alarm", () => {
+  const alarmOf = (spaceId: string) =>
+    runInDurableObject(spaceObject(spaceId), (_o, state) => state.storage.getAlarm());
+
+  it('a space with a feed arms its alarm, and the alarm starts the poll of its due feed', async () => {
+    const s = await spaceWith([
+      { kind: 'rss', value: 'https://example.com/feed', trust: 'primary' },
+    ]);
+    // Never polled: due now; the alarm comes a minute after the object started (no burst).
+    const at = await alarmOf(s.spaceId);
+    expect(at).not.toBeNull();
+    expect(at!).toBeGreaterThan(Date.now() + 30_000);
+    expect(at!).toBeLessThanOrEqual(Date.now() + 60_000);
+    expect(await runDurableObjectAlarm(spaceObject(s.spaceId))).toBe(true);
+    const ran = Date.now();
+    expect(started.map((m) => m.kind)).toEqual(['feed_poll']);
+    // Its poll is running, so the feed is still due: the alarm waits a minute after it ran (no
+    // busy loop), and reads do not move it.
+    const next = await alarmOf(s.spaceId);
+    expect(next!).toBeGreaterThanOrEqual(ran + 59_000);
+    expect(next!).toBeLessThanOrEqual(ran + 61_000);
+    await call(s.ana, 'jobs.list', { spaceId: s.spaceId });
+    expect(await alarmOf(s.spaceId)).toBe(next);
+    // Polled now: the next alarm is the feed's interval away.
+    const [source] = await inSpace(s.spaceId, (db) => db.select().from(docSources));
+    await jobStep(s.spaceId, 'sources.jobPolled', {
+      jobId: (await jobsOf(s.spaceId))[0]!.id,
+      sourceId: source!.id,
+      result: { unchanged: true },
+    });
+    expect(await alarmOf(s.spaceId)).toBeGreaterThan(
+      Date.now() + source!.pollIntervalMin * 60_000 - 5_000,
+    );
+  });
+
+  it('reads do not postpone a due feed alarm', async () => {
+    const s = await spaceWith([
+      { kind: 'rss', value: 'https://example.com/feed', trust: 'primary' },
+    ]);
+    const at = await alarmOf(s.spaceId);
+    await new Promise((r) => setTimeout(r, 20));
+    await call(s.ana, 'jobs.list', { spaceId: s.spaceId });
+    await call(s.ana, 'sources.list', { spaceId: s.spaceId });
+    expect(await alarmOf(s.spaceId)).toBe(at);
+  });
+
+  it('a space without feeds has no alarm', async () => {
+    const s = await spaceWith([{ kind: 'domain', value: 'example.com', trust: 'primary' }]);
+    expect(await alarmOf(s.spaceId)).toBeNull();
   });
 });

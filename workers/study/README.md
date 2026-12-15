@@ -1,7 +1,8 @@
 # Study on Workers
 
-Study's Worker for open-compute: Study's own ops, MCP and OAuth, and the Study web app. The
-documents, wiki and recordings areas are not ported yet and stay hidden.
+Study's Worker for open-compute: Study's own ops, MCP and OAuth, documents (the allowlist,
+documents, snapshots, feeds; fetched by `services/fetch`), and the Study web app. The wiki and
+recordings areas are not ported yet and stay hidden.
 
 ## Develop
 
@@ -17,7 +18,17 @@ Text bindings, read from the build's environment: `STUDY_PUBLIC_URL` (required i
 `DEV_LOGIN` (`1`: email-only sign-in on localhost), `STUDY_REQUIRE_APPROVAL` (`0`: open sign-up),
 `SUPERADMIN_EMAILS`, `GOOGLE_CLIENT_ID`, `POSTHOG_HOST`, `STUDY_NODE_ENV`.
 
-Secrets (optional, set at deploy): `GOOGLE_CLIENT_SECRET`, `POSTHOG_KEY`.
+`FETCH_URL`: where the Worker reaches `services/fetch` (default `http://127.0.0.1:8790`).
+
+Secrets (optional, set at deploy): `GOOGLE_CLIENT_SECRET`, `POSTHOG_KEY`, `FETCH_SECRET` (shared
+with `services/fetch`; without it documents are never fetched and each fetch fails with "The
+fetch service is not configured.").
+
+Resources: the R2 bucket `study-documents` (snapshots' raw bytes; create it once with
+`ocd cf --system r2 buckets create --name study-documents`) and the Workflows `study-doc-fetch`
+and `study-feed-poll`. Feeds need no schedule: each space's object sets its own alarm for its
+next feed due. (No cron trigger: on the local daemon a Worker with one gets a second deployment
+on every deploy, and its Workflows' calls into objects then fail with `DO_VERSION_STALE`.)
 
 ## Deploy on open-compute (local daemon)
 
@@ -28,7 +39,17 @@ Build with the settings in the environment, then deploy with `ocd` (as Factory's
 URL=http://study.<account-id>.localhost:8787
 STUDY_NODE_ENV=development DEV_LOGIN=1 STUDY_REQUIRE_APPROVAL=0 STUDY_PUBLIC_URL=$URL \
   npm run build -w @nrvo/study-worker
-npm run deploy -w @nrvo/study-worker    # add -- --secrets-file <file> for GOOGLE_CLIENT_SECRET, POSTHOG_KEY
+npm run deploy -w @nrvo/study-worker -- --secrets-file ~/.config/nrvo-study/secrets.json
+```
+
+The secrets file holds `FETCH_SECRET` (and any of `GOOGLE_CLIENT_SECRET`, `POSTHOG_KEY`). Make it
+once without printing it, then start `services/fetch` with the same secret
+(`services/fetch/README.md`):
+
+```
+umask 077; mkdir -p ~/.config/nrvo-study
+[ -f ~/.config/nrvo-study/secrets.json ] ||
+  printf '{"FETCH_SECRET":"%s"}' "$(openssl rand -hex 32)" > ~/.config/nrvo-study/secrets.json
 ```
 
 ## Smoke checks
@@ -41,10 +62,14 @@ Needs `DEV_LOGIN=1` (it signs in as `smoke-study@example.com`). It checks that t
 report the unported areas, creates and renames a space (the rename reaches `spaces.list` through
 the space's outbox), lists the MCP tools with a personal access token (`spaces_list`, never
 `spaces_update`), and runs the OAuth flow with Factory's `smoke-oauth.mjs --expect-tool
-spaces_list`. Each run leaves one space behind.
+spaces_list`. Then it puts `example.com` on the space's allowlist, proposes and approves
+`https://example.com/`, waits on `jobs.list` (`waitSec`) for the fetch Workflow, reads the text
+and finds it with `documents.find "example domain"` (needs `services/fetch` running with this
+Worker's `FETCH_SECRET`, and the internet). Each run leaves one space behind.
 
 In a browser: sign in, create a space, open it (an overview with its topics and recent activity;
-no wiki, documents, sources, exports or recordings links), and connect an agent with OAuth (the
+documents and sources, no wiki, exports or recordings links), add a domain to the allowlist,
+propose and approve a page, and see it fetched, and connect an agent with OAuth (the
 consent page has Study's wording).
 
 ## Catalog parity

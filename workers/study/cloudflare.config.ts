@@ -32,8 +32,6 @@ export default defineConfig(({ mode }) => ({
       SpaceObject: exports.durableObject({ storage: 'sqlite' }),
       DocFetchFlow: exports.workflow({ name: 'study-doc-fetch' }),
       FeedPollFlow: exports.workflow({ name: 'study-feed-poll' }),
-      // Every 15 minutes: polls the feeds that are due in every space.
-      FeedSweepFlow: exports.workflow({ name: 'study-feed-sweep', schedules: '*/15 * * * *' }),
     },
     env: {
       ASSETS: bindings.assets(),
@@ -49,11 +47,6 @@ export default defineConfig(({ mode }) => ({
         name: 'study-feed-poll',
         worker: 'study',
         exportName: 'FeedPollFlow',
-      }),
-      FEED_SWEEP_FLOW: bindings.workflow({
-        name: 'study-feed-sweep',
-        worker: 'study',
-        exportName: 'FeedSweepFlow',
       }),
       // services/fetch (services/fetch/README.md); its secret FETCH_SECRET is set at deploy.
       FETCH_URL: text('FETCH_URL', 'http://127.0.0.1:8790'),

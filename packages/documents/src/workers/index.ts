@@ -12,5 +12,7 @@ export * from './jobsContract.ts';
 import './ops.ts';
 import './jobs.ts';
 
+export { nextPollAt } from './jobs.ts';
+
 export * from './schema.ts';
 export * from './urls.ts';

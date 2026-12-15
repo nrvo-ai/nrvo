@@ -3,8 +3,8 @@
 // system in one transaction of the space's object. Job rows are the host's (updateJob, startJob);
 // job writes are not change-logged (fetch results are source data, as on Postgres).
 
-import { defineOp, newScopedId } from '@nrvo/kernel';
-import { and, desc, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { type Db, defineOp, newScopedId } from '@nrvo/kernel';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { FeedKind } from '../service/contract.ts';
 import { documentsHost } from './config.ts';
 import {
@@ -456,7 +456,7 @@ defineOp({
 defineOp({
   name: 'sources.sweep',
   description:
-    "Internal (the scheduled sweep): start a feed_poll for each of the space's feeds that is due (never polled, or polled longer ago than its interval) and has no poll queued or running. At most one arxiv_query source per sweep.",
+    "Internal (the space's feed alarm): start a feed_poll for each of the space's feeds that is due (never polled, or polled longer ago than its interval) and has no poll queued or running. At most one arxiv_query source per sweep.",
   kind: 'write',
   surfaces: ['internal'],
   home: ({ spaceId }) => spaceRef(spaceId),
@@ -485,3 +485,20 @@ defineOp({
     return { started };
   },
 });
+
+/**
+ * When the space's next feed poll is due (ms since the epoch; a feed never polled is due since
+ * long ago), or null when the space has no polled feeds. Stable between calls: it never reads
+ * the clock. The space object keeps its alarm there.
+ */
+export async function nextPollAt(db: Db): Promise<number | null> {
+  const [row] = await db
+    .select({
+      at: sql<
+        number | null
+      >`min(coalesce(${docSources.lastPolledAt}, 0) + ${docSources.pollIntervalMin} * 60000)`,
+    })
+    .from(docSources)
+    .where(inArray(docSources.kind, POLLED_KINDS as (typeof docSources.kind._.data)[]));
+  return row?.at == null ? null : Number(row.at);
+}

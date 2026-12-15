@@ -28,7 +28,6 @@ export default defineWorkersConfig({
           workflows: {
             DOC_FETCH_FLOW: { name: 'study-doc-fetch', className: 'DocFetchFlow' },
             FEED_POLL_FLOW: { name: 'study-feed-poll', className: 'FeedPollFlow' },
-            FEED_SWEEP_FLOW: { name: 'study-feed-sweep', className: 'FeedSweepFlow' },
           },
           r2Buckets: ['DOCUMENTS'],
           bindings: {

@@ -87,15 +87,6 @@ export class AccountObject extends AccountObjectBase<Env> {
     });
   }
 
-  /** Every started space (the feed sweep visits each). */
-  async spaceIds(): Promise<string[]> {
-    const rows = await this.db
-      .select({ id: spacesIndex.id })
-      .from(spacesIndex)
-      .where(eq(spacesIndex.initialized, true));
-    return rows.map((r) => r.id);
-  }
-
   /** Display names of users by id (unknown ids are left out). */
   async userNames(ids: string[]): Promise<Record<string, string>> {
     if (!ids.length) return {};

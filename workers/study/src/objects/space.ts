@@ -3,6 +3,7 @@
 // (src/ops/spaces.ts, changes.ts, jobs.ts). What the account's index of spaces must reflect (the
 // space was created, its name or settings changed) leaves through the outbox.
 
+import { nextPollAt } from '@nrvo/documents/workers';
 import { type OpOutcome, ScopedObjectBase } from '@nrvo/host';
 import type { Actor, ObjectRef, Surface, TeamRole } from '@nrvo/kernel';
 import { migrate } from 'drizzle-orm/durable-sqlite/migrator';
@@ -17,6 +18,9 @@ import { accountObject } from './stubs.ts';
 
 /** The outbox messages a space object sends (to the account's index). */
 export const SPACE_MESSAGES = ['space.indexed', 'space.updated'] as const;
+
+/** The soonest a space's feed alarm fires again (a poll still running keeps its feed due). */
+const FEED_ALARM_MIN_MS = 60_000;
 
 type JobStarter = (m: JobStart) => Promise<void>;
 let testStarter: JobStarter | null = null;
@@ -118,7 +122,31 @@ export class SpaceObject extends ScopedObjectBase<Env> {
     return out.data;
   }
 
-  /** The scheduled sweep: start a poll of each due feed (sources.sweep); how many started. */
+  /**
+   * When the feed alarm last ran (in memory). It starts at the object's start, so a new feed or a
+   * restart polls a minute later, never in a burst.
+   */
+  #feedAlarmRanAt = Date.now();
+
+  /**
+   * The space's feeds poll themselves: the object's alarm (beside the outbox's) is kept at the
+   * next feed due, and at least a minute after the feed alarm last ran, so a poll still running
+   * (its feed stays due) never makes it spin. Runs after every op: the answer must not depend on
+   * the clock, or each read would move the alarm.
+   */
+  protected override async ownAlarmAt(): Promise<number | null> {
+    const at = await nextPollAt(this.db);
+    return at === null ? null : Math.max(at, this.#feedAlarmRanAt + FEED_ALARM_MIN_MS);
+  }
+
+  protected override async onAlarm(): Promise<void> {
+    const at = await nextPollAt(this.db);
+    if (at === null || at > Date.now()) return;
+    this.#feedAlarmRanAt = Date.now();
+    await this.pollDueFeeds();
+  }
+
+  /** Start a poll of each due feed (sources.sweep); how many started. */
   async pollDueFeeds(): Promise<number> {
     const self = this.self ?? spaceRefOfName((this.ctx.id as { name?: string }).name);
     const out = (await this.jobStep('sources.sweep', { spaceId: self.id })) as { started: number };
