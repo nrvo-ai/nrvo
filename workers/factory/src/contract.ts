@@ -156,6 +156,7 @@ export const factoryOpInputs = {
       .describe('The GitHub account to connect, when the person administers several.'),
   }),
   'installations.list': z.object({ teamId: Id }),
+  'repos.protection': z.object({ teamId: Id }),
   /** Internal (no web or MCP surface): the team half of an install claim, run by /github/setup. */
   'installations.importRepos': z.object({
     teamId: Id,
@@ -390,6 +391,13 @@ export interface FactoryOpOutputs {
   'installations.start': { installUrl: string };
   'installations.connect': { connectUrl: string };
   'installations.list': InstallationWithRepos[];
+  'repos.protection': {
+    repoId: string;
+    protected: boolean;
+    /** True when GitHub could not be asked; reason then names the step. */
+    unknown: boolean;
+    reason: string | null;
+  }[];
   'installations.importRepos': { ok: true };
   'github.token': { token: string; expiresAt: string; repoFullName: string };
   /** `pullChecks`: the pulls (pullIdOf) to check again after a delay (PrCheckFlow). */

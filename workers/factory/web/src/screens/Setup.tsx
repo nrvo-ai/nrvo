@@ -91,6 +91,8 @@ export function Setup() {
 function GitHubSection({ choose }: { choose: string[] }) {
   const { team } = useTeam();
   const installs = useOp(qk.installations(team.id), 'installations.list', { teamId: team.id });
+  const protection = useOp(qk.repoProtection(team.id), 'repos.protection', { teamId: team.id });
+  const protectionOf = (id: string) => protection.data?.find((p) => p.repoId === id);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<unknown>(null);
   /** Off to GitHub: install the App, or sign in to connect an installation (of `accountLogin`). */
@@ -156,30 +158,56 @@ function GitHubSection({ choose }: { choose: string[] }) {
       ) : !installs.data ? (
         <Loading />
       ) : installs.data.length ? (
-        <ul className="flex flex-col gap-3">
-          {installs.data.map((i) => (
-            <li key={i.id} className="rounded-card border border-si-line bg-si-panel p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{i.accountLogin}</span>
-                <Badge variant="outline">
-                  {i.accountType === 'Organization' ? 'organization' : 'user'}
-                </Badge>
-                {i.suspended && <Badge variant="destructive">suspended</Badge>}
-              </div>
-              {i.repos.length ? (
-                <ul className="mt-2 flex flex-col gap-1 text-sm">
-                  {i.repos.map((r) => (
-                    <li key={r.id} className="break-all text-si-muted">
-                      {r.fullName}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-2 text-sm text-si-dim">No repositories selected.</p>
-              )}
-            </li>
-          ))}
-        </ul>
+        <>
+          <Muted>Leads get GitHub tokens only for protected repositories.</Muted>
+          {protection.error ? (
+            <ErrorText error={protection.error} />
+          ) : (
+            !protection.data && <Loading label="Checking protection…" />
+          )}
+          <ul className="flex flex-col gap-3">
+            {installs.data.map((i) => (
+              <li key={i.id} className="rounded-card border border-si-line bg-si-panel p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{i.accountLogin}</span>
+                  <Badge variant="outline">
+                    {i.accountType === 'Organization' ? 'organization' : 'user'}
+                  </Badge>
+                  {i.suspended && <Badge variant="destructive">suspended</Badge>}
+                </div>
+                {i.repos.length ? (
+                  <ul className="mt-2 flex flex-col gap-1 text-sm">
+                    {i.repos.map((r) => {
+                      const p = protectionOf(r.id);
+                      return (
+                        <li key={r.id} className="break-all text-si-muted">
+                          <span className="mr-2">{r.fullName}</span>
+                          {p &&
+                            (p.protected ? (
+                              <Badge variant="outline">protected</Badge>
+                            ) : (
+                              <>
+                                <Badge variant={p.unknown ? 'secondary' : 'destructive'}>
+                                  {p.unknown ? 'unknown' : 'unprotected'}
+                                </Badge>
+                                <Muted>
+                                  {p.unknown
+                                    ? `Factory could not confirm it is protected (${p.reason}); leads get no token until it can.`
+                                    : p.reason}
+                                </Muted>
+                              </>
+                            ))}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm text-si-dim">No repositories selected.</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
       ) : (
         <Muted>No installation yet.</Muted>
       )}

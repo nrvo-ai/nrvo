@@ -1173,6 +1173,28 @@
     }
   },
   {
+    "name": "repos.protection",
+    "kind": "read",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Web: for each repository of a team’s installations, whether its default branch is protected by a ruleset that requires approval of the most recent push by someone other than its pusher and that the Factory App cannot bypass (protected: false comes with the reason; unknown: true means GitHub could not be asked, and the reason names the step). Leads get GitHub tokens only for protected repositories. Sorted by full name; answers are cached for a minute (unknown ones for 10 seconds).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "teamId"
+      ]
+    }
+  },
+  {
     "name": "teams.get",
     "kind": "read",
     "surfaces": [

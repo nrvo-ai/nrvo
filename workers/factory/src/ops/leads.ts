@@ -10,6 +10,7 @@ import {
   type Ctx,
   conflict,
   defineOp,
+  forbidden,
   newScopedId,
   notFound,
   type ScopeCtx,
@@ -27,6 +28,11 @@ import {
   teamInstallations,
 } from '../agents.ts';
 import { DEFAULT_PERMISSIONS, github } from '../github/api.ts';
+import {
+  couldNotConfirmMessage,
+  notProtectedMessage,
+  repoProtection,
+} from '../github/protection.ts';
 import { currentObject } from '../objects/current.ts';
 import { cards, issueLinks, leads, messages, repos } from '../schema.ts';
 import {
@@ -422,7 +428,15 @@ defineOp({
 });
 
 async function tokenFor(repo: RepoRow) {
-  const { token, expiresAt } = await github(currentObject().env).installationToken(
+  const env = currentObject().env;
+  const protection = await repoProtection(env, repo);
+  if (!protection.protected)
+    throw forbidden(
+      protection.unknown
+        ? couldNotConfirmMessage(repo.fullName, protection.reason)
+        : notProtectedMessage(repo.fullName, protection.reason),
+    );
+  const { token, expiresAt } = await github(env).installationToken(
     repo.installationId,
     repo.fullName,
     DEFAULT_PERMISSIONS,

@@ -9,6 +9,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGitHub } from './github/api.ts';
 import { type FakeGitHub, fakeGitHub } from './github/fake.ts';
+import { clearProtectionCache } from './github/protection.ts';
 import { handleGitHubSetup } from './github/setup.ts';
 import { installations, installStates, repos } from './schema.ts';
 import {
@@ -25,6 +26,7 @@ import {
 let gh: FakeGitHub;
 
 beforeEach(async () => {
+  clearProtectionCache();
   gh = fakeGitHub();
   useGitHub(gh);
   await setAccountSetting('GITHUB_APP_SLUG', 'factory-test');
@@ -167,6 +169,36 @@ describe('installations', () => {
       ['51', true, ['acme/alpha', 'acme/zeta']],
       ['52', false, ['ana/site']],
     ]);
+  });
+
+  it('repos.protection reports each repo, and only to the team', async () => {
+    const a = await teamOf('prot-a@x.io');
+    const b = await teamOf('prot-b@x.io');
+    await inAccount((db) =>
+      db
+        .insert(installations)
+        .values({ id: '61', teamId: a.teamId, accountLogin: 'acme', accountType: 'Organization' }),
+    );
+    const ids = {
+      api: idIn(a.teamId, 'repo'),
+      web: idIn(a.teamId, 'repo'),
+      www: idIn(a.teamId, 'repo'),
+    };
+    await inTeam(a.teamId, (db) =>
+      db.insert(repos).values([
+        { id: ids.www, githubId: 'g3', installationId: '61', fullName: 'acme/www' },
+        { id: ids.api, githubId: 'g1', installationId: '61', fullName: 'acme/api' },
+        { id: ids.web, githubId: 'g2', installationId: '61', fullName: 'acme/web' },
+      ]),
+    );
+    gh.protection.set('acme/web', { protected: false, reason: 'no approval rule' });
+    gh.protection.set('acme/www', { protected: false, unknown: true, reason: 'GitHub: rules' });
+    expect(await call(a.actor, 'repos.protection', { teamId: a.teamId })).toEqual([
+      { repoId: ids.api, protected: true, unknown: false, reason: null },
+      { repoId: ids.web, protected: false, unknown: false, reason: 'no approval rule' },
+      { repoId: ids.www, protected: false, unknown: true, reason: 'GitHub: rules' },
+    ]);
+    expect(await codeOf(call(b.actor, 'repos.protection', { teamId: a.teamId }))).toBe('not_found');
   });
 
   it('refuses a non-admin', async () => {
