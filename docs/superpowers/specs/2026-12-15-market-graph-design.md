@@ -309,6 +309,29 @@ authored snapshot (as of the start, for scored windows), and the model id of any
 - **Disguise** (`mask`): entity ids, tickers and names replaced by per-window aliases. It is a
   cheap extra, not the defence: driver levels and market events date a period no matter what.
 
+**Comparable windows (survivorship).** Free price data mostly omits companies that were delisted
+or went bankrupt, which flatters past windows unevenly. Every window, replay or live, is built the
+same way so windows can be compared:
+
+- **One universe rule, applied as of the window's start:** the top N assets by trailing 60-day
+  median dollar volume among those listed on that date (N = 1,000 by default; the rule is part of
+  the window and recorded with it). Never "the assets that exist today", and never "assets with
+  complete data through the window" — that filter is itself survivorship bias.
+- **Delistings are returns, not gaps.** An asset whose data ends inside a window is closed at its
+  last price plus a **delisting return**: the actual one when the source gives it, else a fixed
+  convention by reason (0% for mergers and acquisitions, −30% for performance delistings, after
+  Shumway 1997), recorded in the corporate-actions table with its source. A missing reason counts
+  as a performance delisting.
+- **Coverage is measured per window:** the share of the window's universe (by count and by
+  dollar volume) with complete data, and how many delistings were known vs assumed. A window
+  below a coverage floor (95% by dollar volume by default) is **not scored**; it stays available
+  for exploration, marked.
+- **Benchmarks come from the same universe:** besides the index ETF, each window's score is also
+  reported against the equal-weight return of its own universe, built with the same data and the
+  same delisting returns, so whatever bias remains affects strategy and benchmark alike.
+- Coverage, the universe rule and the delisting convention are shown with every score, and two
+  windows are compared only when their rules match.
+
 **Replay agents run sandboxed:** no web, no file system, no memory, no repository, and only the
 window's masked MCP tools (no `/query`). A strategy version is never scored on windows that
 overlap, in calendar time, the windows it learned from (purged and embargoed).
@@ -399,6 +422,9 @@ can't be improved by rewriting history.
   unadjusted bars with corporate actions; ALFRED vintages; a daily raw archive; universe as of a
   date; survivorship gaps reported.
 - Runs: `full` and `authored` on a base run; per-run immutable file sets; referenced runs kept.
+- Comparable windows: one universe rule as of the start (top 1,000 by dollar volume), delisting
+  returns (actual, else 0% mergers / −30% performance), per-window coverage with a 95% floor
+  for scoring, a same-universe equal-weight benchmark, scores shown with their rules.
 - Loop: deterministic decision clock; train/validation/sealed holdout; the post-cutoff clean pool
   as the main validation; disguise as a cheap extra; sandboxed replay agents without `/query`;
   purged and embargoed scoring; decision-level and pooled portfolio scores with confidence
