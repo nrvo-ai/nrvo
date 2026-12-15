@@ -79,6 +79,10 @@ workers/factory/      Factory: a Worker on open-compute (Durable Objects, Workfl
                       workers/factory/ARCHITECTURE.md)
 workers/study/        Study on Workers: its own ops, MCP and OAuth so far, serving apps/study/web
                       (workers/study/CLAUDE.md, workers/study/ARCHITECTURE.md)
+workers/markets/      Markets: a team's authored market graph, MCP and runs on the analysis service
+                      (workers/markets/CLAUDE.md, workers/markets/ARCHITECTURE.md)
+services/analysis/    the market analysis service: point-in-time store, runs, reads (Python, DuckDB; signed
+                      HTTP from workers/markets; docs/developers/market-analysis-v1.md)
 services/fetch/       the guarded document fetcher, extractor and feed reader Study's Workflows call
                       over signed HTTP (Node, Docker; services/fetch/CLAUDE.md)
 apps/stt/             speech-to-text service (Python, GPU; own image and CI job); contract in

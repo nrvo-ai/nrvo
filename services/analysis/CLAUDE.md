@@ -18,6 +18,9 @@ uv-managed, FastAPI. Not an npm workspace.
 
 ## Rules
 
+- `GET /schema` is built from the DDL (`src/analysis/schema.py`). The Worker commits its answer as
+  `workers/markets/src/analysis/schema.json`; after a table change regenerate it with `uv run python -m
+  analysis.schema > ../../workers/markets/src/analysis/schema.json` (a test fails when it is stale).
 - The Worker is the only caller. Never log request bodies or secrets.
 - Every computed table declares `kind` (`causal` or `windowed`) and carries `run_id` and
   `data_through`.

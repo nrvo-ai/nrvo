@@ -64,3 +64,17 @@ Contract: `docs/developers/market-analysis-v1.md`.
   same as `runs.start` with scope `full`, except that while a system-requested full run is still
   `queued` it returns that run instead of queuing another (no backlog after an outage, or when
   the cron fires twice). The kernel keeps internal ops apart from client ones, hence the second op.
+- **Reads for agents** (`src/ops/market.ts`, `src/ops/list.ts`). `market.entities` (search by
+  ticker or name, or lookup by id: the source of entity ids), `market.read` (named reads with
+  `asOf`) and `market.query` (guarded SQL over `run.*` and `cat.*`) are read ops: `prepare` checks
+  `requireDesk(…, 'read')` and then calls the service, `run` checks access again and returns the
+  answer, so the transaction awaits only `ctx.db`. One helper maps service errors for all three: a
+  permanent refusal is `bad_request` with the service's message, a transient failure is
+  `unavailable`. Limits are in the input schemas (entities ≤ 50, read and query ≤ 2000 rows,
+  query timeout ≤ 30 s); no op has `mask`. Every answer carries `runId`, `baseRunId` and
+  `snapshotSeq`. `market.query`'s description lists the tables from `src/analysis/schema.json`, a
+  committed snapshot of `GET /schema` (ops are static; the service is not called at build time);
+  the service's pytest compares the file with its live answer, so a table change that skips
+  regenerating it fails CI. `authored.list` pages the desk's own exposures, labels, memberships
+  (optionally of one label) and notes, newest-updated first (cursor `<updatedAt ms>:<id>`), with
+  no service call: it is how agents read notes, write-ups and other specialists' labels.

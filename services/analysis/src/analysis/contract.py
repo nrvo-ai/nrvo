@@ -1,4 +1,4 @@
-"""The wire contract of ``/runs``, ``/read`` and ``/entities`` (camelCase JSON).
+"""The wire contract of ``/runs``, ``/read``, ``/query``, ``/entities`` and ``/schema`` (camelCase JSON).
 
 See ``docs/developers/market-analysis-v1.md``.
 """
@@ -145,3 +145,19 @@ class EntityHit(Wire):
     ticker: str | None
     name: str | None
     score: int
+
+
+class SchemaColumn(Wire):
+    name: str
+    type: str
+
+
+class SchemaTable(Wire):
+    name: str
+    schema_: Literal["run", "cat"] = Field(alias="schema")
+    kind: Literal["causal", "windowed", "metadata", "catalog"]
+    columns: list[SchemaColumn]
+
+
+class SchemaResult(Wire):
+    tables: list[SchemaTable]

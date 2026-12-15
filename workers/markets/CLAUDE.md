@@ -22,9 +22,11 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
                   desk.indexed and run.start); stubs.ts, current.ts
   schema/         account.ts and desk.ts: the SQLite tables on each side; columns.ts
   analysis/       contract.ts (zod mirror of the service's wire models), client.ts (signed client,
-                  setAnalysisServiceForTests)
+                  setAnalysisServiceForTests), schema.json (a committed snapshot of GET /schema, the
+                  table list in market.query's description)
   ops/            account.ts (desks.list, tokens), authored.ts (exposures, notes), labels.ts (labels,
-                  memberships), graph.ts (graph.neighbors), changes.ts, runs.ts (runs.start,
+                  memberships), list.ts (authored.list), market.ts (market.entities, market.read, market.query),
+                  graph.ts (graph.neighbors), changes.ts, runs.ts (runs.start,
                   runs.list, runs.get, the internal runs.nightly; deliverRunStart)
   snapshot.ts     authored snapshots as of a change sequence, rebuilt from the change log
   test/           helpers (sign-up, call through the router, a fake service over the fixtures)
@@ -45,6 +47,11 @@ drizzle/        account/ and desk/: one migration set per kind of object
   run without throwing). An exposure's entity ids are checked there: unknown ids (tickers
   included) are `bad_request` with the closest entities, an unreachable service is `unavailable`,
   and nothing unchecked is written.
+- **Service reads** (`market.*`) call the service in `prepare` after `requireDesk(…, 'read')`; `run`
+  re-checks access and returns the answer. `serviceCall` (src/ops/market.ts) maps a permanent
+  `AnalysisServiceError` to `bad_request` and a transient one to `unavailable`. No op takes `mask`.
+  After a service change to the tables, regenerate `src/analysis/schema.json` (see the contract doc's
+  Schema section; the service's pytest fails when it is stale) and review the catalog snapshot.
 - **Every authored write records its change** (`ctx.record`, before/after snapshots, `teamId` =
   the desk) and publishes `invalidate` on `scope:desk:<deskId>`. Snapshots of the authored data as
   of a change are rebuilt from the log, so a write that skips `ctx.record` is a bug. Summaries

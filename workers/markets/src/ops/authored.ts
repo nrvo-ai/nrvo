@@ -100,7 +100,7 @@ export const exposureOut = (deskId: string, r: ExposureRow): ExposureOut => ({
   updatedAt: iso(r.updatedAt),
 });
 
-const noteOut = (deskId: string, r: NoteRow): NoteOut => ({
+export const noteOut = (deskId: string, r: NoteRow): NoteOut => ({
   id: r.id,
   deskId,
   kind: r.kind,

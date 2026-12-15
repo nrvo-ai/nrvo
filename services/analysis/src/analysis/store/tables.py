@@ -77,6 +77,14 @@ def create_tables(con: duckdb.DuckDBPyConnection, specs: Sequence[TableSpec]) ->
         con.execute(f"CREATE TABLE {spec.name} ({', '.join(cols)})")
 
 
+# The run file's own tables, besides the computed ones (shared by the executor and GET /schema).
+RUN_INFO_DDL = (
+    "CREATE TABLE run_info (run_id VARCHAR, scope VARCHAR, base_run_id VARCHAR, "
+    "snapshot_seq BIGINT, data_through DATE)"
+)
+SNAPSHOT_DDL = "CREATE TABLE snapshot (snapshot JSON)"
+
+
 def run_file(data_dir: str | Path, run_id: str) -> Path:
     """``<data_dir>/runs/<run_id>.duckdb``; creates the ``runs`` directory."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):

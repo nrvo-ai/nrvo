@@ -21,7 +21,15 @@ import duckdb
 from .config import Settings
 from .contract import AuthoredSnapshot, Orphan, Run, RunRequest
 from .store.catalog import Catalog
-from .store.tables import REGISTRY, cat_file, create_tables, run_file, seal_run_file
+from .store.tables import (
+    REGISTRY,
+    RUN_INFO_DDL,
+    SNAPSHOT_DDL,
+    cat_file,
+    create_tables,
+    run_file,
+    seal_run_file,
+)
 
 log = logging.getLogger("analysis.runs")
 
@@ -213,14 +221,11 @@ class RunManager:
         con = duckdb.connect(str(run_file(self._settings.data_dir, run_id)))
         try:
             create_tables(con, list(REGISTRY.values()))
-            con.execute(
-                "CREATE TABLE run_info (run_id VARCHAR, scope VARCHAR, base_run_id VARCHAR, "
-                "snapshot_seq BIGINT, data_through DATE)"
-            )
+            con.execute(RUN_INFO_DDL)
             con.execute(
                 "INSERT INTO run_info VALUES (?, ?, ?, ?, ?)", [run_id, req.scope, base, snap.seq, data_through]
             )
-            con.execute("CREATE TABLE snapshot (snapshot JSON)")
+            con.execute(SNAPSHOT_DDL)
             con.execute("INSERT INTO snapshot VALUES (?)", [snap.model_dump_json(by_alias=True)])
         finally:
             con.close()

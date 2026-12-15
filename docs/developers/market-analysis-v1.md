@@ -185,6 +185,32 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, columns: [string
   `422 query_not_in_replay`, `422 unknown_run`, `422 no_run` (not permanent), `422 invalid_request`
   (bad body or bounds), `503 query_busy` and `503 read_failed` (not permanent).
 
+## Schema
+
+### GET /schema
+
+Empty body, signed (path `/schema`). Answers `200`:
+
+```
+{ tables: [ { name: string, schema: 'run'|'cat', kind: 'causal'|'windowed'|'metadata'|'catalog',
+              columns: [ { name: string, type: string } ] } ] }
+```
+
+The tables `POST /query` can see, `name` qualified as a query writes it. Columns are read from the
+DDL itself (DuckDB `information_schema`), types as DuckDB names them (`VARCHAR`, `DATE`, ...), in
+column order:
+
+- `run.<table>` for each registered computed table, `kind` `causal` or `windowed`, with its declared
+  columns followed by `run_id`, `data_through` (and `pit_date` when windowed);
+- `run.run_info` and `run.snapshot`, `kind` `metadata`;
+- `cat.entities`, `cat.entity_attrs` and `cat.aliases`, `kind` `catalog` (the frozen catalog; the live
+  catalog's `runs` bookkeeping is not visible).
+
+The Worker commits this answer as `workers/markets/src/analysis/schema.json` for `market.query`'s
+description (ops are static; the service is not called at build time). A service test fails when the
+file differs; regenerate it from `services/analysis` with
+`uv run python -m analysis.schema > ../../workers/markets/src/analysis/schema.json`.
+
 ## Errors
 
 `{"code": string, "message": string, "permanent": boolean}`.

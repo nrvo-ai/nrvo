@@ -25,7 +25,7 @@ ATTRS = ("ticker", "name", "sic", "exchange", "listed", "delisted", "delist_reas
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 _ID = re.compile(r"e_[a-z2-7]{16}")
 
-_SCHEMA = f"""
+CATALOG_DDL = f"""
 CREATE TABLE IF NOT EXISTS entities (
     id VARCHAR PRIMARY KEY,
     kind VARCHAR NOT NULL CHECK (kind IN ({", ".join(repr(k) for k in KINDS)})),
@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS aliases (
     new_id VARCHAR NOT NULL,
     "at" TIMESTAMP NOT NULL
 );
+"""
+_SCHEMA = CATALOG_DDL + """
 CREATE SEQUENCE IF NOT EXISTS runs_seq;
 CREATE TABLE IF NOT EXISTS runs (
     n BIGINT NOT NULL DEFAULT nextval('runs_seq'),

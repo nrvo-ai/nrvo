@@ -24,7 +24,7 @@ import { type LabelRow, labels, type MembershipRow, memberships } from '../schem
 import { deskRef, preparing, requireDesk } from '../scopes.ts';
 import { changed, checkEntities, display, iso } from './authored.ts';
 
-const labelOut = (deskId: string, r: LabelRow): LabelOut => ({
+export const labelOut = (deskId: string, r: LabelRow): LabelOut => ({
   id: r.id,
   deskId,
   name: r.name,
@@ -37,7 +37,7 @@ const labelOut = (deskId: string, r: LabelRow): LabelOut => ({
   updatedAt: iso(r.updatedAt),
 });
 
-const membershipOut = (deskId: string, r: MembershipRow): MembershipOut => ({
+export const membershipOut = (deskId: string, r: MembershipRow): MembershipOut => ({
   id: r.id,
   deskId,
   labelId: r.labelId,

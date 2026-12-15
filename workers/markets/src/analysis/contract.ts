@@ -142,6 +142,16 @@ export const EntityHit = z.strictObject({
   score: z.number().int(),
 });
 
+export const SchemaTable = z.strictObject({
+  /** Qualified as a query writes it: `run.<table>` or `cat.<table>`. */
+  name: z.string(),
+  schema: z.enum(['run', 'cat']),
+  kind: z.enum(['causal', 'windowed', 'metadata', 'catalog']),
+  columns: z.array(z.strictObject({ name: z.string(), type: z.string() })),
+});
+
+export const SchemaResult = z.strictObject({ tables: z.array(SchemaTable) });
+
 export const ServiceError = z.object({
   code: z.string(),
   message: z.string(),
@@ -160,6 +170,7 @@ export type ReadResult = z.infer<typeof ReadResult>;
 export type QueryRequest = z.input<typeof QueryRequest>;
 export type QueryResult = z.infer<typeof QueryResult>;
 export type EntityHit = z.infer<typeof EntityHit>;
+export type SchemaResult = z.infer<typeof SchemaResult>;
 export type ServiceError = z.infer<typeof ServiceError>;
 
 /** GET /entities: exactly one of a search (`q`) or a lookup by id (`ids`, at most 50). */

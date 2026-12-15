@@ -5,7 +5,7 @@
 // 5xx is transient. Tests replace the client with setAnalysisServiceForTests.
 
 import { signRequest } from '@nrvo/kernel/sign';
-import { z } from 'zod';
+import type { z } from 'zod';
 import type { Env } from '../env.ts';
 import {
   type EntitiesRequest,
@@ -18,6 +18,7 @@ import {
   ReadResult,
   Run,
   RunRequest,
+  SchemaResult,
   ServiceError,
 } from './contract.ts';
 
@@ -29,8 +30,8 @@ export interface AnalysisService {
   getRun(runId: string): Promise<Run>;
   read(req: ReadRequest): Promise<ReadResult>;
   query(req: QueryRequest): Promise<QueryResult>;
-  /** GET /schema (the computed tables a query can see); the route and its shape are to come. */
-  schema(): Promise<unknown>;
+  /** GET /schema: the tables `query` can see, with kinds and columns. */
+  schema(): Promise<SchemaResult>;
 }
 
 export class AnalysisServiceError extends Error {
@@ -147,7 +148,7 @@ export function analysisService(
     },
     read: async (req) => call('POST', '/read', ReadResult, { body: wire(ReadRequest, req) }),
     query: async (req) => call('POST', '/query', QueryResult, { body: wire(QueryRequest, req) }),
-    schema: () => call('GET', '/schema', z.unknown()),
+    schema: () => call('GET', '/schema', SchemaResult),
   };
 }
 

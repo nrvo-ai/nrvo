@@ -14,6 +14,7 @@ from .contract import Day, EntityHit, QueryRequest, ReadRequest, Run, RunRequest
 from .query import execute_query
 from .reads import ReadError, execute_read
 from .runs import RunManager
+from .schema import describe_schema
 from .sign import verify_request
 from .store.catalog import Catalog
 
@@ -93,6 +94,10 @@ def create_app(settings: Settings) -> FastAPI:
         except ReadError as e:
             return error_response(e.status, e.code, str(e), e.permanent)
         return JSONResponse(result.model_dump(mode="json", by_alias=True))
+
+    @app.get("/schema")
+    def schema():
+        return JSONResponse(describe_schema().model_dump(mode="json", by_alias=True))
 
     @app.get("/entities")
     def entities(

@@ -4,7 +4,13 @@
 import { type TokenInfo, tokenOpInputs } from '@nrvo/host';
 import { registerChangeEntity, scopeTopic, useOpInputs } from '@nrvo/kernel';
 import { z } from 'zod';
-import { Day, type Run } from './analysis/contract.ts';
+import {
+  Day,
+  type EntityHit,
+  type QueryResult,
+  type ReadResult,
+  type Run,
+} from './analysis/contract.ts';
 import { labelRevertGuard, membershipRevertGuard } from './revertGuards.ts';
 import {
   type Citation,
@@ -105,6 +111,39 @@ export const marketOpInputs = {
     limit: z.number().int().min(1).max(200).default(50),
     direction: z.enum(['out', 'in', 'both']).default('both'),
   }),
+  'authored.list': z.object({
+    deskId,
+    kind: z.enum(['exposure', 'label', 'membership', 'note']),
+    labelId: itemId.optional(),
+    limit: z.number().int().min(1).max(200).default(50),
+    cursor: z.string().min(1).max(200).optional(),
+  }),
+  'market.entities': z
+    .object({
+      deskId,
+      q: z.string().trim().min(1).max(200).optional(),
+      ids: z.array(z.string().min(1).max(64)).min(1).max(50).optional(),
+      asOf: Day.optional(),
+      limit: z.number().int().min(1).max(50).default(10),
+    })
+    .refine((i) => (i.q === undefined) !== (i.ids === undefined), {
+      message: 'Pass exactly one of q (a search) and ids (a lookup).',
+    }),
+  'market.read': z.object({
+    deskId,
+    name: z.string().trim().min(1).max(100),
+    params: z.record(z.string(), z.unknown()).default({}),
+    asOf: Day.optional(),
+    runId: z.string().min(1).max(64).optional(),
+    limit: z.number().int().min(1).max(2000).default(200),
+  }),
+  'market.query': z.object({
+    deskId,
+    sql: z.string().min(1).max(20_000),
+    runId: z.string().min(1).max(64).optional(),
+    limit: z.number().int().min(1).max(2000).default(500),
+    timeoutMs: z.number().int().min(1).max(30_000).default(15_000),
+  }),
   'changes.list': z.object({
     deskId,
     limit: z.number().int().min(1).max(200).default(50),
@@ -169,6 +208,12 @@ export interface MembershipOut {
   until: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** authored.list: one page of the desk's items of `kind` (an item's shape is that kind's), newest-updated first. */
+export interface AuthoredListOut {
+  items: (ExposureOut | LabelOut | MembershipOut | NoteOut)[];
+  nextCursor: string | null;
 }
 
 /** An exposure reached by graph.neighbors: `depth` is its hops from the start entity (1 = touches it). */
@@ -243,6 +288,10 @@ declare module '@nrvo/kernel' {
       'labels.endMember': MembershipOut;
       'labels.removeMember': { id: string; deleted: true };
       'graph.neighbors': { edges: NeighborEdge[]; truncated: boolean };
+      'authored.list': AuthoredListOut;
+      'market.entities': EntityHit[];
+      'market.read': ReadResult;
+      'market.query': QueryResult;
       'changes.list': ChangeOut[];
       'changes.revert': { changeId: string };
       'changes.revertGroup': { groupId: string; reverted: number };
