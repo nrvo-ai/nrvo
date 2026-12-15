@@ -151,7 +151,9 @@ describe('GitHub Workflows', () => {
     const { teamId } = await claimedTeam('retry@x.io');
     const teamLookups = vi.spyOn(AccountObject.prototype, 'teamOfInstallation');
     const applies = vi.spyOn(TeamObject.prototype, 'applyGitHubEvent');
-    // The apply fails once (GitHub cannot say whether the author is an org member), then works.
+    // The apply fails once (GitHub cannot say whether the author is an org member), then works:
+    // alice is a private member, so her request makes a card.
+    gh.orgMembers.add('nrvo-ai:alice');
     const isOrgMember = gh.isOrgMember;
     let down = true;
     gh.isOrgMember = async (...args) => {

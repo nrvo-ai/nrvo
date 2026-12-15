@@ -18,7 +18,6 @@ import {
 } from '@nrvo/kernel';
 import { and, eq, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
 import { type Env, settings } from '../env.ts';
-import { releaseCard } from '../held.ts';
 import { currentObject } from '../objects/current.ts';
 import { accountObject } from '../objects/stubs.ts';
 import { appliedDeliveries, cards, issueLinks, leads, messages, pulls, repos } from '../schema.ts';
@@ -87,7 +86,6 @@ async function insertMessage(
     leadId: string | null;
     cardId: string | null;
     kind: MessageKind;
-    held: boolean;
     source: MessageSource;
   },
 ): Promise<string | null> {
@@ -100,7 +98,7 @@ async function insertMessage(
       leadId: m.leadId,
       cardId: m.cardId,
       kind: m.kind,
-      state: m.held ? 'held' : 'pending',
+      state: 'pending',
       ...m.source,
     })
     .onConflictDoNothing()
@@ -111,20 +109,18 @@ async function insertMessage(
     entity: 'message',
     entityId: row.id,
     kind: 'create',
-    summary: `${row.kind} on ${row.repoFullName}#${row.number}${from}${m.held ? ' (held)' : ''}`,
+    summary: `${row.kind} on ${row.repoFullName}#${row.number}${from}`,
     showId: null,
     teamId: row.teamId,
     after: snapshot(row),
   });
   invalidate(w, scopeTopic('team', row.teamId), 'message', row.id);
-  // Held messages wait for a person; the agent hears of them once approved.
-  if (!m.held)
-    invalidate(
-      w,
-      m.leadId ? scopeTopic('lead', m.leadId) : scopeTopic('orchestrator', m.teamId),
-      'message',
-      row.id,
-    );
+  invalidate(
+    w,
+    m.leadId ? scopeTopic('lead', m.leadId) : scopeTopic('orchestrator', m.teamId),
+    'message',
+    row.id,
+  );
   return row.id;
 }
 
@@ -181,7 +177,7 @@ async function newCard(w: Writer, a: Extract<Action, { do: 'card' }>): Promise<v
       sourceNumber: a.number,
       issueNumber: a.source === 'issue' ? a.number : null,
       lane: 'requested',
-      held: a.held,
+      held: false,
     })
     .returning();
   await w.ctx.record({
@@ -200,7 +196,6 @@ async function newCard(w: Writer, a: Extract<Action, { do: 'card' }>): Promise<v
     leadId: null,
     cardId: card!.id,
     kind: 'new_request',
-    held: a.held,
     source: a.mention,
   });
   // The same request stored meanwhile: roll back this card; the retry skips it.
@@ -354,17 +349,12 @@ async function applyAll(w: Writer, actions: Action[]): Promise<void> {
           leadId: lead?.leadId ?? null,
           cardId: lead?.cardId ?? orchestrator?.cardId ?? null,
           kind: a.kind,
-          held: a.held,
           source: { ...a.source, githubId },
         });
         break;
       }
       case 'card':
         await newCard(w, a);
-        break;
-      case 'release':
-        // A trusted person asked for a held card on GitHub: the card and its request go through.
-        await releaseCard(w.ctx.db, a.cardId, w.ctx, "a member's @agent on GitHub");
         break;
       case 'mirrorPull':
         await mirrorPull(w, a);
@@ -456,7 +446,6 @@ async function loadContext(
     ? await db
         .select({
           cardId: cards.id,
-          held: cards.held,
           source: cards.source,
           sourceNumber: cards.sourceNumber,
           issueNumber: cards.issueNumber,
@@ -476,7 +465,7 @@ async function loadContext(
     const c = open.find((c) =>
       on === 'issue' ? c.issueNumber === number : c.source === 'pr' && c.sourceNumber === number,
     );
-    return c ? { cardId: c.cardId, held: c.held } : null;
+    return c ? { cardId: c.cardId } : null;
   };
 
   return {
@@ -528,20 +517,31 @@ function needsHeadRepo(
   return null;
 }
 
-/** Where each routed event names what someone wrote, with its author and author_association. */
-const AUTHORED: Record<string, { action: string; item: 'comment' | 'issue' | 'review' }> = {
-  issue_comment: { action: 'created', item: 'comment' },
-  issues: { action: 'opened', item: 'issue' },
-  pull_request_review: { action: 'submitted', item: 'review' },
-  pull_request_review_comment: { action: 'created', item: 'comment' },
+/**
+ * Where each routed event names what someone wrote, with its author and author_association: the
+ * actions whose text (or, for an edited issue, its lead link) must come from a trusted author.
+ */
+export const AUTHORED: Record<
+  string,
+  { actions: readonly string[]; item: 'comment' | 'issue' | 'review' }
+> = {
+  issue_comment: { actions: ['created'], item: 'comment' },
+  issues: { actions: ['opened', 'edited'], item: 'issue' },
+  pull_request_review: { actions: ['submitted'], item: 'review' },
+  pull_request_review_comment: { actions: ['created'], item: 'comment' },
 };
+
+/** Whether an event's action is one AUTHORED gates on its author. */
+export function isAuthored(event: string, action: unknown): boolean {
+  return AUTHORED[event]?.actions.includes(String(action)) ?? false;
+}
 
 /**
  * GitHub reports an organization member whose membership is private as CONTRIBUTOR, NONE or a
- * first-timer on a public repo, so routing alone would hold their requests. For an untrusted
+ * first-timer on a public repo, so their requests would be dropped as untrusted. For an untrusted
  * person (not a bot) on an organization's installation, ask GitHub whether they are a member,
  * and route a member as MEMBER. The payload is copied, never changed. A lookup GitHub can't
- * answer throws, so the apply is retried rather than the request held by mistake.
+ * answer throws, so the apply is retried rather than the request dropped by mistake.
  */
 async function withPrivateMembers(
   env: Env,
@@ -550,7 +550,7 @@ async function withPrivateMembers(
   inst: { id: string; accountLogin: string; accountType: string },
 ): Promise<Json> {
   const authored = AUTHORED[event];
-  if (!authored || body.action !== authored.action || inst.accountType !== 'Organization')
+  if (!authored || !isAuthored(event, body.action) || inst.accountType !== 'Organization')
     return body;
   const item = body[authored.item];
   const login = item?.user?.login;
@@ -558,6 +558,15 @@ async function withPrivateMembers(
   if (isTrusted(String(item.author_association ?? ''))) return body;
   if (!(await github(env).isOrgMember(inst.id, inst.accountLogin, login))) return body;
   return { ...body, [authored.item]: { ...item, author_association: 'MEMBER' } };
+}
+
+/** The login of an authored item's author who is not trusted (null when trusted or not authored). */
+function untrustedAuthor(event: string, body: Json): string | null {
+  const authored = AUTHORED[event];
+  if (!authored || !isAuthored(event, body.action)) return null;
+  const item = body[authored.item];
+  if (isTrusted(String(item?.author_association ?? ''))) return null;
+  return String(item?.user?.login ?? '');
 }
 
 /** The payload with `repository.id` set to the team object's repo id (what routing compares). */
@@ -624,6 +633,11 @@ defineOp({
     if (body.repository?.id == null)
       return { kind: 'skip', summary: `skipped: ${event} names no repository` };
     const routed = await withPrivateMembers(env, event, body, inst);
+    // Only owners, members and collaborators reach Factory: anyone else's text is not applied, and
+    // the Workflow forgets the stored payload once this step is done.
+    const untrusted = untrustedAuthor(event, routed);
+    if (untrusted !== null)
+      return { kind: 'skip', summary: `skipped: author ${untrusted} not trusted` };
     // Whether routing will need the PR's head repository, which only GitHub knows.
     const fullName = String(body.repository.full_name);
     const [known] = await db
@@ -728,7 +742,6 @@ defineOp({
         do: 'message',
         to: { lead: { ...lead!, state: 'active' } },
         kind: 'conflict',
-        held: false,
         source: {
           repoFullName: repo.fullName,
           number,

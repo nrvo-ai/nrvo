@@ -32,6 +32,10 @@ import {
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 /** Held cards (an outsider's request) stay out of agents' sight until a person approves them. */
+/**
+ * Held cards stay out of agents' sight. Held rows are legacy (the old hold queue, closed by team
+ * migration 0003); nothing sets held any more, so this is a fail-closed guard only.
+ */
 const hiddenFromAgents = (ctx: ScopeCtx, card: CardRow) => card.held && ctx.actor.via === 'mcp';
 
 const summary = (c: CardRow, repoFullName: string): CardSummary => ({

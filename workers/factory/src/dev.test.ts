@@ -33,8 +33,7 @@ describe('dev.seed', () => {
     );
     expect(JSON.stringify(board)).toContain('lead:csv-export');
     expect(await inTeam(first.teamId, (db) => db.select().from(leads))).toHaveLength(2);
-    const held = await inTeam(first.teamId, (db) => db.select().from(messages));
-    expect(held.map((m) => m.state)).toEqual(['held']);
+    expect(await inTeam(first.teamId, (db) => db.select().from(messages))).toEqual([]);
     const installs = await inAccount((db) => db.select().from(installations));
     expect(installs.map((i) => i.teamId)).toEqual([first.teamId]);
   });

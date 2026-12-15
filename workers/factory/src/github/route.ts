@@ -1,7 +1,8 @@
 // The routing table (spec, "Message routing"): which GitHub event becomes which card, message,
 // PR mirror row or lane move. Pure: it reads the payload and the lookups in RouteContext (loaded
 // by apply.ts before the call) and returns actions; apply.ts writes them. A `repoId` is whatever
-// the payload's `repository.id` holds: apply.ts puts the team object's repo id there.
+// the payload's `repository.id` holds: apply.ts puts the team object's repo id there. Its authors
+// are trusted: github.event drops what anyone else wrote before routing.
 
 import type { MESSAGE_KINDS } from '../schema.ts';
 import type { PullSnapshot } from './api.ts';
@@ -33,7 +34,7 @@ export interface RouteContext {
   openCard(repoId: string, on: 'issue' | 'pr', number: number): OpenCard | null;
 }
 
-export type OpenCard = { cardId: string; held: boolean };
+export type OpenCard = { cardId: string };
 
 /** Installation events need no lookups. */
 export const NO_CONTEXT: RouteContext = {
@@ -61,7 +62,6 @@ export type Action =
       do: 'message';
       to: { lead: LeadRef } | { orchestrator: { teamId: string; cardId?: string } };
       kind: MessageKind;
-      held: boolean;
       source: MessageSource;
     }
   | {
@@ -72,8 +72,6 @@ export type Action =
       number: number;
       title: string;
       body: string;
-      /** Whether the new_request message to the orchestrator waits for a person's approval. */
-      held: boolean;
       mention: MessageSource;
     }
   | {
@@ -84,8 +82,6 @@ export type Action =
   | { do: 'lane'; cardId: string; lane: 'merged' | 'blocked' | 'building'; reason?: string }
   | { do: 'lead'; leadId: string; state: 'parked' | 'active' }
   | { do: 'link'; leadId: string; repoId: string; issueNumber: number }
-  /** A trusted person spoke up on a held card: the card and its held request go to the agents. */
-  | { do: 'release'; cardId: string }
   | {
       do: 'installation';
       installationId: string;
@@ -98,18 +94,9 @@ export type Action =
     }
   | { do: 'pullCheck'; repoId: string; number: number };
 
-/** Kinds that report what happened to the PR rather than what someone wrote: never held. */
-const NEVER_HELD: ReadonlySet<MessageKind> = new Set([
-  'merged',
-  'closed',
-  'reopened',
-  'ci_failed',
-  'conflict',
-]);
-
 const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
-/** Senders with write access skip the hold. */
+/** Owners, members and collaborators: the only authors whose GitHub text Factory acts on. */
 export function isTrusted(association: string): boolean {
   return TRUSTED.has(association);
 }
@@ -141,13 +128,7 @@ function message(
   kind: MessageKind,
   source: MessageSource,
 ): Action {
-  return {
-    do: 'message',
-    to,
-    kind,
-    held: !NEVER_HELD.has(kind) && !isTrusted(source.authorAssociation),
-    source,
-  };
+  return { do: 'message', to, kind, source };
 }
 
 /** Written by the app itself (its own comments and issues): ignored, so it cannot loop. */
@@ -189,19 +170,9 @@ function installationAction(event: string, p: Json): Action[] {
   }
 }
 
-/**
- * `@agent` where a card exists already (no lead yet): the orchestrator hears it on that card. A
- * trusted person speaking up on a held card approves it.
- */
+/** `@agent` where a card exists already (no lead yet): the orchestrator hears it on that card. */
 function toCard(teamId: string, card: OpenCard, mention: MessageSource): Action[] {
-  const release: Action[] =
-    card.held && isTrusted(mention.authorAssociation)
-      ? [{ do: 'release', cardId: card.cardId }]
-      : [];
-  return [
-    ...release,
-    message({ orchestrator: { teamId, cardId: card.cardId } }, 'mention', mention),
-  ];
+  return [message({ orchestrator: { teamId, cardId: card.cardId } }, 'mention', mention)];
 }
 
 /**
@@ -234,7 +205,6 @@ function adopt(
       number: pr.number,
       title: pr.title,
       body: pr.body,
-      held: !isTrusted(mention.authorAssociation),
       mention,
     },
   ];
@@ -300,7 +270,6 @@ export function routeEvent(
           number: issue.number,
           title: str(issue.title),
           body: str(issue.body),
-          held: !isTrusted(source.authorAssociation),
           mention: source,
         },
       ];
@@ -340,7 +309,6 @@ export function routeEvent(
           number: issue.number,
           title: str(issue.title),
           body,
-          held: !isTrusted(source.authorAssociation),
           mention: source,
         },
       ];

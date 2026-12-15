@@ -108,10 +108,6 @@ export const factoryOpInputs = {
       .describe('Where the answer was posted.'),
   }),
   'messages.list': z.object({ teamId: Id, states: z.array(MessageState).max(5).optional() }),
-  'messages.decide': z.object({
-    messageId: Id.describe('A held message (messageId from messages_list).'),
-    decision: z.enum(['approve', 'dismiss']),
-  }),
   'cards.create': z.object({
     teamId: Id,
     repoId: Id.describe('A repository of the team’s installation.'),
@@ -381,7 +377,6 @@ export interface FactoryOpOutputs {
   'inbox.wait': InboxMessage[];
   'inbox.ack': { ok: true };
   'messages.list': MessageSummary[];
-  'messages.decide': { ok: true };
   'cards.create': CardDetail;
   'leads.register': { leadId: string; key: string; label: string };
   'leads.attachPr': { ok: true };

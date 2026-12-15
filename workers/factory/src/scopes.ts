@@ -1,5 +1,5 @@
 // Factory's tenancy inside a team object: the team itself and its cards. Team owners and admins
-// manage (`manage`: approve held messages, retire leads, move cards); members read and write
+// manage (`manage`: retire leads, move cards); members read and write
 // (create cards, run orchestrators). The caller's role is the one the router read from the account
 // object for this call (`ctx.role`), never cached here. Missing access answers not_found.
 

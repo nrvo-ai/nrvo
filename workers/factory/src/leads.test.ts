@@ -3,10 +3,10 @@
 import { type Db, newId } from '@nrvo/kernel';
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { Env } from './env.ts';
 import { useGitHub } from './github/api.ts';
 import { type FakeGitHub, fakeGitHub } from './github/fake.ts';
 import { clearProtectionCache, notProtectedMessage, repoProtection } from './github/protection.ts';
-import type { Env } from './env.ts';
 import { cards, installations, leads, messages, repos } from './schema.ts';
 import { call, codeOf, idIn, inAccount, inTeam, signUp } from './test/helpers.ts';
 
