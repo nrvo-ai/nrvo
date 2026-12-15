@@ -5,11 +5,13 @@
 **Goal:** Study on Workers gets the documents module (the allowlist, documents, snapshots and sections, feeds, `spaces.resolveProposal`), with fetching, extraction and feed polls done by a new Docker service, `services/fetch`, and run as Workflows. The web app shows documents and sources.
 
 **Architecture:**
+
 - **Module copy.** A Workers copy of the documents module lives in `packages/documents/src/workers/` (`@nrvo/documents/workers`): SQLite tables, the same 14 ops with the same names, inputs, outputs and descriptions, and FTS5 keyword search. Study's `SpaceObject` hosts it.
 - **What a Worker can't do safely.** DNS-checked fetching, robots.txt, extraction in a worker thread and feed parsing run in `services/fetch`. That is a Node HTTP service reusing the module's own `net.ts`, `robots.ts`, `extractRun.ts` and `feeds.ts`, called through HMAC-signed requests.
 - **Background work.** Jobs are rows in the space's `jobs` table. Each job is started through the space's outbox as a Workflow (`DocFetchFlow`, `FeedPollFlow`). A scheduled Workflow (`FeedSweepFlow`, every 15 minutes) polls feeds that are due. Raw bytes go to R2.
 
 **Tech Stack:**
+
 - Cloudflare Workers, SQLite Durable Objects (FTS5), Workflows (including a cron schedule) and R2 on open-compute.
 - `@nrvo/kernel` and `@nrvo/host`, Drizzle (sqlite), zod 4.
 - Node 24 `node:http` for the service.
@@ -76,6 +78,7 @@ workers/study/src/
 ### Task 1: The pure layer — text helpers, URL and anchor copies, FTS query, and the service contract
 
 **Files:**
+
 - Create:
   - `packages/kernel/src/text.ts`: a verbatim copy of `packages/kernel-pg/src/text.ts`. Export it from `src/index.ts`.
   - `packages/documents/src/workers/urls.ts`: a copy of `../urls.ts` with `badRequest` from `@nrvo/kernel`.
@@ -89,6 +92,7 @@ workers/study/src/
   - `biome.json`: a new override for `packages/documents/src/workers/**` and `packages/documents/src/service/**`. It forbids `@nrvo/kernel-pg`, `@nrvo/host-node` and `@nrvo/host`, and the patterns `../schema.ts`, `../documents.ts`, `../anchors.ts`, `../jobs.ts`, `../net.ts`, `../urls.ts`, `../meaning.ts`, `../config.ts` and `../ops/**`. Message: "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files."
 
 **Interfaces:**
+
 - Produces:
   - `@nrvo/kernel`: `normTokens(text): string[]`, `distance(a, b): number` and `diffTokens(a, b): Hunk[]`.
   - `workers/urls.ts`: the same exports as `urls.ts`.
@@ -165,6 +169,7 @@ git commit -m "Documents: the pure layer for Workers (text helpers, URL copy, FT
 ### Task 2: `services/fetch` — the guarded fetcher behind signed HTTP
 
 **Files:**
+
 - Create:
   - `services/fetch/package.json` (`@nrvo/fetch-service`, private; deps `@nrvo/documents`; scripts `start`, `test`, `typecheck`).
   - `services/fetch/tsconfig.json` and `services/fetch/vitest.config.ts` (node).
@@ -177,6 +182,7 @@ git commit -m "Documents: the pure layer for Workers (text helpers, URL copy, FT
   - Root `CLAUDE.md` and `ARCHITECTURE.md`: one line each on `services/fetch`.
 
 **Interfaces:**
+
 - Consumes:
   - `service/contract.ts` and `service/sign.ts` (Task 1).
   - `@nrvo/documents/net` (`guardedFetch`, `FetchRefused`, `FetchPolicy`, `Resolver`).
@@ -200,15 +206,15 @@ git commit -m "Documents: the pure layer for Workers (text helpers, URL copy, FT
 These use the module's fixture server: start `packages/documents/test/server.ts` and import its resolver and `fixtureOnly`.
 
 ```ts
-it('answers 401 to an unsigned or stale request')                       // Review Focus 5
-it('fetches an allowed page: bytes and meta (sha256, contentType)')
-it('refuses a host not in allowHosts: 422 code "host", permanent')
-it('honours robots.txt on a redirect hop: 422 "robots"')
-it('answers 304 when etag matches')
-it('extracts HTML into text and sections (extractor "documents/2")')
-it('refuses a pathological HTML (too deep): 422 extract_refused')
-it('parses an RSS feed into items; unchanged on a matching etag')
-it('spaces two arxiv_query polls at least arxivIntervalMs apart')        // interval 200 in test
+it('answers 401 to an unsigned or stale request'); // Review Focus 5
+it('fetches an allowed page: bytes and meta (sha256, contentType)');
+it('refuses a host not in allowHosts: 422 code "host", permanent');
+it('honours robots.txt on a redirect hop: 422 "robots"');
+it('answers 304 when etag matches');
+it('extracts HTML into text and sections (extractor "documents/2")');
+it('refuses a pathological HTML (too deep): 422 extract_refused');
+it('parses an RSS feed into items; unchanged on a matching etag');
+it('spaces two arxiv_query polls at least arxivIntervalMs apart'); // interval 200 in test
 ```
 
 - [ ] **Step 2: Run the tests to make sure they fail**
@@ -240,6 +246,7 @@ git commit -m "services/fetch: the guarded document fetcher, extractor and feed 
 ### Task 3: The Workers copy — tables, writes, the allowlist and `spaces.resolveProposal`
 
 **Files:**
+
 - Create:
   - In `packages/documents/src/workers/`: `schema.ts`, `fts.sql`, `documents.ts`, `host.ts`, `config.ts`, `changes.ts`, `ops.ts` (the write and allowlist ops of this task; Task 4 adds the reads) and `index.ts`.
   - `workers/study/src/documents.ts`.
@@ -253,6 +260,7 @@ git commit -m "services/fetch: the guarded document fetcher, extractor and feed 
   - `biome.json`, the `workers/study/**` override: forbid the bare `@nrvo/documents`, but allow `/contract` and `/workers`.
 
 **Interfaces:**
+
 - Consumes: Task 1's `workers/urls.ts` and the kernel text helpers. `requireSpace`, `currentObject` and `enqueue` from 2a-2 and the host.
 - Produces:
   - **Tables** (`workers/schema.ts`): Postgres's columns in SQLite types.
@@ -265,38 +273,60 @@ git commit -m "services/fetch: the guarded document fetcher, extractor and feed 
 ```ts
 export type DocumentJobKind = 'doc_fetch' | 'doc_extract' | 'feed_poll';
 export interface DocumentsWorkerHost {
-  requireSpace(ctx: Ctx, spaceId: string, need: 'read' | 'write' | 'manage'): Promise<{ teamId: string }>;
-  publish(ctx: Ctx, spaceId: string, change: { entity: 'document' | 'doc_source'; id: string }): void;
+  requireSpace(
+    ctx: Ctx,
+    spaceId: string,
+    need: 'read' | 'write' | 'manage',
+  ): Promise<{ teamId: string }>;
+  publish(
+    ctx: Ctx,
+    spaceId: string,
+    change: { entity: 'document' | 'doc_source'; id: string },
+  ): void;
   /** Write a queued job row in this transaction and start it after commit; returns the job id. */
-  startJob(ctx: Ctx, job: { kind: DocumentJobKind; spaceId: string; documentId?: string; sourceId?: string }): Promise<string>;
-  hasActiveJob(ctx: Ctx, q: { kinds: DocumentJobKind[]; documentId?: string; sourceId?: string }): Promise<boolean>;
+  startJob(
+    ctx: Ctx,
+    job: { kind: DocumentJobKind; spaceId: string; documentId?: string; sourceId?: string },
+  ): Promise<string>;
+  hasActiveJob(
+    ctx: Ctx,
+    q: { kinds: DocumentJobKind[]; documentId?: string; sourceId?: string },
+  ): Promise<boolean>;
   approvalPolicy?(ctx: Ctx, c: ApprovalCandidate): Promise<'approved' | 'proposed' | undefined>;
 }
 export function configureDocumentsWorkers(host: DocumentsWorkerHost): void;
 ```
 
-  - **Ops in this task:** `documents.propose`, `approve`, `reject`, `withdraw`, `note`, `list` and `refetch`, and `sources.list`, `sources.save` and `sources.poll`.
-    - Descriptions are copied verbatim from `packages/documents/src/ops/documents.ts`.
-    - `documents.refetch` and `sources.poll` call `host.startJob` and refuse while `hasActiveJob` is true, as Postgres does. Approving starts a `doc_fetch`.
-  - **Study's host** (`workers/study/src/documents.ts`):
-    - `startJob` inserts into `jobs` (`status: 'queued'`), `enqueue(ctx.db, { kind: 'job.start', payload: { jobId, kind, documentId, sourceId } })`, then `ctx.publish` on topic `jobs`.
-    - `approvalPolicy` is a copy of Postgres Study's `agentApproval`.
-  - **`spaces.resolveProposal`** has Postgres Study's description, input and output, and is web-only with `manage`. It runs in the space object's single transaction (that transaction is the lock). Accepting inserts a `doc_source` with a `create` change in the same group.
+- **Ops in this task:** `documents.propose`, `approve`, `reject`, `withdraw`, `note`, `list` and `refetch`, and `sources.list`, `sources.save` and `sources.poll`.
+  - Descriptions are copied verbatim from `packages/documents/src/ops/documents.ts`.
+  - `documents.refetch` and `sources.poll` call `host.startJob` and refuse while `hasActiveJob` is true, as Postgres does. Approving starts a `doc_fetch`.
+- **Study's host** (`workers/study/src/documents.ts`):
+  - `startJob` inserts into `jobs` (`status: 'queued'`), `enqueue(ctx.db, { kind: 'job.start', payload: { jobId, kind, documentId, sourceId } })`, then `ctx.publish` on topic `jobs`.
+  - `approvalPolicy` is a copy of Postgres Study's `agentApproval`.
+- **`spaces.resolveProposal`** has Postgres Study's description, input and output, and is web-only with `manage`. It runs in the space object's single transaction (that transaction is the lock). Accepting inserts a `doc_source` with a `create` change in the same group.
 
-- [ ] **Step 1: Write the failing tests** (`documents.test.ts`, ported from `packages/documents/src/ops.test.ts`)
+* [ ] **Step 1: Write the failing tests** (`documents.test.ts`, ported from `packages/documents/src/ops.test.ts`)
 
 ```ts
-it('an agent proposes; a member cannot approve (forbidden); a manager approves and a doc_fetch job is queued')
-it('approve/reject/withdraw are not on MCP (web-only)')
-it('the agent approval rule: an explicit primary domain entry approves at once, a subdomain waits')
-it('a duplicate URL in the space answers conflict')
-it('sources.save replace and add/remove forms; 201 entries is bad_request; a bad domain entry is bad_request')
-it('changing a source trust changes documents.list trust at once (live trust)')
-it('documents.refetch refuses while a fetch job is queued (conflict)')
-it('a hand-edited documentId naming another space answers not_found')
-it('spaces.resolveProposal accepts into the allowlist and removes the proposal; undo removes the source')
-it('spaces.resolveProposal on a missing proposal answers not_found; a member gets forbidden; MCP gets not_found')
-it('changes.revert undoes an approval (the document is proposed again)')
+it(
+  'an agent proposes; a member cannot approve (forbidden); a manager approves and a doc_fetch job is queued',
+);
+it('approve/reject/withdraw are not on MCP (web-only)');
+it('the agent approval rule: an explicit primary domain entry approves at once, a subdomain waits');
+it('a duplicate URL in the space answers conflict');
+it(
+  'sources.save replace and add/remove forms; 201 entries is bad_request; a bad domain entry is bad_request',
+);
+it('changing a source trust changes documents.list trust at once (live trust)');
+it('documents.refetch refuses while a fetch job is queued (conflict)');
+it('a hand-edited documentId naming another space answers not_found');
+it(
+  'spaces.resolveProposal accepts into the allowlist and removes the proposal; undo removes the source',
+);
+it(
+  'spaces.resolveProposal on a missing proposal answers not_found; a member gets forbidden; MCP gets not_found',
+);
+it('changes.revert undoes an approval (the document is proposed again)');
 ```
 
 - [ ] **Step 2: Run the tests to make sure they fail**
@@ -325,11 +355,13 @@ git commit -m "Study on Workers: documents and the allowlist (writes, spaces.res
 ### Task 4: Reading documents — `read`, `locate`, `diff`, `find` on FTS5
 
 **Files:**
+
 - Create: `packages/documents/src/workers/anchors.ts`, a copy of `../anchors.ts` on the SQLite schema and the kernel text helpers.
 - Modify: `packages/documents/src/workers/ops.ts` (+ `documents.read`, `documents.locate`, `documents.diff` and `documents.find`) and `workers/study/src/kernel.ts`.
 - Test: `workers/study/src/documents.test.ts`. It seeds snapshots and sections through a test helper `seedSnapshot(spaceId, documentId, { text, sections })`, which calls the `documents.jobFetched` and `documents.jobExtracted` internal ops of Task 5. **This task therefore defines those two internal ops** (in `workers/jobs.ts`, signatures in Task 5); Task 5 adds the rest.
 
 **Interfaces:**
+
 - Consumes: `toFtsQuery`, `relaxedFtsQuery` and `STOP_WORDS` (Task 1), and the tables (Task 3).
 - Produces:
   - **`documents.find` on FTS5.**
@@ -341,15 +373,17 @@ git commit -m "Study on Workers: documents and the allowlist (writes, spaces.res
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
-it('find: a "Pricing" section of a prompt caching page ranks first for "prompt caching pricing"')
-it('find: quoted phrase, -excluded and OR behave as web search syntax')
-it('find: partial matches follow full ones with relaxedQuery: true')
-it('find: trust ["primary"] keeps only primary documents')
-it.each(['NEAR(a b)', 'x*', '"open', '-only', 'title:x'])('find %j answers, never internal')   // Review Focus 4
-it('find never returns proposed, rejected or withdrawn documents')
-it('read: fromSection reads a split section whole; a rejected document is not_found for a member, readable by a manager')
-it('locate: finds a quote moved to another section ("moved") and reports "gone" for a removed one')
-it('diff: words removed/added per section and added/removed sections; one snapshot is bad_request')
+it('find: a "Pricing" section of a prompt caching page ranks first for "prompt caching pricing"');
+it('find: quoted phrase, -excluded and OR behave as web search syntax');
+it('find: partial matches follow full ones with relaxedQuery: true');
+it('find: trust ["primary"] keeps only primary documents');
+it.each(['NEAR(a b)', 'x*', '"open', '-only', 'title:x'])('find %j answers, never internal'); // Review Focus 4
+it('find never returns proposed, rejected or withdrawn documents');
+it(
+  'read: fromSection reads a split section whole; a rejected document is not_found for a member, readable by a manager',
+);
+it('locate: finds a quote moved to another section ("moved") and reports "gone" for a removed one');
+it('diff: words removed/added per section and added/removed sections; one snapshot is bad_request');
 ```
 
 - [ ] **Step 2: Run the tests to make sure they fail**
@@ -378,6 +412,7 @@ git commit -m "Study on Workers: reading documents (read, locate, diff, find on 
 ### Task 5: Background work — Workflows, R2, the service client, polling, and `jobs.list` waiting
 
 **Files:**
+
 - Create:
   - `packages/documents/src/workers/jobs.ts` (the internal ops).
   - `workers/study/src/fetchService.ts`.
@@ -394,6 +429,7 @@ git commit -m "Study on Workers: reading documents (read, locate, diff, find on 
   - `workers/study/src/index.ts`: export the flows.
 
 **Interfaces:**
+
 - Consumes: the service contract and signing (Task 1), the routes (Task 2), and `host.startJob` with its `job.start` messages (Task 3).
 - Produces:
   - **`fetchService.ts`:**
@@ -431,18 +467,20 @@ git commit -m "Study on Workers: reading documents (read, locate, diff, find on 
 - [ ] **Step 1: Write the failing tests** (using `introspectWorkflowInstance` and a fake `FetchService`)
 
 ```ts
-it('approve → fetch → extract: the document has a latest snapshot with sections; jobs end done')
-it('an unchanged fetch adds no snapshot')
-it('a permanent refusal (robots) fails the job at once with the reason on fetchError')
-it('the service down: retries, then the job is failed with fetchError set')                 // Review Focus 1
-it('rejected while fetching: no snapshot, job done "no longer approved"')                  // Review Focus 2
-it('job.start delivered twice starts one Workflow')                                        // Review Focus 3
-it('an extraction of 2 MB text is saved (steps return summaries, not text)')
-it('feed poll: new items proposed; autoApprove + primary + domain entry approves and queues a fetch')
-it('sweep starts a poll only for due feeds without an active poll')
-it('jobs.list waitSec returns when the job finishes, not at the deadline')
-it('jobs.list waitSec with nothing pending answers at once')
-it('without FETCH_SECRET a fetch fails with "The fetch service is not configured."')
+it('approve → fetch → extract: the document has a latest snapshot with sections; jobs end done');
+it('an unchanged fetch adds no snapshot');
+it('a permanent refusal (robots) fails the job at once with the reason on fetchError');
+it('the service down: retries, then the job is failed with fetchError set'); // Review Focus 1
+it('rejected while fetching: no snapshot, job done "no longer approved"'); // Review Focus 2
+it('job.start delivered twice starts one Workflow'); // Review Focus 3
+it('an extraction of 2 MB text is saved (steps return summaries, not text)');
+it(
+  'feed poll: new items proposed; autoApprove + primary + domain entry approves and queues a fetch',
+);
+it('sweep starts a poll only for due feeds without an active poll');
+it('jobs.list waitSec returns when the job finishes, not at the deadline');
+it('jobs.list waitSec with nothing pending answers at once');
+it('without FETCH_SECRET a fetch fails with "The fetch service is not configured."');
 ```
 
 - [ ] **Step 2: Run the tests to make sure they fail**
@@ -471,6 +509,7 @@ git commit -m "Study on Workers: fetching, extraction and feed polls as Workflow
 ### Task 6: Catalog parity, the web app, deploy and smoke
 
 **Files:**
+
 - Modify:
   - `workers/study/scripts/postgres-catalog.mjs`: include the documents and sources ops and `spaces.resolveProposal`. Regenerate `src/__snapshots__/postgres-catalog.json`.
   - `workers/study/src/catalog.test.ts`: the "ported" list now includes them.
@@ -479,6 +518,7 @@ git commit -m "Study on Workers: fetching, extraction and feed polls as Workflow
   - `workers/study/README.md`, `CLAUDE.md` and `ARCHITECTURE.md`; `packages/documents/CLAUDE.md` (the Workers copy, its rules, the service); and `services/fetch/README.md` (run locally).
 
 **Interfaces:**
+
 - Consumes: everything above.
 - Produces:
   - The smoke check's new steps:

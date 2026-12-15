@@ -526,6 +526,52 @@
       }
     },
     {
+      "includes": ["packages/documents/src/workers/**", "packages/documents/src/service/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@nrvo/kernel-pg": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files.",
+                  "@nrvo/host-node": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files.",
+                  "@nrvo/host": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "../schema.ts",
+                      "../documents.ts",
+                      "../anchors.ts",
+                      "../jobs.ts",
+                      "../net.ts",
+                      "../urls.ts",
+                      "../meaning.ts",
+                      "../config.ts",
+                      "../ops/**"
+                    ],
+                    "message": "The Workers copy imports @nrvo/kernel and the module's pure files (contract/, sections.ts, service/), never the Postgres files."
+                  },
+                  {
+                    "group": [
+                      "@nrvo/knowledge/**",
+                      "@nrvo/transcripts/**",
+                      "@nrvo/media/**",
+                      "**/apps/**",
+                      "**/workers/**",
+                      "../../../**"
+                    ],
+                    "message": "A module imports only its own files, @nrvo/kernel and libraries."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["workers/study/**"],
       "linter": {
         "rules": {
