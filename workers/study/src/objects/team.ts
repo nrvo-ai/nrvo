@@ -10,6 +10,7 @@ import { migrate } from 'drizzle-orm/durable-sqlite/migrator';
 import migrations from '../../drizzle/team/migrations.js';
 import type { Env } from '../env.ts';
 import '../ops/index.ts';
+import { runWikiElsewhere, WIKI_OBJECT_MESSAGE, type WikiObjectDelivery } from '../knowledge.ts';
 import { withCurrentObject } from './current.ts';
 
 export class TeamObject extends ScopedObjectBase<Env> {
@@ -42,6 +43,24 @@ export class TeamObject extends ScopedObjectBase<Env> {
     );
     if (!out.ok) throw new Error(`${out.error.code}: ${out.error.message}`);
     return out.data;
+  }
+
+  /**
+   * Internal wiki op `name` run here as the system (another wiki object of the team: wiki.move's
+   * check, its outbox's moveIn / moveUndo). Answers the op's outcome.
+   */
+  wikiSystem(teamId: string, name: string, input: object): Promise<OpOutcome> {
+    const self: ObjectRef = { kind: 'team', id: teamId };
+    return withCurrentObject({ env: this.env, db: this.db, role: null, self }, () =>
+      this.runSystemOp(self, name, input, 'wiki'),
+    );
+  }
+
+  /** wiki.move's messages to a space (its outbox): run there as the system. */
+  protected override async deliver(kind: string, payload: unknown): Promise<void> {
+    if (kind !== WIKI_OBJECT_MESSAGE) throw new Error(`unknown outbox message ${kind}`);
+    const { to, name, input } = payload as WikiObjectDelivery;
+    await runWikiElsewhere(this.env, to, name, input);
   }
 
   /** A space object's index message for team `teamId` (its outbox delivers it). Idempotent. */

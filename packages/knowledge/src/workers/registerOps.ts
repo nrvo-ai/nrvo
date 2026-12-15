@@ -5,6 +5,7 @@
 import { knowledgeWorkerExtensions } from './config.ts';
 import { registerInternalOps } from './internalOps.ts';
 import { registerLintOp } from './lintOp.ts';
+import { registerMoveOps } from './move.ts';
 import { registerStudyOps } from './studyOps.ts';
 import { registerWikiOps } from './wikiOps.ts';
 import { registerSearchOp } from './wikiSearch.ts';
@@ -19,4 +20,5 @@ export function registerKnowledgeWorkerOps(): void {
     registerSearchOp();
   }
   registerInternalOps();
+  registerMoveOps();
 }

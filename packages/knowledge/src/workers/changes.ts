@@ -6,6 +6,7 @@
 
 import { type ChangeEntityDef, type Ctx, forbidden } from '@nrvo/kernel';
 import { knowledgeWorkerHost } from './config.ts';
+import { moveChangeEntities } from './move.ts';
 import { wikiApprovals, wikiGateResults, wikiPages } from './schema.ts';
 import { pageMessage } from './view.ts';
 import { indexWikiLinks } from './wiki.ts';
@@ -43,5 +44,13 @@ const wikiApproval: ChangeEntityDef = {
 };
 
 export const knowledgeChangeEntities: Partial<
-  Record<'wiki_page' | 'wiki_gate_result' | 'wiki_approval', ChangeEntityDef>
-> = { wiki_page: wikiPage, wiki_gate_result: wikiGateResult, wiki_approval: wikiApproval };
+  Record<
+    'wiki_page' | 'wiki_gate_result' | 'wiki_approval' | 'wiki_move' | 'wiki_move_in',
+    ChangeEntityDef
+  >
+> = {
+  wiki_page: wikiPage,
+  wiki_gate_result: wikiGateResult,
+  wiki_approval: wikiApproval,
+  ...moveChangeEntities,
+};

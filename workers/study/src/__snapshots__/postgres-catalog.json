@@ -1702,6 +1702,43 @@
     }
   },
   {
+    "name": "wiki.move",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Move a wiki page between a space's wiki and its team's shared wiki, keeping its id, body, aliases and revision history (one new revision; undoable from the change log). pageId from wiki_list / wiki_get; then spaceId (a space id) to move it into that space's wiki, or teamId (the page's own team) to move it into the team wiki. Pages with document citations, claims, or skill/agent pages belong in a space: document citations work only there. Fails with conflict when the destination already has a page of that title. Agents get the compact result by default, as for wiki_upsert.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "compact": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pageId"
+      ]
+    }
+  },
+  {
     "name": "wiki.createUpload",
     "kind": "write",
     "surfaces": [

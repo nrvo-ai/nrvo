@@ -47,6 +47,7 @@ export const PORTED_OPS = [
   'wiki.recordGate',
   'wiki.approve',
   'wiki.search',
+  'wiki.move',
   'wiki.createUpload',
   'wiki.upsert',
   'wiki.patch',

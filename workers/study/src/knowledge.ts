@@ -6,8 +6,14 @@
 // citation is an unknown recording, and no uploads (as on Postgres Study).
 
 import { docSnapshots, documents, liveTrust, reanchor } from '@nrvo/documents/workers';
-import { enqueue, routeOp } from '@nrvo/host';
-import { type ChangeEntity, registerChangeEntity, unavailable } from '@nrvo/kernel';
+import { AppError, enqueue, type OpOutcome, routeOp } from '@nrvo/host';
+import {
+  type ChangeEntity,
+  notFound,
+  type ObjectRef,
+  registerChangeEntity,
+  unavailable,
+} from '@nrvo/kernel';
 import { SKILL_SECTIONS } from '@nrvo/knowledge/contract';
 import {
   configureKnowledgeWorkers,
@@ -20,14 +26,47 @@ import {
 import { STUDY_KINDS } from '@nrvo/study-server/contract';
 import { STUDY_WIKI_DESCRIPTIONS } from '@nrvo/study-server/knowledgeDescriptions';
 import { and, eq, inArray } from 'drizzle-orm';
+import type { Env } from './env.ts';
 import { currentObject } from './objects/current.ts';
-import { teamObject } from './objects/stubs.ts';
+import { accountObject, spaceObject, teamObject } from './objects/stubs.ts';
 import { routerEnv } from './router.ts';
 import { spaces } from './schema/space.ts';
 import { requireSpace, requireTeamWiki } from './scopes.ts';
 
 /** The outbox message carrying a wiki index message to the space's team object. */
 export const TEAM_INDEX_MESSAGE = 'wiki.team';
+
+/** The outbox message running a wiki op in another object of the team (wiki.move). */
+export const WIKI_OBJECT_MESSAGE = 'wiki.object';
+
+/** What a `wiki.object` outbox message holds: internal op `name` to run in `to` as the system. */
+export interface WikiObjectDelivery {
+  to: ObjectRef;
+  name: string;
+  input: object;
+}
+
+/**
+ * Run internal wiki op `name` as the system in object `to` (a space or team object of Study):
+ * answers its output, throws its error with its code. A space the account's index does not know
+ * is not found (no object is started for it).
+ */
+export async function runWikiElsewhere(
+  env: Env,
+  to: ObjectRef,
+  name: string,
+  input: object,
+): Promise<unknown> {
+  let out: OpOutcome;
+  if (to.kind === 'team')
+    out = (await teamObject(env, to.id).wikiSystem(to.id, name, input)) as OpOutcome;
+  else {
+    if (!(await accountObject(env).teamOfSpace(to.id))) throw notFound('Space');
+    out = (await spaceObject(env, to.id).wikiSystem(to.id, name, input)) as OpOutcome;
+  }
+  if (!out.ok) throw new AppError(out.error.code, out.error.message);
+  return out.data;
+}
 
 /** What a `wiki.team` outbox message holds. */
 export interface TeamIndexDelivery {
@@ -106,6 +145,11 @@ configureKnowledgeWorkers(
       return routeOp(routerEnv(env), name, input, actor, actor.via === 'mcp' ? 'mcp' : 'web');
     },
     teamView: (teamId, q) => teamObject(currentObject().env, teamId).wikiView(teamId, q),
+    wikiSystem: (to, name, input) => runWikiElsewhere(currentObject().env, to, name, input),
+    async sendWiki(ctx, to, name, input) {
+      const payload: WikiObjectDelivery = { to, name, input };
+      await enqueue(ctx.db, { kind: WIKI_OBJECT_MESSAGE, payload });
+    },
     async sendToTeam(ctx, message) {
       const [s] = await ctx.db.select({ teamId: spaces.teamId }).from(spaces).limit(1);
       if (!s) throw new Error('This space object holds no space.');

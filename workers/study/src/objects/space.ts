@@ -11,7 +11,13 @@ import migrations from '../../drizzle/space/migrations.js';
 import type { JobStart } from '../documents.ts';
 import type { Env } from '../env.ts';
 import { flowInstanceId } from '../flows/steps.ts';
-import { TEAM_INDEX_MESSAGE, type TeamIndexDelivery } from '../knowledge.ts';
+import {
+  runWikiElsewhere,
+  TEAM_INDEX_MESSAGE,
+  type TeamIndexDelivery,
+  WIKI_OBJECT_MESSAGE,
+  type WikiObjectDelivery,
+} from '../knowledge.ts';
 import { nextJobTimeoutAt } from '../ops/jobs.ts';
 import '../ops/index.ts';
 import type { SpaceRecord } from '../schema/space.ts';
@@ -132,6 +138,17 @@ export class SpaceObject extends ScopedObjectBase<Env> {
   }
 
   /**
+   * Internal wiki op `name` run here as the system (another wiki object of the team: wiki.move's
+   * check, its outbox's moveIn / moveUndo). Answers the op's outcome.
+   */
+  wikiSystem(spaceId: string, name: string, input: object): Promise<OpOutcome> {
+    const self: ObjectRef = { kind: 'space', id: spaceId };
+    return withCurrentObject({ env: this.env, db: this.db, role: null, self }, () =>
+      this.runSystemOp(self, name, input, 'wiki'),
+    );
+  }
+
+  /**
    * When the feed alarm last ran (in memory). It starts at the object's start, so a new feed or a
    * restart polls a minute later, never in a burst.
    */
@@ -179,6 +196,11 @@ export class SpaceObject extends ScopedObjectBase<Env> {
    */
   protected override async deliver(kind: string, payload: unknown): Promise<void> {
     if (kind === 'job.start') return startJob(this.env, payload as JobStart);
+    if (kind === WIKI_OBJECT_MESSAGE) {
+      const { to, name, input } = payload as WikiObjectDelivery;
+      await runWikiElsewhere(this.env, to, name, input);
+      return;
+    }
     if (kind === TEAM_INDEX_MESSAGE) {
       if (teamDeliveryFault) throw new Error('team object unavailable (test fault)');
       const { teamId, message } = payload as TeamIndexDelivery;

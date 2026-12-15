@@ -66,7 +66,9 @@ export type ChangeEntity =
   | 'doc_source'
   | 'wiki_page'
   | 'wiki_gate_result'
-  | 'wiki_approval';
+  | 'wiki_approval'
+  | 'wiki_move'
+  | 'wiki_move_in';
 
 /** Realtime messages: the web app refetches on these. */
 export type StudyBusMessage = { type: 'invalidate'; entity: string; id?: string };

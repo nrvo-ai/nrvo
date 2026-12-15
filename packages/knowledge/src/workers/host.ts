@@ -4,7 +4,7 @@
 // Functions taking a ctx run inside the op's transaction, except objectCtx and teamView, which
 // an op's `prepare` calls before it.
 
-import type { Actor, Ctx, ScopeCtx } from '@nrvo/kernel';
+import type { Actor, Ctx, ObjectRef, ScopeCtx } from '@nrvo/kernel';
 import type { DocAnchor, DocAnchorRef, DocumentState, SpaceInfo, TextRange } from '../hostTypes.ts';
 import type { IndexMessage, TeamView, TeamViewQuery } from './view.ts';
 
@@ -30,6 +30,17 @@ export interface KnowledgeWorkerHost {
    * reaching a page another object holds (the team wiki's, or another space's).
    */
   readElsewhere(actor: Actor, name: 'wiki.get', input: object): Promise<unknown>;
+  /**
+   * Run internal op `name` as the system in another wiki object of this team (`prepare` only):
+   * wiki.move asking its destination. A space the team does not hold answers not_found; the
+   * op's error is thrown with its code.
+   */
+  wikiSystem(to: ObjectRef, name: string, input: object): Promise<unknown>;
+  /**
+   * Have internal op `name` run as the system in another wiki object of this team, through this
+   * object's outbox (in the transaction; delivered after commit, retried until it lands).
+   */
+  sendWiki(ctx: Ctx, to: ObjectRef, name: string, input: object): Promise<void>;
   /** Send an index message to the team object through this object's outbox (in the transaction). */
   sendToTeam(ctx: Ctx, message: IndexMessage): Promise<void>;
   /**
