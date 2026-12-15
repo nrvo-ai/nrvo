@@ -3,11 +3,18 @@
 // apply. No database and no kernel: each copy throws its own errors.
 
 import {
+  claimItems,
+  plainText,
+  sectionExcerpt,
   setCitationLabels,
   type WikiCitation,
   type WikiCitationProblem,
+  type WikiListItem,
+  type WikiPage,
   type WikiSavedCitations,
 } from './contract/index.ts';
+
+type WikiListLine = NonNullable<WikiListItem['lines']>[number];
 
 /** Slack for rounding when a citation's range is compared with the session's audio end. */
 export const AUDIO_END_SLACK_SEC = 1;
@@ -216,3 +223,102 @@ export function firstParagraph(bodyMd: string): string {
 
 /** At most this many backlinks are listed on a page; backlinkCount has the full number. */
 export const BACKLINK_LIMIT = 50;
+
+/**
+ * wiki.get `section` / `claims`: the page with bodyMd cut down to that part, and `partial` saying
+ * what it holds. A heading that matches nothing (or several) and claims the page doesn't have are
+ * bad_request naming what the page has, so the agent can ask again.
+ */
+export function pageExcerpt(
+  page: WikiPage,
+  want: { section?: string; claims?: string[] },
+): { page: WikiPage } | { error: string } {
+  const body = page.bodyMd;
+  if (want.section) {
+    const ex = sectionExcerpt(body, want.section);
+    if (ex.trail === null) {
+      const list = ex.matches.slice(0, 40).join('; ');
+      // Several headings with the very same trail: no section argument tells them apart.
+      const twins = new Set(ex.matches).size < ex.matches.length;
+      return {
+        error:
+          ex.ambiguous && twins
+            ? `“${page.title}” has several headings “${ex.matches[0]}” with the same trail; read the page without section, or find the lines with wiki_list find.`
+            : ex.ambiguous
+              ? `“${want.section}” matches several headings on “${page.title}”: ${list}. Pass the whole trail (headings joined by " > ").`
+              : ex.matches.length
+                ? `“${page.title}” has no heading “${want.section}”. Its headings: ${list}${ex.matches.length > 40 ? '…' : ''}.`
+                : `“${page.title}” has no headings; read it without section.`,
+      };
+    }
+    return {
+      page: {
+        ...page,
+        bodyMd: ex.markdown,
+        partial: { section: ex.trail.join(' > '), bodyChars: body.length },
+      },
+    };
+  }
+  if (want.claims) {
+    const items = claimItems(body);
+    const byAnchor = new Map(items.map((c) => [c.anchor, c.markdown]));
+    const found = [...new Set(want.claims)].filter((a) => byAnchor.has(a));
+    const missing = [...new Set(want.claims)].filter((a) => !byAnchor.has(a));
+    if (!found.length)
+      return {
+        error: items.length
+          ? `“${page.title}” has no ${missing.join(', ')}; its claims are ${items[0]!.anchor} to ${items.at(-1)!.anchor} (${items.length}).`
+          : `“${page.title}” has no ## Claims section.`,
+      };
+    return {
+      page: {
+        ...page,
+        bodyMd: found.map((a) => byAnchor.get(a)!).join('\n'),
+        partial: {
+          claims: found,
+          ...(missing.length ? { missingClaims: missing } : {}),
+          bodyChars: body.length,
+        },
+      },
+    };
+  }
+  return { page };
+}
+
+/** wiki.list `find`: raw lines returned per page, and the longest kept of a line. */
+export const FIND_LINES_MAX = 10;
+export const FIND_LINE_MAX_CHARS = 2000;
+
+const normLine = (t: string) => t.replace(/\s+/g, ' ').toLowerCase();
+
+/** The longest word of a wiki.list `find` (lower-cased): it must be in a matching raw body. */
+export const longestWord = (find: string): string =>
+  normLine(find)
+    .split(/[^\p{L}\p{N}]+/u)
+    .sort((a, b) => b.length - a.length)[0] ?? '';
+
+/**
+ * wiki.list `find` (#428): the lines of a body holding `find` (case-insensitive) in their raw
+ * Markdown or their readable text, as raw Markdown, at most FIND_LINES_MAX.
+ */
+export function matchingLines(bodyMd: string, find: string): WikiListLine[] {
+  const q = normLine(find);
+  const lines: WikiListLine[] = [];
+  for (const [i, line] of bodyMd.split('\n').entries()) {
+    if (lines.length >= FIND_LINES_MAX) break;
+    if (
+      normLine(line).includes(q) ||
+      normLine(plainText(line)).includes(q) ||
+      normLine(plainText(line, { citations: false })).includes(q)
+    )
+      lines.push({
+        line: i + 1,
+        markdown:
+          line.length > FIND_LINE_MAX_CHARS ? `${line.slice(0, FIND_LINE_MAX_CHARS)}…` : line,
+      });
+  }
+  return lines;
+}
+
+/** wiki.list include "body": a page of bodies stops before passing this many characters. */
+export const LIST_BODY_MAX_CHARS = 40_000;

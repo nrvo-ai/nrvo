@@ -32,13 +32,10 @@ import {
   variantDescribed,
 } from '../config.ts';
 import {
-  claimItems,
   claimTargets,
   doubleBracketCitations,
   layoutIssues,
-  plainText,
   proseSeconds,
-  sectionExcerpt,
   setCitationEnds,
   strayLinkBrackets,
   taggableName,
@@ -49,7 +46,6 @@ import {
   type WikiLint,
   type WikiList,
   type WikiListItem,
-  type WikiPage,
   type WikiSavedCitations,
   type WikiSavedReview,
   wideCitations,
@@ -110,9 +106,13 @@ import {
   citationProblem,
   HEARD_OPEN_SEC,
   HEARD_PAD_SEC,
+  LIST_BODY_MAX_CHARS,
+  longestWord,
   MAX_ALIASES,
+  matchingLines,
   nameWords,
   occurrences,
+  pageExcerpt,
   relabelCitations,
   replaceOutsideLinks,
   UNHEARD_LIST_MAX,
@@ -911,7 +911,9 @@ variantDescribed(
       if (claims && !knowledgeExtensions()?.claimKinds?.length)
         throw badRequest('This wiki has no claims.');
       const read = async (row: PageRow) => {
-        const page = pageExcerpt(await fullPage(ctx, row, { backlinks }), { section, claims });
+        const excerpt = pageExcerpt(await fullPage(ctx, row, { backlinks }), { section, claims });
+        if ('error' in excerpt) throw badRequest(excerpt.error);
+        const page = excerpt.page;
         const changed = (await sourceChangesIn(ctx, await layerOf(ctx.db, row), [row])).get(row.id);
         return changed ? { ...page, sourceChanges: changed } : page;
       };
@@ -932,63 +934,6 @@ variantDescribed(
 );
 
 /**
- * wiki.get `section` / `claims`: the page with bodyMd cut down to that part, and `partial` saying
- * what it holds. A heading that matches nothing (or several) and claims the page doesn't have are
- * bad_request naming what the page has, so the agent can ask again.
- */
-function pageExcerpt(page: WikiPage, want: { section?: string; claims?: string[] }): WikiPage {
-  const body = page.bodyMd;
-  if (want.section) {
-    const ex = sectionExcerpt(body, want.section);
-    if (ex.trail === null) {
-      const list = ex.matches.slice(0, 40).join('; ');
-      // Several headings with the very same trail: no section argument tells them apart.
-      const twins = new Set(ex.matches).size < ex.matches.length;
-      throw badRequest(
-        ex.ambiguous && twins
-          ? `“${page.title}” has several headings “${ex.matches[0]}” with the same trail; read the page without section, or find the lines with wiki_list find.`
-          : ex.ambiguous
-            ? `“${want.section}” matches several headings on “${page.title}”: ${list}. Pass the whole trail (headings joined by " > ").`
-            : ex.matches.length
-              ? `“${page.title}” has no heading “${want.section}”. Its headings: ${list}${ex.matches.length > 40 ? '…' : ''}.`
-              : `“${page.title}” has no headings; read it without section.`,
-      );
-    }
-    return {
-      ...page,
-      bodyMd: ex.markdown,
-      partial: { section: ex.trail.join(' > '), bodyChars: body.length },
-    };
-  }
-  if (want.claims) {
-    const items = claimItems(body);
-    const byAnchor = new Map(items.map((c) => [c.anchor, c.markdown]));
-    const found = [...new Set(want.claims)].filter((a) => byAnchor.has(a));
-    const missing = [...new Set(want.claims)].filter((a) => !byAnchor.has(a));
-    if (!found.length)
-      throw badRequest(
-        items.length
-          ? `“${page.title}” has no ${missing.join(', ')}; its claims are ${items[0]!.anchor} to ${items.at(-1)!.anchor} (${items.length}).`
-          : `“${page.title}” has no ## Claims section.`,
-      );
-    return {
-      ...page,
-      bodyMd: found.map((a) => byAnchor.get(a)!).join('\n'),
-      partial: {
-        claims: found,
-        ...(missing.length ? { missingClaims: missing } : {}),
-        bodyChars: body.length,
-      },
-    };
-  }
-  return page;
-}
-
-/** wiki.list `find`: raw lines returned per page, and the longest kept of a line. */
-const FIND_LINES_MAX = 10;
-const FIND_LINE_MAX_CHARS = 2000;
-
-/**
  * wiki.list `find` (#428): the pages of a wiki with a body line holding `find` (case-insensitive)
  * in its raw Markdown or its readable text, with those lines as raw Markdown.
  */
@@ -998,10 +943,8 @@ async function pagesWithLines(
   find: string,
   kind: PageRow['kind'] | undefined,
 ): Promise<Map<string, NonNullable<WikiListItem['lines']>>> {
-  const norm = (t: string) => t.replace(/\s+/g, ' ').toLowerCase();
-  const q = norm(find);
   // The longest word of `find` must be in the raw body: a cheap filter before reading bodies.
-  const word = q.split(/[^\p{L}\p{N}]+/u).sort((a, b) => b.length - a.length)[0] ?? '';
+  const word = longestWord(find);
   const rows = await ctx.db
     .select({ id: pages.id, bodyMd: pages.bodyMd })
     .from(pages)
@@ -1015,27 +958,11 @@ async function pagesWithLines(
     );
   const out = new Map<string, NonNullable<WikiListItem['lines']>>();
   for (const row of rows) {
-    const lines: NonNullable<WikiListItem['lines']> = [];
-    for (const [i, line] of row.bodyMd.split('\n').entries()) {
-      if (lines.length >= FIND_LINES_MAX) break;
-      if (
-        norm(line).includes(q) ||
-        norm(plainText(line)).includes(q) ||
-        norm(plainText(line, { citations: false })).includes(q)
-      )
-        lines.push({
-          line: i + 1,
-          markdown:
-            line.length > FIND_LINE_MAX_CHARS ? `${line.slice(0, FIND_LINE_MAX_CHARS)}…` : line,
-        });
-    }
+    const lines = matchingLines(row.bodyMd, find);
     if (lines.length) out.set(row.id, lines);
   }
   return out;
 }
-
-/** wiki.list include "body": a page of bodies stops before passing this many characters. */
-const LIST_BODY_MAX_CHARS = 40_000;
 
 variantDescribed(
   defineOp({
