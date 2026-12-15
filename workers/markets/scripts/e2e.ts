@@ -264,11 +264,11 @@ check(
     const gscpi = found.ok ? found.data[0]?.id : undefined;
     if (check('market.entities finds GSCPI', gscpi, found)) {
       const now = await rows('drivers.series', { ids: [gscpi] });
-      const then = await rows('drivers.series', { ids: [gscpi] }, D);
+      const earlier = await rows('drivers.series', { ids: [gscpi] }, D);
       check(
         'drivers.series has GSCPI now, and nothing from before its first download',
-        now.length > 300 && then.length === 0,
-        { now: now.length, then: then.length },
+        now.length > 300 && earlier.length === 0,
+        { now: now.length, earlier: earlier.length },
       );
     }
   }
