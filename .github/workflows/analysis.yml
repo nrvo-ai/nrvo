@@ -1,0 +1,25 @@
+# services/analysis (Python): lint and tests, no network.
+name: analysis
+on:
+  pull_request:
+    paths: ["services/analysis/**", ".github/workflows/analysis.yml"]
+  push:
+    branches: [main]
+    paths: ["services/analysis/**", ".github/workflows/analysis.yml"]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/analysis
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.30"
+      - name: Install
+        run: uv sync --frozen --python 3.12
+      - name: Lint
+        run: uv run --no-sync ruff check src tests
+      - name: Tests
+        run: uv run --no-sync pytest -q
