@@ -94,14 +94,44 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
       }),
   } as unknown as DurableObjectStorage;
 
-  /** Retries the outbox's failed deliveries when their backoff ends. */
+  /**
+   * The object's own next deadline (ms since the epoch) beside the outbox's, or null for none.
+   * The base keeps the object's one alarm at the earlier of the two after every op and every
+   * alarm, and runs `onAlarm` when it fires. Must be cheap: it runs after every op.
+   */
+  protected ownAlarmAt(): Promise<number | null> | number | null {
+    return null;
+  }
+
+  /**
+   * The object's own work when its alarm fires (for any reason: check what is due). A throw is
+   * logged; the outbox is still delivered and the next deadline still armed.
+   */
+  protected onAlarm(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  /** The object's own work, then the outbox's due deliveries; arms the next deadline. */
   override async alarm(): Promise<void> {
+    await this.onAlarm().catch((e) => console.error('alarm:', (e as Error).message));
     await this.#flushOutbox();
+  }
+
+  /** Set the alarm to the earlier of `outboxAt` and the object's own deadline (none: delete it). */
+  async #arm(outboxAt: number | null): Promise<void> {
+    const own = await this.ownAlarmAt();
+    const at = outboxAt === null ? own : own === null ? outboxAt : Math.min(outboxAt, own);
+    if (at === null) await this.ctx.storage.deleteAlarm();
+    else if ((await this.ctx.storage.getAlarm()) !== at) await this.ctx.storage.setAlarm(at);
   }
 
   /** Deliver due outbox messages (one run at a time); set the alarm for what is left. */
   #flushOutbox(): Promise<void> {
-    if (!this.#hasOutbox) return Promise.resolve();
+    // Without an outbox the base owns no alarm: it only ever sets the object's own deadline.
+    if (!this.#hasOutbox)
+      return (async () => {
+        if ((await this.ownAlarmAt()) !== null) await this.#arm(null);
+      })();
     if (this.#delivering) {
       this.#again = true;
       return this.#delivering;
@@ -110,8 +140,7 @@ export abstract class ScopedObjectBase<E = unknown> extends DurableObject<E> imp
       do {
         this.#again = false;
         const next = await drainOutbox(this.db, (kind, payload) => this.deliver(kind, payload));
-        if (next !== null) await this.ctx.storage.setAlarm(next);
-        else await this.ctx.storage.deleteAlarm();
+        await this.#arm(next);
       } while (this.#again);
     })().finally(() => {
       this.#delivering = null;

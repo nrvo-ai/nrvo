@@ -80,6 +80,22 @@ export class TestTeamObject extends ScopedObjectBase<Cloudflare.Env> {
     const env = this.env as Cloudflare.Env;
     return env.ACCOUNT.get(env.ACCOUNT.idFromName(ACCOUNT_NAME)).receive(kind, payload);
   }
+
+  // A deadline of the object's own, beside the outbox's (outbox.test.ts).
+  async setOwnAlarm(at: number | null): Promise<void> {
+    await this.ctx.storage.put('test:ownAlarm', at);
+  }
+  protected override async ownAlarmAt(): Promise<number | null> {
+    return (await this.ctx.storage.get<number | null>('test:ownAlarm')) ?? null;
+  }
+  protected override async onAlarm(): Promise<void> {
+    const n = (await this.ctx.storage.get<number>('test:alarms')) ?? 0;
+    await this.ctx.storage.put('test:alarms', n + 1);
+    await this.ctx.storage.put('test:ownAlarm', null);
+  }
+  ownAlarms(): Promise<number> {
+    return this.ctx.storage.get<number>('test:alarms').then((n) => n ?? 0);
+  }
 }
 
 export const routerEnv = (env: Cloudflare.Env): RouterEnv => ({
