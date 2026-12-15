@@ -182,10 +182,10 @@ knew it). Scored work only ever uses what was known at the time.
   - `causal`: each row uses only trailing data (rolling betas and correlations, pattern events
     confirmed at the bar's close);
   - `windowed`: a fit over a period (communities, seasonal profiles, basket statistics).
-  `asOf` returns only rows with `data_through ≤ asOf`. Full runs also write **point-in-time
+    `asOf` returns only rows with `data_through ≤ asOf`. Full runs also write **point-in-time
   snapshots** of windowed tables on a fixed schedule (each month-end); a replay reads the latest
-  snapshot on or before the simulated day. Community tracking matches each window only to earlier
-  ones.
+    snapshot on or before the simulated day. Community tracking matches each window only to earlier
+    ones.
 - **Raw data is stored as it was known.**
   - Bars unadjusted, with a corporate-actions table (splits, dividends, ticker changes,
     delistings); adjustment is applied as of the date asked.

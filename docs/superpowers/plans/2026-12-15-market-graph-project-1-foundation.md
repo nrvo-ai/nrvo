@@ -89,11 +89,13 @@ docs/developers/market-analysis-v1.md           the contract
 ### Task 1: Signing moves to the kernel
 
 **Files:**
+
 - Create: `packages/kernel/src/sign.ts`, `packages/kernel/test/sign.test.ts`
 - Modify: `packages/kernel/package.json` (exports `"./sign": "./src/sign.ts"`), `packages/documents/src/service/sign.ts` (becomes `export * from '@nrvo/kernel/sign';`), `packages/kernel/CLAUDE.md` (one line: what `sign.ts` is)
 - Delete: `packages/documents/src/service/sign.test.ts` (its cases move to the kernel test)
 
 **Interfaces:**
+
 - Produces: `signRequest(secret, method, path, body: Uint8Array, nowMs?) → Promise<{'x-nrvo-ts','x-nrvo-sig'}>`, `verifyRequest(secret, method, path, body, headers: Headers, nowMs?) → Promise<boolean>`, `SIGN_SKEW_MS`, `TS_HEADER`, `SIG_HEADER` — unchanged signatures, new home.
 
 - [ ] **Step 1:** Move the existing tests to `packages/kernel/test/sign.test.ts` importing `../src/sign.ts`, and add `it('matches the cross-language vector')` asserting `signRequest('test-secret','POST','/runs', utf8('{"a":1}'), 1700000000000)` gives `x-nrvo-sig` `d145f6f5…62f63e3` (full value in Global Constraints).
@@ -107,9 +109,11 @@ docs/developers/market-analysis-v1.md           the contract
 ### Task 2: The analysis service skeleton, signed
 
 **Files:**
+
 - Create: `services/analysis/pyproject.toml`, `uv.lock`, `Dockerfile`, `CLAUDE.md`, `README.md`, `src/analysis/__init__.py`, `config.py`, `sign.py`, `app.py`, `tests/test_sign.py`, `tests/test_app.py`, `.github/workflows/analysis.yml`, `compose.market.yaml`, `docs/developers/market-analysis-v1.md` (skeleton: purpose, signing, `/healthz`, error shape; later tasks add their routes)
 
 **Interfaces:**
+
 - Produces: `Settings(secret: str, data_dir: Path, port: int = 8791, run_retention: int = 30, mask_key: str)` from env `ANALYSIS_SECRET` (required), `ANALYSIS_DATA_DIR` (default `/data`), `PORT`, `RUN_RETENTION`, `ANALYSIS_MASK_KEY` (required); `create_app(settings) -> FastAPI`; `verify_request(secret, method, path, body: bytes, headers: Mapping[str,str], now_ms: int | None = None) -> bool`; `sign_request(...) -> dict[str,str]`; error body `{"code": str, "message": str, "permanent": bool}` with 401 `bad_signature`, 422 for permanent refusals, 503 for transient.
 - pyproject: `requires-python = ">=3.12,<3.13"`, deps `fastapi>=0.115`, `uvicorn[standard]>=0.30`, `pydantic>=2.7`, `duckdb>=1.1`; dev group `pytest>=8`, `ruff>=0.17`, `httpx>=0.27`.
 
@@ -124,9 +128,11 @@ docs/developers/market-analysis-v1.md           the contract
 ### Task 3: Catalog and raw archive
 
 **Files:**
+
 - Create: `src/analysis/store/__init__.py`, `store/archive.py`, `store/catalog.py`, `src/analysis/seed.py`, `tests/test_archive.py`, `tests/test_catalog.py`, `contract-fixtures/entities.json`
 
 **Interfaces:**
+
 - Produces:
   - `Archive(root: Path)`: `put(source: str, day: date, name: str, data: bytes) -> Path` (refuses to overwrite: raises `ArchiveExists`), `get(source, day, name) -> bytes`, `days(source) -> list[date]`. Layout `raw/<source>/<YYYY-MM-DD>/<name>`.
   - `Catalog(path: Path)` over `catalog.duckdb` with tables `entities(id, kind ∈ asset|company|sector|driver|filing, created_at)`, `entity_attrs(entity_id, attr ∈ ticker|name|sic|exchange|listed|delisted|delist_reason, value, valid_from DATE, valid_to DATE NULL, known_at TIMESTAMP)`, `aliases(old_id, new_id, at)`, `runs(...)` (Task 5).
@@ -146,9 +152,11 @@ docs/developers/market-analysis-v1.md           the contract
 ### Task 4: Computed tables, run files and `asOf`
 
 **Files:**
+
 - Create: `src/analysis/store/tables.py`, `tests/test_tables.py`
 
 **Interfaces:**
+
 - Produces:
   - `TableSpec(name: str, kind: Literal['causal','windowed'], columns: dict[str,str], entity_columns: tuple[str,...] = ())` — every table also gets `run_id VARCHAR`, `data_through DATE`, and windowed tables `pit_date DATE` (the point-in-time snapshot date).
   - `REGISTRY: dict[str, TableSpec]` and `register(spec)` (duplicates raise).
@@ -166,10 +174,12 @@ docs/developers/market-analysis-v1.md           the contract
 ### Task 5: Runs
 
 **Files:**
+
 - Create: `src/analysis/contract.py`, `src/analysis/runs.py`, `tests/test_runs.py`, `contract-fixtures/snapshot.json`, `contract-fixtures/run-request.json`
 - Modify: `app.py` (routes `POST /runs`, `GET /runs/{run_id}`), `store/catalog.py` (`runs` table), `docs/developers/market-analysis-v1.md`
 
 **Interfaces:**
+
 - Produces (pydantic, camelCase on the wire):
   - `AuthoredSnapshot { seq: int, at: str, exposures: [Exposure], labels: [Label], memberships: [Membership], referencedRunIds: [str] }`
     - `Exposure { id, fromId, toId, kind ∈ supplier|customer|input_cost|competitor|holding|route|other, effect ∈ positive|negative|unknown, strength: float 0..1, citationDate: str|None, knownAt: str }`
@@ -191,10 +201,12 @@ docs/developers/market-analysis-v1.md           the contract
 ### Task 6: Reads, `/entities` and `mask`
 
 **Files:**
+
 - Create: `src/analysis/reads.py`, `tests/test_reads.py`, `contract-fixtures/read-request.json`
 - Modify: `app.py` (`GET /entities`, `POST /read`), `contract.py`, the contract doc
 
 **Interfaces:**
+
 - Produces:
   - `ReadRequest { name: str, params: dict, asOf: str|None, mask: str|None, runId: str|None, limit: int = 200 (max 2000) }`; `ReadResult { runId, baseRunId, snapshotSeq, rows: [dict], truncated: bool }`.
   - `@named_read(name, tables: tuple[str,...], entity_columns: tuple[str,...])` registers `fn(ctx: ReadCtx, params) -> list[dict]` where `ReadCtx` holds a read-only connection with the run file attached as `run`, the catalog attached read-only as `cat`, and `as_of`.
@@ -215,10 +227,12 @@ docs/developers/market-analysis-v1.md           the contract
 ### Task 7: Guarded `/query`
 
 **Files:**
+
 - Create: `src/analysis/query.py`, `tests/test_query.py`
 - Modify: `app.py` (`POST /query`), `contract.py`, the contract doc
 
 **Interfaces:**
+
 - Produces: `QueryRequest { sql: str, runId: str|None, mask: str|None, limit: int = 500 (max 2000), timeoutMs: int = 15000 (max 30000) }`; `QueryResult { runId, baseRunId, snapshotSeq, columns: [str], rows: [list], truncated: bool }`. `mask` present → 422 `query_not_in_replay` (permanent). Runs on a fresh in-memory connection that attaches the run file and the catalog `READ_ONLY`, then `SET enable_external_access = false; SET lock_configuration = true;` before the user's SQL; exactly one statement; a `threading.Timer` calls `con.interrupt()` at the timeout → 422 `query_timeout` (not permanent); 256 KiB output cap.
 
 - [ ] **Step 1:** Tests: `test_select_works`; `test_refuses_write` (`CREATE TABLE …` / `INSERT` → 422); `test_refuses_external_access` (`SELECT * FROM read_csv('/etc/passwd')` → 422); `test_refuses_set_and_attach` (`SET threads = 1`, `ATTACH 'x.db'`, `INSTALL httpfs` → 422); `test_refuses_two_statements`; `test_timeout_interrupts` (a cross join over `range(1e9)` with `timeoutMs=200` → `query_timeout` within 2 s); `test_refused_with_mask`.
@@ -232,12 +246,14 @@ docs/developers/market-analysis-v1.md           the contract
 ### Task 8: The market Worker, its desk and authored data
 
 **Files:**
+
 - Create: everything under `workers/markets/` listed in the file structure except `snapshot.ts`, `ops/runs.ts`, `ops/market.ts` (Tasks 9–11); `drizzle/account`, `drizzle/desk` (generated: `npm run db:generate -w @nrvo/markets-worker`); tests `src/authored.test.ts`, `src/analysis/client.test.ts`, `src/catalog.test.ts` (op catalog snapshot, as Study's)
 - Modify: `biome.json` (workers/markets in the Workers import rules, as workers/study)
 
 Follow `workers/study` for every piece of wiring (config, env, router, account object with a personal team on sign-up, `current.ts` — `prepare` reaches the Worker env through `currentObject().env` — stubs, test helpers, vitest pool config, MCP). Differences:
 
 **Interfaces:**
+
 - Consumes: `signRequest` (Task 1); the service contract (Tasks 5–7, `contract-fixtures/`).
 - Produces:
   - `analysis/contract.ts`: zod schemas mirroring `contract.py` (`AuthoredSnapshot`, `RunRequest`, `Run`, `ReadRequest`, `ReadResult`, `QueryRequest`, `QueryResult`, `EntityHit`, `ServiceError`) and their types.
@@ -275,9 +291,11 @@ Follow `workers/study` for every piece of wiring (config, env, router, account o
 ### Task 9: Snapshots as of a sequence or a date
 
 **Files:**
+
 - Create: `workers/markets/src/snapshot.ts`, `src/snapshot.test.ts`
 
 **Interfaces:**
+
 - Consumes: the desk tables and change entities of Task 8; the kernel's `changes` table.
 - Produces:
   - `currentSeq(db) → Promise<number>`: the desk's latest change `rowid` (0 when none). The **sequence** of a snapshot is this rowid: it follows commit order within the object.
@@ -296,10 +314,12 @@ Follow `workers/study` for every piece of wiring (config, env, router, account o
 ### Task 10: Runs
 
 **Files:**
+
 - Create: `workers/markets/src/ops/runs.ts`, `src/runs.test.ts`
 - Modify: `src/objects/desk.ts` (`deliver('run.start')`), `src/objects/account.ts` (`desks()` index), `src/schema/desk.ts` (`runs` table), `src/index.ts` (`scheduled`), `cloudflare.config.ts` (`triggers.scheduled({ schedule: '30 22 * * 1-5' })` — 22:30 UTC on weekdays, after the US close), `src/kernel.ts`
 
 **Interfaces:**
+
 - Consumes: `analysisService` (Task 8); `authoredStateAt`, `currentSeq` (Task 9).
 - Produces:
   - Desk table `runs(id 'run' scoped, scope, snapshot_seq, service_run_id null, status 'queued'|'started'|'failed', error null, requested_by, created_at)`.
@@ -318,10 +338,12 @@ Follow `workers/study` for every piece of wiring (config, env, router, account o
 ### Task 11: Reads for agents and the dashboard
 
 **Files:**
+
 - Create: `workers/markets/src/ops/market.ts`, `src/market.test.ts`
 - Modify: `src/mcp.ts` (instructions name the read tools), `services/analysis` contract doc (the table catalog section `market.query` describes), root `README.md`, `ARCHITECTURE.md`, `CLAUDE.md` (the new Worker and service in their lists)
 
 **Interfaces:**
+
 - Consumes: `analysisService` (Task 8).
 - Produces ops (read; surfaces web, mcp; authorization `requireDesk(…, 'read')`; the service call in `prepare`):
   - `market.entities { deskId, q, asOf?, limit ≤ 50 }` → `EntityHit[]`. Description: the source of every entity id; tickers are attributes, ids are permanent.
@@ -340,9 +362,11 @@ Follow `workers/study` for every piece of wiring (config, env, router, account o
 ### Task 12: End-to-end against the real service
 
 **Files:**
+
 - Create: `workers/markets/scripts/e2e.ts` (run by `npm run e2e -w @nrvo/markets-worker`), `services/analysis/tests/test_e2e_contract.py`
 
 **Interfaces:**
+
 - Consumes: everything above.
 
 - [ ] **Step 1:** `test_e2e_contract.py`: start the app with a temp data dir and the seed fixture; send the TS-generated request fixtures (`contract-fixtures/*.json`) signed; assert each response parses with the pydantic models and matches the fixture's expected shape.
