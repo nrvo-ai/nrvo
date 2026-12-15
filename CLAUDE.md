@@ -18,7 +18,7 @@ this codebase clean:
   job callbacks (`/hooks/stt/:jobId`, handled by the transcripts module) and Factory's
   `POST /hooks/github` and `GET /github/setup`.
 - **Authorize inside the op** with the app's wrappers over the kernel's `requireScope`
-  (AutoLogger: `requireShow` / `requireSession` / `requireTeamRole`; Study: `requireSpace`; Factory: `requireTeam`, `requireCard`).
+  (AutoLogger: `requireShow` / `requireSession` / `requireTeamRole`; Study: `requireSpace`; Factory: `requireTeam`, `requireCard`; Markets: `requireDesk`).
   Missing access answers `not_found`.
 - **Workers platform:** `packages/kernel` and `packages/host` serve Factory (and the apps that
   move next). Kernel imports no host, module or Worker; host imports only the kernel; Workers

@@ -17,12 +17,15 @@ const KINDS = {
   note: { table: notes, out: noteOut },
 } as const;
 
-/** A cursor is `<updatedAt ms>:<id>` of the last item of the page before. */
-function decodeCursor(cursor: string): { at: Date; id: string } {
-  const [ms, ...rest] = cursor.split(':');
-  const id = rest.join(':');
-  if (!/^\d{1,15}$/.test(ms ?? '') || !id)
-    throw badRequest('cursor: not a cursor of authored_list.');
+/**
+ * A cursor is `<kind>|<labelId or ->|<updatedAt ms>|<id>` of the last item of the page before; it
+ * only works for the same kind and label filter.
+ */
+function decodeCursor(cursor: string, scope: string): { at: Date; id: string } {
+  const [kind = '', label = '', ms = '', ...rest] = cursor.split('|');
+  const id = rest.join('|');
+  if (`${kind}|${label}` !== scope || !/^\d{1,15}$/.test(ms) || !id)
+    throw badRequest('cursor: not a cursor of this authored_list query (same kind and labelId).');
   return { at: new Date(Number(ms)), id };
 }
 
@@ -41,10 +44,11 @@ defineOp({
     if (input.labelId && input.kind !== 'membership')
       throw badRequest('labelId filters memberships only; use kind membership.');
     const { table, out } = KINDS[input.kind];
+    const scope = `${input.kind}|${input.labelId ?? '-'}`;
     const where: (SQL | undefined)[] = [];
     if (input.labelId) where.push(eq(memberships.labelId, input.labelId));
     if (input.cursor) {
-      const c = decodeCursor(input.cursor);
+      const c = decodeCursor(input.cursor, scope);
       where.push(or(lt(table.updatedAt, c.at), and(eq(table.updatedAt, c.at), lt(table.id, c.id))));
     }
     const rows = (await ctx.db
@@ -59,7 +63,9 @@ defineOp({
       // biome-ignore lint/suspicious/noExplicitAny: one row shape per kind, picked by `kind`
       items: page.map((r) => (out as any)(input.deskId, r)),
       nextCursor:
-        rows.length > input.limit && last ? `${last.updatedAt.getTime()}:${last.id}` : null,
+        rows.length > input.limit && last
+          ? `${scope}|${last.updatedAt.getTime()}|${last.id}`
+          : null,
     };
   },
 });

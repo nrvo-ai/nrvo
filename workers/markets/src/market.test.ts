@@ -214,6 +214,61 @@ describe('authored.list', () => {
     );
   });
 
+  it('authored.list pages through rows sharing one updatedAt', async () => {
+    const me = await signUp('jon@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    for (const t of ['a', 'b', 'c', 'd', 'e'])
+      await call(me, 'notes.upsert', note(deskId, t), 'mcp');
+    await inDesk(deskId, (db) => db.update(notes).set({ updatedAt: new Date(1_800_000_000_000) }));
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 5; i++) {
+      const page = await call(
+        me,
+        'authored.list',
+        { deskId, kind: 'note', limit: 2, cursor },
+        'mcp',
+      );
+      seen.push(...page.items.map((n: { id: string }) => n.id));
+      cursor = page.nextCursor ?? undefined;
+      if (!cursor) break;
+    }
+    const all = await inDesk(deskId, (db) => db.select({ id: notes.id }).from(notes));
+    expect(seen).toHaveLength(5);
+    expect(seen).toEqual(
+      all
+        .map((n) => n.id)
+        .sort()
+        .reverse(),
+    );
+  });
+
+  it('authored.list refuses a cursor of another kind or label', async () => {
+    const me = await signUp('kim@markets.test', 'mcp');
+    const deskId = await personalDesk(me);
+    for (const t of ['a', 'b']) await call(me, 'notes.upsert', note(deskId, t), 'mcp');
+    const { nextCursor } = await call(
+      me,
+      'authored.list',
+      { deskId, kind: 'note', limit: 1 },
+      'mcp',
+    );
+    expect(nextCursor).toBeTruthy();
+    expect(
+      await codeOf(call(me, 'authored.list', { deskId, kind: 'label', cursor: nextCursor }, 'mcp')),
+    ).toBe('bad_request');
+    expect(
+      await codeOf(
+        call(
+          me,
+          'authored.list',
+          { deskId, kind: 'membership', labelId: 'x', cursor: nextCursor },
+          'mcp',
+        ),
+      ),
+    ).toBe('bad_request');
+  });
+
   it('authored.list filters memberships by label', async () => {
     const me = await signUp('ivy@markets.test', 'mcp');
     const deskId = await personalDesk(me);

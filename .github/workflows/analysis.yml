@@ -2,10 +2,20 @@
 name: analysis
 on:
   pull_request:
-    paths: ["services/analysis/**", ".github/workflows/analysis.yml"]
+    paths:
+      [
+        "services/analysis/**",
+        "workers/markets/src/analysis/schema.json",
+        ".github/workflows/analysis.yml",
+      ]
   push:
     branches: [main]
-    paths: ["services/analysis/**", ".github/workflows/analysis.yml"]
+    paths:
+      [
+        "services/analysis/**",
+        "workers/markets/src/analysis/schema.json",
+        ".github/workflows/analysis.yml",
+      ]
 jobs:
   test:
     runs-on: ubuntu-latest
