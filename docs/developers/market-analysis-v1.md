@@ -74,8 +74,8 @@ IngestRequest { key: string, sources: ["listings"|"drivers"|"bars"] | null (defa
 `symbols` and `allSymbols` say which symbols `bars` covers; they change nothing for the other sources.
 
 - `symbols`: tickers as the listings files spell them (`BRK.B`, `ABR$D`). The full history of each is fetched
-  the first time, and once the source has answered for it, it is tracked: every later ingest keeps it up to date.
-  So is an asset that takes the symbol of a tracked one.
+  the first time, and from then on it is tracked: every later ingest keeps it up to date. So is an asset that takes
+  the symbol of a tracked one.
 - `allSymbols: true`: the same for every listed symbol. Sent together with `symbols` it is
   `422 invalid_request`.
 - With neither, `bars` covers the assets already tracked.
@@ -270,10 +270,12 @@ data answers `422 no_market_data` (`permanent: false`).
   ingest's `message` give the reason;
 - an asset that took a symbol another one had before, as the listings files show, has nothing from up to the day
   of the first file with the new holder (its `symbolSince`): the source may go on giving the old company's bars
-  and actions under that symbol, or carry them over to the next one. Bars from before are there only when they
-  continue the ones already stored for the asset: the same closes, the same volumes on three days with trading,
-  and no split among them that is not stored. A dividend of those days that is not stored is left out. If its
-  stored bars end before that day and the answer does not continue them, the answer is not loaded, as above;
+  and actions under that symbol, or carry them over to the next one. An asset without bars gets its first ones
+  more than 7 days after that day, when the source has settled, from its first day with trading on. Bars from
+  before are there only when they continue the ones already stored for the asset: the same closes, the same
+  volumes on three days with trading, and no split among them that does not fit the stored bars. A dividend of
+  those days that is not stored is left out. If its stored bars end before that day and the answer does not
+  continue them, the answer is not loaded. Both are reported as above;
 - a driver is returned as one whole release (a **vintage**), the latest downloaded by D. Before the first
   download there are no rows: the index is revised, and what was published then is not known;
 - prices are adjusted only for splits and dividends with an ex-date on or before D.

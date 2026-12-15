@@ -187,29 +187,21 @@ def test_which_symbols(s):
     assert counts(by["bars"]) == (11, 11, 0) and "ABR-PD" in s.asked()
 
 
-def test_a_symbol_that_passes_on_stays_tracked(s):
-    """A company under a new name is a new asset to the files: the nightly must not lose it."""
+@pytest.mark.parametrize("before", [True, False])
+def test_a_symbol_that_passes_on_stays_tracked(s, before):
+    """A company under a new name is a new asset to the files, whose bars are taken once the source has settled. The
+    nightly must not lose it, whether its former holder was tracked or it was asked for itself."""
     s.listed = [*OTHER, ("MVRS", "Facebook, Inc.")]
-    s.ingest("k", ["listings", "bars"], symbols=["MVRS"])
+    s.ingest("k", ["listings", "bars"] if before else ["listings"], symbols=["MVRS"])
     s.listed = [*OTHER, ("MVRS", "Meta Platforms, Inc.")]
-    for i in range(3):
+    s.now += timedelta(days=1)
+    _, by = s.ingest("then", symbols=None if before else ["MVRS"])
+    assert by["bars"].rows == 0 and "MVRS (the symbol was another asset's until" in by["bars"].message
+    for i in range(8):
         s.now += timedelta(days=1)
-        s.ingest(f"n{i}")
-    assert s.asked() == ["MVRS"] * 4
-    assert len(s.mkt("SELECT DISTINCT entity_id FROM bars")) == 2
-
-
-def test_an_asset_without_bars_yet_stays_tracked(s):
-    """On the evening its symbol came to it there is no bar that is surely its own."""
-    s.listed = [*OTHER, ("MVRS", "Facebook, Inc.")]
-    s.ingest("l", ["listings"])
-    s.now += timedelta(days=1)
-    s.listed = [*OTHER, ("MVRS", "Meta Platforms, Inc.")]
-    _, by = s.ingest("k", ["listings", "bars"], symbols=["MVRS"])
-    assert by["bars"].rows == 0
-    s.now += timedelta(days=1)
-    _, by = s.ingest("n")
-    assert s.asked() == ["MVRS"] * 2 and by["bars"].rows == 1
+        _, by = s.ingest(f"n{i}")
+    assert by["bars"].message is None
+    assert len(s.mkt("SELECT DISTINCT entity_id FROM bars")) == 1 + before
 
 
 def test_a_delisted_asset_is_not_fetched(s):

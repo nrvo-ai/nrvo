@@ -486,7 +486,7 @@ def test_coverage_shows_a_symbol_that_changed_hands(desk):
         ids.append(desk.ids()["AAA"])
     _, old, new = ids
     history = [(d, 10.0 + i, 1) for i, d in enumerate([*days, "2026-03-05"])]
-    desk.put_bars(evening("2026-03-06"), ("AAA", new, chart("AAA", history)))
+    desk.put_bars(evening("2026-03-12"), ("AAA", new, chart("AAA", history)))
     desk.load()
     desk.run()
 

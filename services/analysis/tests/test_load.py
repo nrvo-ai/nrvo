@@ -166,6 +166,7 @@ def test_a_symbol_handed_on_in_the_step_its_asset_moves(w):
         ("Beta Corp", [("ALPH", "Alpha Holdings")]),  # the old company is back under another symbol and name
         ("Beta Corp", []),  # nothing says it is the same company
         ("Alpha Gold Corp", [("ALPH", "Alpha Holdings")]),  # either could be the old one
+        ("Alpha Holdings", [("ALPH", "Alpha Inc Class A")]),  # only legal forms differ, yet so they do there
         ("Filler Holdings Inc", []),  # a word that many names have, and a legal form, say nothing
     ],
 )
@@ -566,22 +567,28 @@ def passed_on(w, request):
     return ids[0], w.ids()["AAA"]
 
 
-def answer(n, full=False):
-    """What the source gives for AAA after session ``n``: Alpha's old days, then Beta's."""
-    first = 0 if full else max(0, n - 20)
-    return (OLD[:TAKEN] + NEW[TAKEN:])[first : n + 1]
+SETTLED = 30  # the first session whose answer, of the UTC day after, comes more than a week after the change
 
 
-@pytest.mark.parametrize("alphas", [0, 10, 25])
-def test_a_former_holders_bars_never_reach_the_new_one(w, passed_on, alphas):
+def answer(n, full=False, late=0):
+    """What the source gives for AAA after session ``n``: Alpha's old days, then Beta's. It may switch ``late``."""
+    first, switched = 0 if full else max(0, n - 20), n >= TAKEN + late
+    return (OLD[:TAKEN] + (NEW if switched else OLD)[TAKEN:])[first : n + 1]
+
+
+@pytest.mark.parametrize(("alphas", "late"), [(0, 0), (10, 0), (25, 0), (0, 4), (25, 4)])
+def test_a_former_holders_bars_never_reach_the_new_one(w, passed_on, alphas, late):
     """Whether none, some or all of the former holder's bars are stored, in the first answer and as the window moves."""
     alpha, beta = passed_on
     if alphas:
         put(w, OLD[alphas][0], OLD[:alphas], id=alpha)
     for n in range(TAKEN, 40):
         at = noon(OLD[n][0]) + timedelta(hours=15)
-        result = put(w, at, answer(n, n == TAKEN), id=beta, dividends=[(OLD[TAKEN - 2][0], 0.5)])
-        assert result.status == "loaded", result.error
+        result = put(w, at, answer(n, n <= SETTLED, late), id=beta, dividends=[(OLD[TAKEN - 2][0], 0.5)])
+        if n < SETTLED:
+            assert result.status == "failed" and "another asset's until 2026-03-09" in result.error
+        else:
+            assert result.status == "loaded", result.error
     # From the day after the first file that shows the new holder: that day's bar could be either's.
     assert stored(w, beta) == [(d, c) for d, c, _ in NEW[TAKEN + 1 :]]
     assert {r[0] for r in w.mkt("SELECT entity_id FROM corporate_actions")} <= {alpha}
@@ -589,6 +596,13 @@ def test_a_former_holders_bars_never_reach_the_new_one(w, passed_on, alphas):
     before = w.dump()
     w.loader.rebuild()
     assert w.dump() == before
+
+
+def test_repeated_closes_before_the_new_holders_first_trade_are_not_its_bars(w, passed_on):
+    _, beta = passed_on
+    repeated = [(d, OLD[TAKEN][1], 0) for d, _, _ in OLD[TAKEN + 1 : 29]]
+    put(w, OLD[39][0], OLD[: TAKEN + 1] + repeated + NEW[29:39], id=beta)
+    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[29:39]]
 
 
 def test_a_late_first_download_after_a_takeover(w, passed_on):
@@ -607,7 +621,7 @@ def test_bars_that_only_differ_from_the_former_holders_are_no_proof(w, passed_on
     assert w.mkt("SELECT first_trade_date FROM series WHERE entity_id = ?", beta) == [(None,)]
 
 
-@pytest.mark.parametrize("before", [0, 28])
+@pytest.mark.parametrize("before", [0, 32])
 def test_a_later_symbol_does_not_bring_the_former_holders_bars(w, passed_on, before):
     """The source moves the whole series of a symbol, also what the last company left in it."""
     alpha, beta = passed_on
@@ -664,11 +678,26 @@ def test_a_former_holders_action_among_the_assets_own_bars_is_not_taken(w, their
     beta = w.ids()["BBB"]
     put(w, OLD[TAKEN][0], own[:TAKEN], id=beta, symbol="BBB", dividends=[(OLD[8][0], 0.2)])
     listings_from(w, 5, [("AAA", "Beta Inc")])
-    result = put(w, OLD[30][0], own[:30], id=beta, **theirs)
+    # The source's adjusted closes are still those of the asset alone: chart() would adjust them for the split.
+    ratio = next((n / m for _, n, m in theirs.get("splits", ())), 1)
+    given = [(d, c * ratio, v / ratio) if i < 12 else (d, c, v) for i, (d, c, v) in enumerate(own[:30])]
+    result = put(w, OLD[30][0], given, id=beta, **theirs)
     assert result.status == status, result.error
     assert len(actions(w)) == 1
     assert put(w, OLD[31][0], own[:31], id=beta, dividends=[(OLD[8][0], 0.2)]).status == "loaded"
     assert len(stored(w, beta)) == 31 and len(actions(w)) == 1
+
+
+def test_a_split_on_the_day_of_the_move_that_the_source_names_later(w):
+    """Both sides of it are the asset's own bars, so it is too."""
+    own = [(d, 7.0 if i < TAKEN else 70.0, 900 + i) for i, (d, _, _) in enumerate(OLD)]
+    listings(w, [A, B], [B], [B], [B], [B])
+    beta = w.ids()["BBB"]
+    put(w, OLD[TAKEN][0], own[:TAKEN], id=beta, symbol="BBB")
+    listings_from(w, 5, [("AAA", "Beta Inc")])
+    assert put(w, OLD[28][0], own[:28], id=beta).status == "loaded"
+    assert put(w, OLD[30][0], own[:30], id=beta, splits=[(OLD[TAKEN][0], 1, 10)]).status == "loaded"
+    assert [(a[0], a[4]) for a in actions(w)] == [(OLD[TAKEN][0], OLD[30][0])]
 
 
 def holders(w, day):

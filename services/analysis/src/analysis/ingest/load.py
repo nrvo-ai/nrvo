@@ -22,7 +22,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import astuple, dataclass, fields
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import duckdb
@@ -36,6 +36,7 @@ log = logging.getLogger("analysis.ingest")
 
 RENAME_DAYS = 10  # a new name on the same symbol is a rename only between files at most this far apart
 COMMON = 20  # a word in more names of a file than this says nothing about which company it is
+SETTLED = 7  # days after which the source is taken to give the new holder of a symbol
 ABSENT_DAYS = 5  # file days running without a symbol before it counts as delisted
 
 # What a bad item can raise. Any other database error is about us or the machine, not about the item.
@@ -432,9 +433,9 @@ class _ListingStep:
 
     def _same_company(self, before: str, row: nasdaq.Listing) -> bool:
         """Whether a new name on the same symbol can be taken for a rename: only legal forms differ, or it keeps more
-        than half of the old one's words, one of them in few names of the file. And no other symbol has come to as
-        many of those words in this file. Anything less may be a takeover of the symbol, which the files do not show
-        in any other way."""
+        than half of the old one's words, one of them in few names of the file. Either way no other symbol may have
+        come to as many of those words in this file. Anything less may be a takeover of the symbol, which the files
+        do not show in any other way."""
         if self._words is None:
             known = {s.symbol: s.name for s in self._before}
             self._words = Counter(w for r in self._file.rows for w in _words(r.name))
@@ -443,14 +444,12 @@ class _ListingStep:
         old, new = _words(before), _words(row.name)
         if any(name == before for name, _ in self._arrived):
             return False
-        if old and old == new:
-            return True
-        old = {w for w in old if len(w) > 1}
+        if old != new:
+            old = {w for w in old if len(w) > 1}
         kept = old & new
-        return (
-            2 * len(kept) > len(old)
-            and any(self._words[w] <= COMMON for w in kept)
-            and all(len(old & words) < len(kept) for _, words in self._arrived)
+        telling = 2 * len(kept) > len(old) and any(self._words[w] <= COMMON for w in kept)
+        return (telling or (bool(kept) and old == new)) and all(
+            len(old & words) < len(kept) for _, words in self._arrived
         )
 
     def _refuse_short(self) -> None:
@@ -699,23 +698,29 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
     """Take out of an answer what may be another company's: the source may go on giving a symbol's old bars.
 
     The listings say since when the symbol is this asset's. Bars up to that day are its own only when they continue
-    the ones stored for it: counted back from that day they have the same closes, and on three days (or all there
-    are) the same volumes. Two days in a row with other closes end that, and nothing older than its first stored bar is
-    taken in either. A split among them that is not stored may be the former holder's: then they prove nothing. Such a
-    dividend, which no bar shows, is left out. Without that proof everything up to that day is left out, which costs a real bar of the day
-    itself and the history an asset may have from another market.
+    the ones stored for it: counted back from that day they have the same closes, and on three days (or all there are)
+    the same volumes. Two days in a row with other closes end that, and nothing older than its first stored bar is
+    taken in either. A split among them that is not stored may be the former holder's, unless the bars before it fit
+    too: then they prove nothing. Such a dividend, which no bar shows, is left out. Without that proof everything up
+    to that day is left out, which costs a real bar of the day itself and the history an asset may have from another
+    market.
 
-    Returns ``{entity id: reason}`` of those whose stored bars all end before the change and are not continued.
+    The source may switch a symbol some days late and repeat the old one's last close until the new one trades. So the
+    first bars of an asset without any are taken ``SETTLED`` days after the change, from its first day with trading
+    on.
+
+    Returns ``{entity id: reason}`` of those that wait for that, or whose stored bars end before the change and are
+    not continued.
     """
-    passed = [(s.entity_id, s.handover["since"]) for s in series if s.handover]
+    passed = [(s.entity_id, s.handover["since"], s.known_on) for s in series if s.handover]
     if not passed:
         return {}
-    ids, since = map(list, zip(*passed, strict=True))
+    ids, since, known_on = map(list, zip(*passed, strict=True))
     con.execute(
         f"""
         CREATE TEMP TABLE cuts AS
         WITH passed AS (
-            SELECT unnest(?::VARCHAR[]) AS entity_id, unnest(?::DATE[]) AS since
+            SELECT unnest(?::VARCHAR[]) AS entity_id, unnest(?::DATE[]) AS since, unnest(?::DATE[]) AS known_on
         ), own AS (
             SELECT v.* FROM (
                 SELECT entity_id, date, close, volume, date AS known_on, src_seq FROM bars
@@ -734,10 +739,12 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
                 QUALIFY other AND lag(other) OVER (PARTITION BY entity_id ORDER BY date)
             ) GROUP BY entity_id
         ), judged AS (
-            SELECT p.entity_id, p.since, x.last AS other_until, max(o.date) AS last,
+            SELECT p.entity_id, p.since, p.known_on, x.last AS other_until, max(o.date) AS last,
                 min(o.date) FILTER (o.date <= p.since) AS first, max(o.date) FILTER (o.date <= p.since) AS last_before,
                 count(*) FILTER (o.date <= p.since AND o.volume > 0) AS traded,
-                count(*) FILTER (NOT c.other AND c.same_volume AND (x.last IS NULL OR c.date > x.last)) AS same
+                count(*) FILTER (NOT c.other AND c.same_volume AND (x.last IS NULL OR c.date > x.last)) AS same,
+                (SELECT min(n.date) FROM new_bars n
+                    WHERE n.entity_id = p.entity_id AND n.date > p.since AND n.volume > 0) AS first_trade
             FROM passed p
             LEFT JOIN own o ON o.entity_id = p.entity_id
             LEFT JOIN compared c ON c.entity_id = o.entity_id AND c.date = o.date
@@ -748,13 +755,17 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
             JOIN new_actions a ON a.entity_id = j.entity_id AND a.ex_date > greatest(j.first, j.other_until)
                 AND a.ex_date <= j.last_before AND a.kind = 'split'
             ANTI JOIN stored_actions s ON s.entity_id = a.entity_id AND s.ex_date = a.ex_date AND s.kind = a.kind
+            ANTI JOIN compared c ON c.entity_id = a.entity_id AND NOT c.other AND c.date < a.ex_date
+                AND (j.other_until IS NULL OR c.date > j.other_until)
         )
         SELECT j.entity_id, since, same > 0 AND same >= least(3, traded) AND x.entity_id IS NULL AS proven,
-            CASE WHEN proven THEN greatest(first - 1, other_until) ELSE since END AS until,
-            coalesce(last <= since, false) AS waits, last_before
+            CASE WHEN proven THEN greatest(first - 1, other_until)
+                WHEN last IS NULL THEN greatest(since, first_trade - 1) ELSE since END AS until,
+            last <= since AND NOT proven AS not_continued, last IS NULL AND known_on <= since + ? AS too_early,
+            last_before
         FROM judged j LEFT JOIN strange x ON x.entity_id = j.entity_id
         """,
-        [ids, since],
+        [ids, since, known_on, SETTLED],
     )
     con.execute("DELETE FROM new_bars n USING cuts c WHERE c.entity_id = n.entity_id AND n.date <= c.until")
     con.execute("DELETE FROM new_actions a USING cuts c WHERE c.entity_id = a.entity_id AND a.ex_date <= c.until")
@@ -772,11 +783,16 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
                 SELECT arg_max(s.first_trade_date, s.src_seq) FROM series s WHERE s.entity_id = c.entity_id) END
         FROM cuts c WHERE c.entity_id = new_series.entity_id
     """)
-    waiting = con.execute("SELECT entity_id, since FROM cuts WHERE waits AND NOT proven").fetchall()
+    refused = con.execute("SELECT entity_id, since, too_early FROM cuts WHERE too_early OR not_continued").fetchall()
     con.execute("DROP TABLE temp.cuts")
     return {
-        id: f"the symbol was another asset's until {since}, and the bars from before do not continue the stored ones"
-        for id, since in waiting
+        id: f"the symbol was another asset's until {since}, "
+        + (
+            f"and the source may still give that one's bars: they are taken from {since + timedelta(SETTLED + 1)} on"
+            if too_early
+            else "and the bars from before do not continue the stored ones"
+        )
+        for id, since, too_early in refused
     }
 
 

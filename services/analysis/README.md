@@ -37,8 +37,9 @@ python -m analysis.ingest start --all                            # every listed 
 python -m analysis.ingest status <ingest id>
 ```
 
-A symbol is tracked once the source has answered for it: every later ingest updates it. A run shows the data that was there when
-it started, so start a run after an ingest to see its data.
+A symbol is tracked once it has bars, or while it waits for its first after another company had it: every later
+ingest updates it. A run shows the data that was there when it started, so start a run after an ingest to see its
+data.
 
 **The whole market** (`--all`) is about 13,300 symbols at one request a second (`INGEST_INTERVAL_S`): some 4
 hours, about 0.8 GB more in `raw/` and 1.2 GB per generation in `market/`. Two generations stay and a third
