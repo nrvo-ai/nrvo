@@ -28,8 +28,9 @@ Unsigned. `200 {"ok": true}`.
 
 ## Runs
 
-Wire JSON is camelCase. Dates are `YYYY-MM-DD`; times are ISO 8601 UTC with milliseconds
-(`2026-12-15T22:30:00.000Z`). Fixtures: `services/analysis/contract-fixtures/snapshot.json` and
+Wire JSON is camelCase. Dates are `YYYY-MM-DD` (a real date); times are ISO 8601 UTC with
+milliseconds and a literal `Z` (`2026-12-15T22:30:00.000Z`; no offsets, no naive times). Every id and
+the `key` match `[a-z0-9_]+`. Anything else answers `422 invalid_request`. Fixtures: `services/analysis/contract-fixtures/snapshot.json` and
 `run-request.json`.
 
 ### POST /runs

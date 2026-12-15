@@ -1,6 +1,6 @@
 """``python -m analysis.seed <file.json> [catalog.duckdb]``: load entities for dev and tests.
 
-The file is ``[{kind, attrs: [{attr, value, valid_from, valid_to?}]}]`` (see
+The file is ``[{id?, kind, attrs: [{attr, value, valid_from, valid_to?}]}]`` (see
 ``contract-fixtures/entities.json``).
 """
 
@@ -13,7 +13,7 @@ from analysis.store.catalog import Catalog
 
 
 def seed(catalog: Catalog, file: Path) -> list[str]:
-    return [catalog.add_entity(e["kind"], e.get("attrs", [])) for e in json.loads(Path(file).read_text())]
+    return [catalog.add_entity(e["kind"], e.get("attrs", []), e.get("id")) for e in json.loads(Path(file).read_text())]
 
 
 def main(argv: list[str]) -> int:

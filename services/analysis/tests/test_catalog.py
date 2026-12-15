@@ -115,3 +115,15 @@ def test_add_entity_retries_on_id_collision(cat, monkeypatch):
     new = cat.add_entity("asset", [{"attr": "ticker", "value": "QQ", "valid_from": "2020-01-01"}])
     assert new == "e_" + "a" * 16
     assert cat.attrs_as_of(new, date(2021, 1, 1)) == {"ticker": "QQ"}
+
+
+def test_add_entity_with_given_id(tmp_path):
+    cat = Catalog(tmp_path / "c.duckdb")
+    assert cat.add_entity("asset", [], id="e_aaaaaaaaaaaaaaaa") == "e_aaaaaaaaaaaaaaaa"
+    assert cat.resolve("e_aaaaaaaaaaaaaaaa") == "e_aaaaaaaaaaaaaaaa"
+    with pytest.raises(ValueError, match="already used"):
+        cat.add_entity("asset", [], id="e_aaaaaaaaaaaaaaaa")
+    for bad in ("ZIM", "e_short", "e_AAAAAAAAAAAAAAAA"):
+        with pytest.raises(ValueError, match="bad entity id"):
+            cat.add_entity("asset", [], id=bad)
+    cat.close()

@@ -11,6 +11,7 @@ connection fails. Later tasks (the runs table, a READ_ONLY ``cat`` attach in a r
 serialized behind a lock.
 """
 
+import re
 import secrets
 import threading
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ import duckdb
 KINDS = ("asset", "company", "sector", "driver", "filing")
 ATTRS = ("ticker", "name", "sic", "exchange", "listed", "delisted", "delist_reason")
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
+_ID = re.compile(r"e_[a-z2-7]{16}")
 
 _SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS entities (
@@ -119,8 +121,13 @@ class Catalog:
             if not self._con.execute("SELECT 1 FROM entities WHERE id = ?", [candidate]).fetchone():
                 return candidate
 
-    def add_entity(self, kind: str, attrs: list[dict]) -> str:
-        """Create an entity with dated attrs ``{attr, value, valid_from, valid_to?}``; returns its id."""
+    def add_entity(self, kind: str, attrs: list[dict], id: str | None = None) -> str:
+        """Create an entity with dated attrs ``{attr, value, valid_from, valid_to?}``; returns its id.
+
+        ``id`` (fixtures only) must have the id format and be unused; by default a fresh one is drawn.
+        """
+        if id is not None and not _ID.fullmatch(id):
+            raise ValueError(f"bad entity id {id!r}; expected e_ plus 16 characters of a-z2-7")
         if kind not in KINDS:
             raise ValueError(f"unknown entity kind {kind!r}; expected one of {KINDS}")
         for a in attrs:
@@ -131,7 +138,7 @@ class Catalog:
             self._con.begin()
             try:
                 while True:
-                    eid = _draw_id()
+                    eid = id or _draw_id()
                     # ON CONFLICT keeps the transaction alive on a primary-key collision; draw again.
                     inserted = self._con.execute(
                         "INSERT INTO entities VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
@@ -139,6 +146,8 @@ class Catalog:
                     ).fetchone()
                     if inserted:
                         break
+                    if id is not None:
+                        raise ValueError(f"entity id {id!r} is already used")
                 for a in attrs:
                     to = a.get("valid_to")
                     self._con.execute(

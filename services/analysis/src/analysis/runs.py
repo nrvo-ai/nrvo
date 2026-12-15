@@ -105,37 +105,48 @@ class RunManager:
     def prune(self, keep: int, referenced: set[str]) -> None:
         """Delete finished runs, their files and rows, beyond the latest ``keep`` done full runs.
 
-        Never deleted: a run in ``referenced``, the base of a kept run, a run still queued or running.
-        An authored run stays while its base stays; a failed run stays while it is newer than the
-        oldest kept full run (its caller may not have read it yet).
+        The kept set is a fixpoint: the latest ``keep`` done full runs, ``referenced``, the bases of every
+        kept, queued or running run, every run named in ``referencedRunIds`` of a kept run's snapshot,
+        and every done authored run whose base is kept. Nothing else that is done is deleted. A failed
+        run stays while it is newer than the oldest kept full run (its caller may not have read it yet).
         """
         with self._catalog.lock:
             cur = self._catalog.cursor()
-            rows = cur.execute(
-                "SELECT run_id, scope, base_run_id, status, n FROM runs "
-                "WHERE status IN ('done', 'failed') ORDER BY n DESC"
-            ).fetchall()
-            fulls = [r for r in rows if r[1] == "full" and r[3] == "done"]
-            kept = {r[0] for r in fulls[:keep]} | referenced
-            oldest_kept_n = min((r[4] for r in fulls[:keep]), default=None)
-            changed = True
-            while changed:  # the base of a kept run is kept, and an authored run with a kept base is kept
-                changed = False
-                for rid, scope, base, status, _n in rows:
-                    if rid in kept and base and base not in kept:
-                        kept.add(base)
-                        changed = True
-                    elif rid not in kept and scope == "authored" and status == "done" and base in kept:
-                        kept.add(rid)
-                        changed = True
+            rows = cur.execute("SELECT run_id, scope, base_run_id, status, n FROM runs ORDER BY n DESC").fetchall()
+            done = {r[0] for r in rows if r[3] == "done"}
+            base_of = {r[0]: r[2] for r in rows}
+            fulls = [r for r in rows if r[1] == "full" and r[3] == "done"][:keep]
+            kept = {r[0] for r in fulls} | referenced
+            kept |= {r[2] for r in rows if r[3] in ("queued", "running") and r[2]}
+            oldest_kept_n = min((r[4] for r in fulls), default=None)
+            seen: set[str] = set()  # kept runs whose base and snapshot references are already added
+            while True:
+                kept |= {r[0] for r in rows if r[1] == "authored" and r[3] == "done" and r[2] in kept}
+                todo = (kept & done) - seen
+                new_kept = {base_of[rid] for rid in kept if base_of.get(rid)}
+                for rid in todo:
+                    new_kept.update(self._referenced_by(rid))
+                seen |= todo
+                if new_kept <= kept and not todo:
+                    break
+                kept |= new_kept
             doomed = [
                 r[0]
                 for r in rows
-                if r[0] not in kept and (r[3] == "done" or (oldest_kept_n is not None and r[4] < oldest_kept_n))
+                if r[0] not in kept
+                and (r[3] == "done" or (r[3] == "failed" and oldest_kept_n is not None and r[4] < oldest_kept_n))
             ]
             for rid in doomed:
                 cur.execute("DELETE FROM runs WHERE run_id = ?", [rid])
                 _unlink_run_files(self._settings, rid)
+
+    def _referenced_by(self, run_id: str) -> list[str]:
+        """``referencedRunIds`` of a done run's snapshot, read from its run file."""
+        con = duckdb.connect(str(run_file(self._settings.data_dir, run_id)), read_only=True)
+        try:
+            return json.loads(con.execute("SELECT snapshot FROM snapshot").fetchone()[0])["referencedRunIds"]
+        finally:
+            con.close()
 
     # -- worker ------------------------------------------------------------------------------
 
@@ -247,21 +258,4 @@ class RunManager:
                 cur.execute(f"DETACH {alias}")
 
     def _prune_after_full_run(self) -> None:
-        keep = self._settings.run_retention
-        cur = self._catalog.cursor()
-        kept = [r[0] for r in cur.execute(
-            "SELECT run_id FROM runs WHERE scope = 'full' AND status = 'done' ORDER BY n DESC LIMIT ?", [keep]
-        ).fetchall()]  # fmt: skip
-        kept += [r[0] for r in cur.execute(
-            "SELECT run_id FROM runs WHERE scope = 'authored' AND status = 'done' AND base_run_id IN "
-            "(SELECT run_id FROM runs WHERE scope = 'full' AND status = 'done' ORDER BY n DESC LIMIT ?)", [keep]
-        ).fetchall()]  # fmt: skip
-        referenced: set[str] = set()
-        for rid in kept:
-            con = duckdb.connect(str(run_file(self._settings.data_dir, rid)), read_only=True)
-            try:
-                snapshot = json.loads(con.execute("SELECT snapshot FROM snapshot").fetchone()[0])
-            finally:
-                con.close()
-            referenced.update(snapshot["referencedRunIds"])
-        self.prune(keep, referenced)
+        self.prune(self._settings.run_retention, set())

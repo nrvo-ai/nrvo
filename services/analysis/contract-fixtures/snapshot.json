@@ -4,8 +4,8 @@
   "exposures": [
     {
       "id": "x_zim_wmt",
-      "fromId": "e_fixture_zim",
-      "toId": "e_fixture_wmt",
+      "fromId": "e_zimkfjw3qhd7a2bn",
+      "toId": "e_wmtcg5r2xv4pl7ya",
       "kind": "supplier",
       "effect": "negative",
       "strength": 0.6,
@@ -14,8 +14,8 @@
     },
     {
       "id": "x_ppi_zim",
-      "fromId": "e_fixture_freight_ppi",
-      "toId": "e_fixture_zim",
+      "fromId": "e_fppiq3n6hzt2dkw5",
+      "toId": "e_zimkfjw3qhd7a2bn",
       "kind": "input_cost",
       "effect": "positive",
       "strength": 0.8,
@@ -24,8 +24,8 @@
     },
     {
       "id": "x_meta_unknown",
-      "fromId": "e_fixture_meta",
-      "toId": "e_fixture_unknown",
+      "fromId": "e_metaj7s4c2vbxu3m",
+      "toId": "e_unknownq3m7x2c5vb",
       "kind": "competitor",
       "effect": "unknown",
       "strength": 0.3,
@@ -55,7 +55,7 @@
     {
       "labelId": "l_shipping",
       "memberKind": "asset",
-      "memberId": "e_fixture_zim",
+      "memberId": "e_zimkfjw3qhd7a2bn",
       "since": "2021-01-28",
       "until": null,
       "knownAt": "2026-12-01T09:00:00.000Z"

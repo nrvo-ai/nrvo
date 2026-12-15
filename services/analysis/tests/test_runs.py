@@ -17,15 +17,10 @@ from analysis.store.tables import cat_file, run_file
 
 FIXTURES = Path(__file__).parent.parent / "contract-fixtures"
 SECRET = "test-secret"
-# The fixture snapshot names entities by these placeholders, in the order of entities.json.
-PLACEHOLDERS = ["e_fixture_zim", "e_fixture_wmt", "e_fixture_freight_ppi", "e_fixture_meta"]
 
 
-def snapshot_json(ids: list[str] | None = None, **over) -> dict:
-    text = (FIXTURES / "snapshot.json").read_text()
-    for placeholder, real in zip(PLACEHOLDERS, ids or [], strict=False):
-        text = text.replace(placeholder, real)
-    return {**json.loads(text), **over}
+def snapshot_json(**over) -> dict:
+    return {**json.loads((FIXTURES / "snapshot.json").read_text()), **over}
 
 
 def request(key: str, snapshot: dict, scope="full", base=None) -> RunRequest:
@@ -43,11 +38,6 @@ def catalog(settings):
     c.seeded_ids = seed(c, FIXTURES / "entities.json")
     yield c
     c.close()
-
-
-@pytest.fixture
-def known_ids(catalog):
-    return catalog.seeded_ids
 
 
 @pytest.fixture
@@ -82,16 +72,18 @@ def test_runs_are_serialized(manager):
     assert a.finished_at.endswith("Z") and len(a.finished_at) == len("2026-12-15T22:30:00.000Z")
 
 
-def test_orphans_listed(manager, known_ids):
-    run = finish(manager, request("o", snapshot_json(known_ids)))
+def test_orphans_listed(manager):
+    run = finish(manager, request("o", snapshot_json()))
     assert run.status == "done"
-    assert [(o.source, o.id, o.entity_id) for o in run.orphans] == [("exposure", "x_meta_unknown", "e_fixture_unknown")]
+    assert [(o.source, o.id, o.entity_id) for o in run.orphans] == [
+        ("exposure", "x_meta_unknown", "e_unknownq3m7x2c5vb")
+    ]
 
 
-def test_alias_is_not_an_orphan(manager, catalog, known_ids):
+def test_alias_is_not_an_orphan(manager, catalog):
     gone = catalog.add_entity("asset", [])
-    catalog.add_alias(gone, known_ids[0])
-    snap = snapshot_json(known_ids)
+    catalog.add_alias(gone, catalog.seeded_ids[0])
+    snap = snapshot_json()
     snap["memberships"][0]["memberId"] = gone
     assert [o.id for o in finish(manager, request("al", snap)).orphans] == ["x_meta_unknown"]
 
@@ -113,8 +105,8 @@ def test_authored_uses_latest_done_full_run_or_the_named_one(manager):
     assert (bad.status, bad.error) == ("failed", "unknown_base_run")
 
 
-def test_run_files(manager, settings, known_ids):
-    run = finish(manager, request("files", snapshot_json(known_ids)))
+def test_run_files(manager, settings):
+    run = finish(manager, request("files", snapshot_json()))
     for path in (run_file(settings.data_dir, run.run_id), cat_file(settings.data_dir, run.run_id)):
         assert path.stat().st_mode & 0o222 == 0
     con = duckdb.connect(":memory:")
@@ -158,6 +150,18 @@ def test_prune_keeps_authored_while_base_kept(manager):
     manager.prune(2, set())
     assert manager.get(full1.run_id) is None and manager.get(auth.run_id) is None
     assert manager.get(full2.run_id) and manager.get(full3.run_id)
+
+
+def test_prune_follows_references_of_chained_authored_runs(manager, settings):
+    old = finish(manager, request("old", snapshot_json()))
+    full = finish(manager, request("full", snapshot_json()))
+    a1 = finish(manager, request("a1", snapshot_json(), scope="authored", base=full.run_id))
+    a2 = finish(manager, request("a2", snapshot_json(referencedRunIds=[old.run_id]), scope="authored", base=a1.run_id))
+    manager.prune(1, set())
+    for run in (old, full, a1, a2):
+        assert manager.get(run.run_id) is not None
+        assert run_file(settings.data_dir, run.run_id).exists()
+        assert cat_file(settings.data_dir, run.run_id).exists()
 
 
 def test_full_run_prunes_to_retention_and_keeps_referenced(settings, catalog):
@@ -234,6 +238,23 @@ def test_route_errors(app):
     missing = signed(client, "GET", "/runs/r_nothing")
     assert missing.status_code == 404
     assert missing.json()["code"] == "unknown_run" and missing.json()["permanent"] is True
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda b: b["snapshot"].update(at="2026-12-15T22:00:00"),
+        lambda b: b["snapshot"]["memberships"][0].update(since="2021-13-45"),
+        lambda b: b["snapshot"]["exposures"][0].update(knownAt="2026-12-01"),
+        lambda b: b.update(baseRunId="r/../x"),
+        lambda b: b.update(key="Has Space"),
+    ],
+)
+def test_route_rejects_bad_times_dates_and_ids(app, mutate):
+    body = json.loads((FIXTURES / "run-request.json").read_text())
+    mutate(body)
+    res = signed(TestClient(app), "POST", "/runs", json.dumps(body).encode())
+    assert res.status_code == 422 and res.json()["code"] == "invalid_request"
 
 
 def test_fixtures_agree():
