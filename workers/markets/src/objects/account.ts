@@ -1,5 +1,6 @@
 // The market Worker's account object: the host's identity, sign-in, OAuth and tokens, the personal
-// teams and the account ops (src/ops/account.ts). Desk objects reach it over RPC (userNames).
+// teams, the index of desks in use and the account ops (src/ops/account.ts). Desk objects reach it
+// over RPC (userNames, indexDesk); the nightly cron reads desks().
 
 import {
   AccountObjectBase,
@@ -10,12 +11,12 @@ import {
   users,
 } from '@nrvo/host';
 import { type Actor, type Db, newId, type Surface } from '@nrvo/kernel';
-import { inArray } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/durable-sqlite/migrator';
 import migrations from '../../drizzle/account/migrations.js';
 import { type Env, hostConfig } from '../env.ts';
 import '../ops/index.ts';
-import { personalTeams } from '../schema/account.ts';
+import { deskIndex, personalTeams } from '../schema/account.ts';
 import { withCurrentObject } from './current.ts';
 
 export class AccountObject extends AccountObjectBase<Env> {
@@ -47,6 +48,26 @@ export class AccountObject extends AccountObjectBase<Env> {
     return withCurrentObject({ env: this.env, db: this.db, role: null, self: null }, () =>
       super.runOp(name, input, actor, surface),
     );
+  }
+
+  /**
+   * A desk object's report of itself (the outbox's `desk.indexed`, sent once, on the desk's first
+   * op): it joins the index the nightly cron reads. Idempotent.
+   */
+  async indexDesk(deskId: string): Promise<void> {
+    await this.host.transaction(async () => {
+      await this.db.insert(deskIndex).values({ deskId }).onConflictDoNothing();
+    });
+  }
+
+  /** The ids of the desks in use (reported by their objects) whose team still exists. */
+  async desks(): Promise<string[]> {
+    const rows = await this.db
+      .select({ deskId: deskIndex.deskId })
+      .from(deskIndex)
+      .innerJoin(teams, eq(teams.id, deskIndex.deskId))
+      .orderBy(asc(deskIndex.deskId));
+    return rows.map((r) => r.deskId);
   }
 
   /** Display names of users by id (unknown ids are left out). */

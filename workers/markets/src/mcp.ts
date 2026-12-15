@@ -16,6 +16,8 @@ Labels group things so the analysis can treat them together. A label has a level
 
 Exploring: graph_neighbors reads the exposures around an entity within up to 3 hops (edge: fromId is exposed to toId through kind, with effect and strength 0..1), nearest first; it reads only, and does not call the service.
 
+Runs: the analysis service computes from a snapshot of the desk's authored data. runs_start asks for a run (scope full: everything from market data; authored: reuses the latest finished full run's market data) as of the desk's latest change and returns at once with status queued; runs are asynchronous, so poll runs_get(id) until its service status is done or failed. runs_get says why a run has not started (the service unreachable or refusing). Every weekday at 22:30 UTC each desk in use gets a full run. For now a run computes no analysis: it reports orphans (entity ids in your exposures and memberships the service cannot resolve) and provenance (runId, snapshotSeq). Runs are not in the change log and cannot be undone.
+
 Undo: every write applies at once, is attributed to you in the desk's change log (changes_list: what changed, who, when) and can be undone: changes_revert(changeId) undoes one change, changes_revertGroup(groupId) everything one tool call wrote. Only an item's latest change can be undone; undoing an undo redoes it. You can undo only what agents did: a person's change is forbidden to you, and only a person undoes it.`;
 
 configureMcp({

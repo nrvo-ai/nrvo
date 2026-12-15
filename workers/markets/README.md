@@ -21,11 +21,20 @@ by default new accounts wait for a superadmin, and the first account is one), `S
 `GOOGLE_CLIENT_ID`, `MARKETS_NODE_ENV`.
 
 `ANALYSIS_URL`: where the Worker reaches `services/analysis` (default `http://127.0.0.1:8791`, the
-port `compose.market.yaml` publishes).
+port `compose.market.yaml` publishes). Runs go there through each desk's outbox: while the service
+is unreachable a run stays `queued` and is retried (runs_get says why); a refusal, such as a
+different `ANALYSIS_SECRET`, fails it.
 
 Secrets (optional, set at deploy): `GOOGLE_CLIENT_SECRET` (with `GOOGLE_CLIENT_ID`: Google
 sign-in, as Study's) and `ANALYSIS_SECRET` (shared with the service; without it every call fails
-with "The analysis service is not configured", so exposures cannot be written).
+with "The analysis service is not configured", so exposures cannot be written and every run
+fails).
+
+## Nightly runs
+
+A cron trigger (`cloudflare.config.ts`: `30 22 * * 1-5`, 22:30 UTC on weekdays, after the US
+close) starts a full analysis run on every desk that has had an op, as the system
+(`system:nightly` in runs_list).
 
 ## Deploy on open-compute (local daemon)
 

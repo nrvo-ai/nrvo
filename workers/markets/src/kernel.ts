@@ -4,7 +4,7 @@
 import { type TokenInfo, tokenOpInputs } from '@nrvo/host';
 import { registerChangeEntity, scopeTopic, useOpInputs } from '@nrvo/kernel';
 import { z } from 'zod';
-import { Day } from './analysis/contract.ts';
+import { Day, type Run } from './analysis/contract.ts';
 import { labelRevertGuard, membershipRevertGuard } from './revertGuards.ts';
 import {
   type Citation,
@@ -16,6 +16,8 @@ import {
   memberships,
   type NoteRef,
   notes,
+  RUN_SCOPES,
+  type RUN_STATUSES,
 } from './schema/desk.ts';
 
 const deskId = z
@@ -109,6 +111,13 @@ export const marketOpInputs = {
   }),
   'changes.revert': z.object({ changeId: itemId }),
   'changes.revertGroup': z.object({ groupId: itemId }),
+  'runs.start': z.object({ deskId, scope: z.enum(RUN_SCOPES) }),
+  'runs.nightly': z.object({ deskId }),
+  'runs.list': z.object({
+    deskId,
+    limit: z.number().int().min(1).max(100).default(20),
+  }),
+  'runs.get': z.object({ deskId, id: itemId }),
 };
 
 export interface ExposureOut {
@@ -182,8 +191,36 @@ export interface ChangeOut {
 
 export type ChangeEntity = 'exposure' | 'label' | 'membership' | 'note';
 
+/** A desk's analysis run (runs.start, runs.list). */
+export interface RunOut {
+  id: string;
+  deskId: string;
+  scope: (typeof RUN_SCOPES)[number];
+  /** The change sequence of the authored snapshot the run is computed from. */
+  snapshotSeq: number;
+  serviceRunId: string | null;
+  status: (typeof RUN_STATUSES)[number];
+  error: string | null;
+  requestedBy: string;
+  createdAt: string;
+}
+
+/** runs.get: the desk's row, the service's run, and why either is not further along. */
+export interface RunDetail {
+  run: RunOut;
+  service: Run | null;
+  /** Why `service` is null although the run started (the service could not be asked). */
+  serviceError: string | null;
+  /** A queued run still in the desk's outbox: failed deliveries so far and the next try. */
+  delivery: { attempts: number; nextAttemptAt: string } | null;
+}
+
 /** Realtime messages, on `scope:desk:<deskId>`: a client refetches on these. */
-export type MarketBusMessage = { type: 'invalidate'; entity: ChangeEntity; id?: string };
+export type MarketBusMessage = {
+  type: 'invalidate';
+  entity: ChangeEntity | 'run';
+  id?: string;
+};
 
 declare module '@nrvo/kernel' {
   interface Names {
@@ -209,6 +246,10 @@ declare module '@nrvo/kernel' {
       'changes.list': ChangeOut[];
       'changes.revert': { changeId: string };
       'changes.revertGroup': { groupId: string; reverted: number };
+      'runs.start': RunOut;
+      'runs.nightly': RunOut;
+      'runs.list': RunOut[];
+      'runs.get': RunDetail;
     };
     compactOutputs: Record<never, never>;
     busMessage: MarketBusMessage;

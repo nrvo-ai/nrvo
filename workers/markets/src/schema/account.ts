@@ -5,6 +5,7 @@
 // owns its tables' lifecycle. Ids that name a user or team are plain text.
 
 import { primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { now } from './columns.ts';
 
 /** The hidden one-person team every user gets at sign-up (its desk is their own). */
 export const personalTeams = sqliteTable(
@@ -15,3 +16,12 @@ export const personalTeams = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.userId] }), uniqueIndex('personal_teams_team').on(t.teamId)],
 );
+
+/**
+ * The desks in use: a desk object reports itself once, on its first op (outbox `desk.indexed`).
+ * The nightly cron starts a full run on each.
+ */
+export const deskIndex = sqliteTable('desk_index', {
+  deskId: text('desk_id').primaryKey(),
+  indexedAt: now('indexed_at'),
+});

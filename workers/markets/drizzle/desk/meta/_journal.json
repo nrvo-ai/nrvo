@@ -8,6 +8,13 @@
       "when": 1797308080559,
       "tag": "0000_typical_the_phantom",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797309731669,
+      "tag": "0001_nappy_blazing_skull",
+      "breakpoints": true
     }
   ]
 }

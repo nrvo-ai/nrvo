@@ -2,13 +2,15 @@
 
 ```
 agent (MCP) ──► Worker (router: auth, OAuth, MCP, /api/rpc; no assets)
-                  │ routeOp
-        ┌─────────┴──────────────────┐
- AccountObject (singleton)       DeskObject (desk:<teamId>, one per team)
- users, teams, tokens, OAuth     exposures, labels, memberships, notes,
- personal_teams                  changes (the change log), outbox
-                                   │ prepare: signed HTTP (src/analysis/client.ts)
-                                   ▼
+cron 22:30 UTC ─► scheduled()      │ routeOp
+ weekdays         │ desks()        │
+        ┌─────────┴────────────────┴─┐
+ AccountObject (singleton)  ◄──────── DeskObject (desk:<teamId>, one per team)
+ users, teams, tokens, OAuth  outbox  exposures, labels, memberships, notes, runs,
+ personal_teams, desk_index   desk.   changes (the change log), outbox
+                              indexed  │ prepare, and the outbox's run.start:
+                                       │ signed HTTP (src/analysis/client.ts)
+                                       ▼
                               services/analysis (Python): entities, runs, reads
 ```
 
@@ -22,8 +24,9 @@ Contract: `docs/developers/market-analysis-v1.md`.
   and admins manage, members write); a caller outside the team gets `not_found` before the desk
   is called. The desk checks the role it was given again (`requireDesk`).
 - **Desks start lazily.** A desk has no row of its own: its object starts on the first op that
-  names it. An index of desks in use (for nightly runs) will be reported to the account object
-  through the desk's outbox, as Study's spaces report to their index.
+  names it. On that first op it reports itself once (a flag in its storage) to the account
+  object's `desk_index` through its outbox (`desk.indexed`, as Study's spaces report to their
+  index); `AccountObject.desks()` lists the indexed desks whose team still exists.
 - **Authored data** is the source data of the analysis: exposures (directed links between the
   service's reference entities, with kind, effect, strength, citation date and citations), labels
   and their memberships (a hierarchy with valid time), notes and write-ups. Every write records
@@ -38,3 +41,23 @@ Contract: `docs/developers/market-analysis-v1.md`.
   timestamp and body hash; `@nrvo/kernel/sign`). `src/analysis/contract.ts` mirrors the wire
   models; answers are checked against it, and every failure says whether a retry can help
   (`AnalysisServiceError.permanent`).
+- **Runs.** `runs.start` (scope `full` or `authored`) only writes: a `runs` row, `queued`, with
+  `snapshot_seq` = the desk's current change sequence, and an outbox message `run.start`. After
+  commit the desk delivers it (`deliverRunStart`, src/ops/runs.ts): it rebuilds the authored
+  snapshot as of `snapshot_seq` (src/snapshot.ts), so writes after the request are not in the run,
+  and calls `POST /runs` with key = the row id with `.` as `_` (`runKey`; the service is
+  idempotent by key, so a delivery sent twice starts one run). Accepted: `service_run_id` is
+  stored and the row is `started`. Transient failure (unreachable, timeout, 5xx): the row stays
+  `queued` with the failure in `error`, the delivery throws and the outbox retries with backoff
+  (2^attempts s, at most 10 min); while it waits, the run.start holds back later messages of the
+  desk's outbox. Refused (`permanent`: a bad signature, no base run, a contract mismatch): the
+  row is `failed` with the service's message and the outbox moves on. `runs.get` asks the service
+  for its `Run` in `prepare` and answers without it (`serviceError`) when the service cannot be
+  reached; for a queued run it shows the outbox's attempts and next try. Runs are bookkeeping,
+  not authored data: they are not in the change log and cannot be undone. Each change publishes
+  `invalidate` (entity `run`) on the desk's topic.
+- **Nightly full runs.** The cron `30 22 * * 1-5` (22:30 UTC on weekdays, after the US close)
+  calls `scheduled()`, which reads `AccountObject.desks()` and runs the internal op
+  `runs.nightly` on each desk as the system (`runSystemOp`, attributed `system:nightly`): the
+  same as `runs.start` with scope `full`. The kernel keeps internal ops apart from client ones,
+  hence the second op.

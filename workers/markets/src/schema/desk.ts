@@ -112,3 +112,30 @@ export type ExposureRow = typeof exposures.$inferSelect;
 export type LabelRow = typeof labels.$inferSelect;
 export type MembershipRow = typeof memberships.$inferSelect;
 export type NoteRow = typeof notes.$inferSelect;
+
+export const RUN_SCOPES = ['full', 'authored'] as const;
+export const RUN_STATUSES = ['queued', 'started', 'failed'] as const;
+
+/**
+ * An analysis run the desk asked for: the authored data as of change `snapshot_seq`, sent to the
+ * service by the outbox (`run.start`). `queued` until the service accepts it (`service_run_id`
+ * set, `started`) or refuses it (`failed`, `error` says why); while it waits, `error` holds the
+ * last delivery's failure. Not authored data: no change log, no undo.
+ */
+export const runs = sqliteTable(
+  'runs',
+  {
+    id: text('id').primaryKey(),
+    scope: text('scope', { enum: RUN_SCOPES }).notNull(),
+    snapshotSeq: integer('snapshot_seq').notNull(),
+    serviceRunId: text('service_run_id'),
+    status: text('status', { enum: RUN_STATUSES }).notNull().default('queued'),
+    error: text('error'),
+    /** The user id of whoever asked, or `system:<name>` for the system (the nightly cron). */
+    requestedBy: text('requested_by').notNull(),
+    createdAt: now('created_at'),
+  },
+  (t) => [index('runs_created').on(t.createdAt)],
+);
+
+export type RunRow = typeof runs.$inferSelect;

@@ -4,7 +4,7 @@
 // the same name, except NODE_ENV: MARKETS_NODE_ENV, else `production` for `--mode production` and
 // `development` otherwise (`cf dev`). There is no web app in this project, so no assets: every
 // path the host does not serve answers 404.
-import { bindings, defineConfig, exports } from 'cf/config';
+import { bindings, defineConfig, exports, triggers } from 'cf/config';
 
 // Read without Node's global types: this file is also loaded for Worker type inference.
 const hostEnv = (Reflect.get(Reflect.get(globalThis, 'process') ?? {}, 'env') ?? {}) as Record<
@@ -21,6 +21,8 @@ export default defineConfig(({ mode }) => ({
     compatibilityFlags: ['nodejs_compat'],
     // open-compute serves the Worker on its own host name and refuses a workers.dev subdomain.
     workersDev: false,
+    // The nightly full analysis run of every desk in use: 22:30 UTC on weekdays, after the US close.
+    triggers: [triggers.scheduled({ schedule: '30 22 * * 1-5' })],
     exports: {
       // Not under `cf dev`: the Vite plugin (2.0.0-rc.8) writes each declared export into its dev
       // entry as `export const <name>`, and `export const default` does not parse.

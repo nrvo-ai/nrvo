@@ -6,3 +6,4 @@ import './authored.ts';
 import './labels.ts';
 import './graph.ts';
 import './changes.ts';
+import './runs.ts';

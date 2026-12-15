@@ -1,8 +1,9 @@
 # workers/markets — working notes for agents
 
 The market Worker: a team's authored market data (exposures, labels with memberships, and notes) on a desk object
-with undo, MCP and OAuth for agents, and the signed client of the analysis service
-(`services/analysis`). No web app in this project. Design:
+with undo, MCP and OAuth for agents, the signed client of the analysis service
+(`services/analysis`), and analysis runs sent to it through the desk's outbox (plus a nightly
+full run of every desk). No web app in this project. Design:
 `docs/superpowers/specs/2026-12-15-market-graph-design.md`; contract with the service:
 `docs/developers/market-analysis-v1.md`.
 
@@ -10,19 +11,22 @@ with undo, MCP and OAuth for agents, and the signed client of the analysis servi
 
 ```
 src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config cloudflare.config.ts)
-  index.ts        entry: the host's router; exports the objects
+  index.ts        entry: the host's router and scheduled() (nightly full runs); exports the objects
   env.ts          the Worker env (bindings, settings, secrets) and the host config
   router.ts       routerEnv: a desk's id is its team's id (teamOf)
   kernel.ts       op input schemas, output types, Register/Names augmentation, change entities
   mcp.ts          the MCP name and instructions (agent documentation)
   scopes.ts       requireDesk (desk side), the `desk` scope kind, accessOf
-  objects/        AccountObject (identity, personal teams), DeskObject (one per team: authored
-                  tables, change log, outbox); stubs.ts, current.ts
+  objects/        AccountObject (identity, personal teams, the index of desks in use),
+                  DeskObject (one per team: authored tables, runs, change log, outbox delivery of
+                  desk.indexed and run.start); stubs.ts, current.ts
   schema/         account.ts and desk.ts: the SQLite tables on each side; columns.ts
   analysis/       contract.ts (zod mirror of the service's wire models), client.ts (signed client,
                   setAnalysisServiceForTests)
   ops/            account.ts (desks.list, tokens), authored.ts (exposures, notes), labels.ts (labels,
-                  memberships), graph.ts (graph.neighbors), changes.ts
+                  memberships), graph.ts (graph.neighbors), changes.ts, runs.ts (runs.start,
+                  runs.list, runs.get, the internal runs.nightly; deliverRunStart)
+  snapshot.ts     authored snapshots as of a change sequence, rebuilt from the change log
   test/           helpers (sign-up, call through the router, a fake service over the fixtures)
 drizzle/        account/ and desk/: one migration set per kind of object
 ```
@@ -35,14 +39,17 @@ drizzle/        account/ and desk/: one migration set per kind of object
   (`src/__snapshots__/catalog.json`): review its diff, it is the public MCP API.
 - **One desk per team**, ref `{ kind: 'desk', id: teamId }`, object `desk:<teamId>`. It starts on
   its first op; there is no create. The router reads the caller's role in that team on every call.
-- **An op's `run` awaits only `ctx.db`.** The analysis service is called in `prepare` (or, later,
-  from the outbox after commit). An exposure's entity ids are checked there: unknown ids (tickers
+- **An op's `run` awaits only `ctx.db`.** The analysis service is called in `prepare` or from the
+  outbox after commit (`run.start`: transient failures throw and are retried, refusals fail the
+  run without throwing). An exposure's entity ids are checked there: unknown ids (tickers
   included) are `bad_request` with the closest entities, an unreachable service is `unavailable`,
   and nothing unchecked is written.
 - **Every authored write records its change** (`ctx.record`, before/after snapshots, `teamId` =
   the desk) and publishes `invalidate` on `scope:desk:<deskId>`. Snapshots of the authored data as
   of a change are rebuilt from the log, so a write that skips `ctx.record` is a bug. Summaries
   name the thing ("Exposure ZIM → WMT (input_cost)").
+- **Runs are not authored data:** the `runs` table is never recorded in the change log and its
+  rows cannot be undone; a run's snapshot comes from the log as of its `snapshot_seq`.
 - **Agents undo only agents' changes** (`changes.revert` / `revertGroup` from mcp refuse a
   person's change with `forbidden`), as Study's.
 - **Authored ids on the wire:** desk row ids (`newScopedId`) are the contract's `AuthoredId`
@@ -62,7 +69,9 @@ drizzle/        account/ and desk/: one migration set per kind of object
 `npm test -w @nrvo/markets-worker` (Workers pool, fresh objects per test, no Postgres, no
 service): `src/test/setup.ts` resets the analysis client; tests stub it with
 `setAnalysisServiceForTests(fixtureAnalysis())`, a fake over
-`services/analysis/contract-fixtures/entities.json`. Also `npm run typecheck -w
+`services/analysis/contract-fixtures/entities.json`. Outbox deliveries are driven by hand: set the
+desk's `outbox.next_at` to 0 and `runDurableObjectAlarm` (`src/runs.test.ts`); the cron by
+calling the default export's `scheduled` with `createScheduledController`. Also `npm run typecheck -w
 @nrvo/markets-worker` and `npm run lint` from the root.
 
 Run and deploy: `README.md`. Design notes: `ARCHITECTURE.md`.

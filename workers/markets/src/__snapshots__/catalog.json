@@ -654,6 +654,121 @@
     }
   },
   {
+    "name": "runs.get",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "One analysis run of a desk (id from runs_start or runs_list): { run, service, serviceError, delivery }. run is the desk's record (status queued, started or failed, as in runs_list). service is the analysis service's run once started: runId, status (queued, running, done, failed), startedAt, finishedAt, error, baseRunId and orphans [{ source: exposure|membership, id: your exposure's or membership's id, entityId: the id the service cannot resolve }]; null before the run started. When the service cannot be reached, service is null and serviceError says why (the run itself is unaffected). A queued run waiting for the service has run.error set to the last failed attempt and delivery { attempts, nextAttemptAt } (retries back off up to 10 minutes apart).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "deskId",
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "runs.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "A desk's analysis runs, newest first (at most limit, default 20): id, scope (full or authored), snapshotSeq (the change sequence of the authored data it is computed from), status (queued: not yet accepted by the analysis service; started: accepted, serviceRunId set; failed: refused, error says why), error, requestedBy (a user id, or system:nightly for the weekday full run) and createdAt. runs_get(id) adds the service's own status and the run's orphans.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "deskId"
+      ]
+    }
+  },
+  {
+    "name": "runs.nightly",
+    "kind": "write",
+    "surfaces": [
+      "internal"
+    ],
+    "description": "Server only (the weekday 22:30 UTC cron, as the system): runs_start with scope full on desk deskId, requested by system:nightly.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        }
+      },
+      "required": [
+        "deskId"
+      ]
+    }
+  },
+  {
+    "name": "runs.start",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Start an analysis run of a desk on the analysis service. scope \"full\" recomputes everything from market data (the desk also gets one every weekday at 22:30 UTC, after the US close); scope \"authored\" reuses the market data of the service's latest finished full run and recomputes only what depends on your authored data (it fails if no full run has finished yet). The run is computed from the desk's authored data (exposures, labels, memberships) as of now: snapshotSeq is the change sequence it captures, and later writes are not in it. Runs are asynchronous: this returns the run at once with status queued; the desk then sends it to the service, retrying while the service is unreachable, and it becomes started (serviceRunId set) or failed (error says why). Poll runs_get(id) to follow it. In this version a run computes no analysis yet: it reports only orphans (entity ids in your exposures and memberships the service cannot resolve) and provenance (runId, snapshotSeq). Not in the change log: a run request cannot be undone.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "full",
+            "authored"
+          ]
+        }
+      },
+      "required": [
+        "deskId",
+        "scope"
+      ]
+    }
+  },
+  {
     "name": "tokens.create",
     "kind": "write",
     "surfaces": [
