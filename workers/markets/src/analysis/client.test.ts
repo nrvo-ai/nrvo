@@ -7,7 +7,7 @@ import { SIG_HEADER, TS_HEADER, verifyRequest } from '@nrvo/kernel/sign';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { AnalysisServiceError, analysisService } from './client.ts';
-import { AuthoredSnapshot, Id, ReadRequest, RunRequest } from './contract.ts';
+import { AuthoredId, AuthoredSnapshot, Id, ReadRequest, RunRequest } from './contract.ts';
 
 const env = { ANALYSIS_URL: 'http://analysis.test/', ANALYSIS_SECRET: 's3cret' };
 
@@ -40,9 +40,11 @@ function stub(res: () => Response) {
 const run = {
   runId: 'r_1',
   key: 'k_1',
+  owner: 'team_7k2m9q4x1c0zab',
   scope: 'full',
   baseRunId: null,
   snapshotSeq: 7,
+  snapshotAt: '2026-12-15T22:00:00.000Z',
   status: 'queued',
   startedAt: '2026-12-15T22:00:00.000Z',
   finishedAt: null,
@@ -64,6 +66,15 @@ describe('analysis contract', () => {
   });
 });
 
+describe('AuthoredId', () => {
+  it("takes any [a-z0-9_.] id of 1 to 128 characters, not only newScopedId's layout", () => {
+    for (const ok of ['exp_desk.team_7k2m9q4x1c0zab.0000000000000a', 'x_zim_wmt', 'a'.repeat(128)])
+      expect(AuthoredId.safeParse(ok).success, ok).toBe(true);
+    for (const bad of ['', 'a'.repeat(129), 'Exp_Upper', 'lbl/desk', 'lbl-desk'])
+      expect(AuthoredId.safeParse(bad).success, bad).toBe(false);
+  });
+});
+
 describe('analysisService', () => {
   it('requests are signed', async () => {
     const seen = stub(() => Response.json(run));
@@ -72,6 +83,7 @@ describe('analysisService', () => {
     ];
     const got = await analysisService(env).startRun({
       key: 'k_1',
+      owner: 'team_7k2m9q4x1c0zab',
       scope: 'full',
       snapshot: snapshot as AuthoredSnapshot,
     });
@@ -81,6 +93,7 @@ describe('analysisService', () => {
     const body = new Uint8Array(await post!.arrayBuffer());
     expect(JSON.parse(new TextDecoder().decode(body))).toMatchObject({
       key: 'k_1',
+      owner: 'team_7k2m9q4x1c0zab',
       baseRunId: null,
     });
     expect(await verifyRequest('s3cret', 'POST', '/runs', body, post!.headers)).toBe(true);
@@ -120,21 +133,30 @@ describe('analysisService', () => {
     );
   });
 
-  it('5xx is transient, 422 permanent follows the body', async () => {
+  it('an error body says whether a retry can help, at any status', async () => {
     const answer = { res: new Response() };
     stub(() => answer.res);
     const fail = () =>
       analysisService(env)
-        .read({ name: 'run.orphans' })
+        .read({ name: 'run.orphans', owner: 'team_7k2m9q4x1c0zab' })
         .catch((x) => x);
 
     answer.res = Response.json(
-      { code: 'read_failed', message: 'could not open', permanent: true },
+      { code: 'read_failed', message: 'could not open', permanent: false },
       { status: 503 },
     );
     expect(await fail()).toMatchObject({ code: 'read_failed', permanent: false });
+    // mask_leak is a 500 that will never succeed: not retried.
+    answer.res = Response.json(
+      { code: 'mask_leak', message: 'a real id reached a masked result', permanent: true },
+      { status: 500 },
+    );
+    expect(await fail()).toMatchObject({ code: 'mask_leak', permanent: true });
+    // Without an error body a 5xx is transient, another status permanent.
     answer.res = new Response('oops', { status: 500 });
     expect(await fail()).toMatchObject({ code: 'http_500', permanent: false });
+    answer.res = new Response('nope', { status: 404 });
+    expect(await fail()).toMatchObject({ code: 'http_404', permanent: true });
 
     answer.res = Response.json(
       { code: 'unknown_read', message: 'no such read', permanent: true },

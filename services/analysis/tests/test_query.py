@@ -14,6 +14,7 @@ from analysis.sign import sign_request
 
 FIXTURES = Path(__file__).parent.parent / "contract-fixtures"
 SECRET = "test-secret"
+OWNER = "team_7k2m9q4x1c0zab"
 
 
 @pytest.fixture
@@ -38,6 +39,7 @@ def start(app, key="k1"):
 
 
 def query(client, **body):
+    body.setdefault("owner", OWNER)
     raw = json.dumps(body).encode()
     headers = sign_request(SECRET, "POST", "/query", raw)
     return client.post("/query", content=raw, headers={**headers, "content-type": "application/json"})
@@ -58,6 +60,7 @@ def test_select_works(app, client):
     assert got["columns"] == ["snapshot_seq", "scope"]
     assert got["rows"] == [[7, run.scope]]
     assert (got["runId"], got["baseRunId"], got["snapshotSeq"], got["truncated"]) == (run.run_id, None, 7, False)
+    assert got["snapshotAt"] == "2026-12-15T22:00:00.000Z"
     n = query(client, sql="SELECT count(*) FROM cat.entities", runId=run.run_id).json()["rows"][0][0]
     assert n > 0
 
@@ -144,6 +147,15 @@ def test_run_selection_errors(app, client):
     refused(query(client, sql="SELECT 1"), "no_run", permanent=False)
     start(app)
     refused(query(client, sql="SELECT 1", runId="r_nope"), "unknown_run")
+
+
+def test_query_sees_only_the_owners_runs(app, client):
+    mine = start(app, "k_a")
+    body = json.loads((FIXTURES / "run-request.json").read_text())
+    theirs = app.state.runs.start(RunRequest.model_validate({**body, "key": "k_b", "owner": "team_0000000000000b"}))
+    assert app.state.runs.wait_idle(10)
+    assert query(client, sql="SELECT 1").json()["runId"] == mine.run_id
+    refused(query(client, sql="SELECT 1", runId=theirs.run_id), "unknown_run")
 
 
 def test_bounds(client):

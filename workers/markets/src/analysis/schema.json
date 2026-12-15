@@ -22,8 +22,8 @@
           "type": "BIGINT"
         },
         {
-          "name": "data_through",
-          "type": "DATE"
+          "name": "snapshot_at",
+          "type": "TIMESTAMP"
         }
       ]
     },

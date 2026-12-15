@@ -71,7 +71,7 @@ def test_schema_lists_registered_tables(client):
     assert tables["run.fake_windowed"]["kind"] == "windowed"
     assert cols("run.fake_windowed")[-3:] == [("run_id", "VARCHAR"), ("data_through", "DATE"), ("pit_date", "DATE")]
     assert tables["run.run_info"]["kind"] == "metadata"
-    assert [c for c, _ in cols("run.run_info")] == ["run_id", "scope", "base_run_id", "snapshot_seq", "data_through"]
+    assert [c for c, _ in cols("run.run_info")] == ["run_id", "scope", "base_run_id", "snapshot_seq", "snapshot_at"]
     assert tables["run.snapshot"]["kind"] == "metadata"
     for n in ("entities", "entity_attrs", "aliases"):
         assert (tables[f"cat.{n}"]["schema"], tables[f"cat.{n}"]["kind"]) == ("cat", "catalog")

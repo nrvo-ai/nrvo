@@ -19,7 +19,7 @@ import {
   scopeTopic,
 } from '@nrvo/kernel';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { AnalysisServiceError, analysisService } from '../analysis/client.ts';
+import { AnalysisServiceError, analysisService, OPERATOR_FIXES } from '../analysis/client.ts';
 import type { Run } from '../analysis/contract.ts';
 import type { Env } from '../env.ts';
 import type { RunOut } from '../kernel.ts';
@@ -82,7 +82,7 @@ async function queueRun(
 defineOp({
   name: 'runs.start',
   description:
-    'Start an analysis run of a desk on the analysis service. scope "full" recomputes everything from market data (the desk also gets one every weekday at 22:30 UTC, after the US close); scope "authored" reuses the market data of the service\'s latest finished full run and recomputes only what depends on your authored data (it fails if no full run has finished yet). The run is computed from the desk\'s authored data (exposures, labels, memberships) as of now: snapshotSeq is the change sequence it captures, and later writes are not in it. Runs are asynchronous: this returns the run at once with status queued; the desk then sends it to the service, retrying while the service is unreachable, and it becomes started (serviceRunId set) or failed (error says why). Poll runs_get(id) to follow it. In this version a run computes no analysis yet: it reports only orphans (entity ids in your exposures and memberships the service cannot resolve) and provenance (runId, snapshotSeq). Not in the change log: a run request cannot be undone.',
+    'Start an analysis run of a desk on the analysis service. scope "full" recomputes everything from market data (the desk also gets one every weekday at 22:30 UTC, after the US close); scope "authored" reuses the market data of this desk\'s latest finished full run and recomputes only what depends on your authored data (it fails if no full run of this desk has finished yet). The run is computed from the desk\'s authored data (exposures, labels, memberships) as of now: snapshotSeq is the change sequence it captures, and later writes are not in it. Runs are asynchronous: this returns the run at once with status queued; the desk then sends it to the service, retrying while the service is unreachable, and it becomes started (serviceRunId set) or failed (error says why). Poll runs_get(id) to follow it. In this version a run computes no analysis yet: it reports only orphans (entity ids in your exposures and memberships the service cannot resolve) and provenance (runId, snapshotSeq). Not in the change log: a run request cannot be undone.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
   home: ({ deskId }) => deskRef(deskId),
@@ -143,7 +143,7 @@ defineOp({
 defineOp({
   name: 'runs.get',
   description:
-    "One analysis run of a desk (id from runs_start or runs_list): { run, service, serviceError, delivery }. run is the desk's record (status queued, started or failed, as in runs_list). service is the analysis service's run once started: runId, status (queued, running, done, failed), startedAt, finishedAt, error, baseRunId and orphans [{ source: exposure|membership, id: your exposure's or membership's id, entityId: the id the service cannot resolve }]; null before the run started. When the service cannot be reached, service is null and serviceError says why (the run itself is unaffected). A queued run waiting for the service has run.error set to the last failed attempt and delivery { attempts, nextAttemptAt } (retries back off up to 10 minutes apart).",
+    "One analysis run of a desk (id from runs_start or runs_list): { run, service, serviceError, delivery }. run is the desk's record (status queued, started or failed, as in runs_list). service is the analysis service's run once started: runId, status (queued, running, done, failed), startedAt, finishedAt, error, baseRunId, snapshotAt (when the authored data it is built from was taken) and orphans [{ source: exposure|membership, id: your exposure's or membership's id, entityId: the id the service cannot resolve }]; null before the run started. When the service cannot be reached, service is null and serviceError says why (the run itself is unaffected). A queued run waiting for the service has run.error set to the last failed attempt and delivery { attempts, nextAttemptAt } (retries back off up to 10 minutes apart).",
   kind: 'read',
   surfaces: ['web', 'mcp'],
   home: ({ deskId }) => deskRef(deskId),
@@ -195,13 +195,6 @@ defineOp({
 });
 
 /**
- * Refusals an operator fixes without touching the run (the secret differs, or a clock skew past
- * the signing window; the secret is not set): the run waits for them instead of failing. Only
- * deliveries see them so: an exposure write still answers unavailable at once.
- */
-const OPERATOR_FIXES = new Set(['bad_signature', 'unconfigured']);
-
-/**
  * The desk object's delivery of `run.start` (after commit, from the outbox): send the authored
  * snapshot as of the row's sequence to the service. A transient failure, a refused signature, a
  * missing secret or any other error is noted on the row and thrown (the outbox retries); any other
@@ -219,6 +212,7 @@ export async function deliverRunStart(
   try {
     const started = await analysisService(o.env).startRun({
       key: runKey(row.id),
+      owner: desk.id,
       scope: row.scope,
       snapshot: await authoredStateAt(o.db, row.snapshotSeq),
     });

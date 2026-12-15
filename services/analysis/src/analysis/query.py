@@ -85,7 +85,7 @@ def execute_query(settings: Settings, runs: RunManager, req: QueryRequest) -> Qu
     if not _SLOTS.acquire(timeout=SLOT_WAIT_S):
         raise ReadError("query_busy", "Too many queries are running; retry shortly.", permanent=False, status=503)
     try:
-        with open_run_view(settings, runs, req.run_id) as (run, con):
+        with open_run_view(settings, runs, req.owner, req.run_id) as (run, con):
             for guard in _GUARDS:
                 con.execute(guard)
             sql = _check(con, req.sql)
@@ -120,6 +120,7 @@ def execute_query(settings: Settings, runs: RunManager, req: QueryRequest) -> Qu
         run_id=run.run_id,
         base_run_id=run.base_run_id,
         snapshot_seq=run.snapshot_seq,
+        snapshot_at=run.snapshot_at,
         columns=columns,
         rows=rows,
         truncated=truncated,

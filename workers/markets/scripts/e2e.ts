@@ -7,7 +7,8 @@
 //
 // Signs in a fresh account through the dev sign-in (so each run starts on an empty desk), then
 // over the Worker's HTTP RPC: desks.list → two exposures → a label with two members → runs.start
-// full → runs.get until the service run is done → market.read run.orphans is empty → undo the label
+// full → runs.get until the service run is done (owned by the desk) → market.read run.orphans is
+// empty and names the run's snapshotAt → undo the label
 // (its memberships, then its creation) → runs.start authored, built on the full run, with a higher
 // snapshotSeq. Prints ok/FAIL lines; exits 0 when every check passes, else 1.
 
@@ -76,6 +77,8 @@ interface RunDetail {
   run: RunOut;
   service: {
     runId: string;
+    owner: string;
+    snapshotAt: string;
     status: 'queued' | 'running' | 'done' | 'failed';
     baseRunId: string | null;
     snapshotSeq: number;
@@ -176,21 +179,29 @@ must(
   fullDone,
 );
 check(
-  'the service run carries the desk run’s snapshotSeq and no orphans',
-  fullDone.service?.snapshotSeq === full.snapshotSeq && fullDone.service?.orphans.length === 0,
+  'the service run carries the desk run’s snapshotSeq, the desk as owner, and no orphans',
+  fullDone.service?.snapshotSeq === full.snapshotSeq &&
+    fullDone.service?.owner === deskId &&
+    fullDone.service?.orphans.length === 0,
   fullDone.service,
 );
 
-const orphans = await data<{ runId: string; snapshotSeq: number; rows: unknown[] }>(
-  'market.read run.orphans',
-  'market.read',
-  { deskId, name: 'run.orphans', runId: fullDone.run.serviceRunId },
-);
+const orphans = await data<{
+  runId: string;
+  snapshotSeq: number;
+  snapshotAt: string;
+  rows: unknown[];
+}>('market.read run.orphans', 'market.read', {
+  deskId,
+  name: 'run.orphans',
+  runId: fullDone.run.serviceRunId,
+});
 check(
   'market.read run.orphans is empty and names its run',
   orphans.rows.length === 0 &&
     orphans.runId === fullDone.run.serviceRunId &&
-    orphans.snapshotSeq === full.snapshotSeq,
+    orphans.snapshotSeq === full.snapshotSeq &&
+    orphans.snapshotAt === fullDone.service?.snapshotAt,
   orphans,
 );
 

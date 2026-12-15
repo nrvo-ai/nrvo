@@ -69,9 +69,11 @@ function recordingService() {
       const run: Run = {
         runId,
         key: req.key,
+        owner: req.owner,
         scope: req.scope,
         baseRunId: null,
         snapshotSeq: req.snapshot.seq,
+        snapshotAt: req.snapshot.at,
         status: 'queued',
         startedAt: '2026-12-15T22:30:00.000Z',
         finishedAt: null,
@@ -159,6 +161,7 @@ describe('runs', () => {
 
     const sent = svc.requests.at(-1)!;
     expect(sent.key).toBe(runKey(row.id));
+    expect(sent.owner).toBe(deskId);
     expect(sent.scope).toBe('full');
     expect(sent.snapshot.seq).toBe(row.snapshotSeq);
     expect(sent.snapshot.exposures.map((e) => e.toId)).toEqual([ZIM]);
@@ -170,7 +173,12 @@ describe('runs', () => {
       serviceRunId: 'r_1',
       error: null,
     });
-    expect(got.service).toMatchObject({ runId: 'r_1', key: runKey(row.id), status: 'queued' });
+    expect(got.service).toMatchObject({
+      runId: 'r_1',
+      key: runKey(row.id),
+      owner: deskId,
+      status: 'queued',
+    });
     expect(await outboxOf(deskId)).toEqual([]);
 
     const other = await signUp('runs-other@markets.test', 'mcp');
@@ -308,6 +316,8 @@ describe('runs', () => {
       });
     }
     expect(svc.requests.map((r) => r.scope)).toEqual(['full', 'full']);
+    // Each desk's run is its own on the service.
+    expect(svc.requests.map((r) => r.owner).sort()).toEqual([a.deskId, b.deskId].sort());
     expect(await account().desks()).not.toContain(idle.deskId);
   });
 });

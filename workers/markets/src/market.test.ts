@@ -23,7 +23,12 @@ import {
 
 const ZIM = FIXTURE_IDS.ZIM!;
 
-const provenance = { runId: 'r_7', baseRunId: 'r_3', snapshotSeq: 42 };
+const provenance = {
+  runId: 'r_7',
+  baseRunId: 'r_3',
+  snapshotSeq: 42,
+  snapshotAt: '2026-12-15T22:30:00.000Z',
+};
 
 /** The fixture service, with read, query and entities recorded (and answered as `over` says). */
 function stubService(over: Partial<AnalysisService> = {}) {
@@ -63,6 +68,7 @@ describe('market reads', () => {
     const [req] = spies.read.mock.calls[0] as unknown as [Record<string, unknown>];
     expect(req).toMatchObject({
       name: 'entity.attrs',
+      owner: deskId,
       params: { ids: [ZIM] },
       asOf: '2026-03-01',
       limit: 10,
@@ -96,6 +102,7 @@ describe('market reads', () => {
     );
     expect(out).toMatchObject({ ...provenance, columns: ['n'], rows: [[1]] });
     expect(spies.query).toHaveBeenCalledOnce();
+    expect(spies.query.mock.calls[0]).toMatchObject([{ owner: deskId }]);
     for (const bad of [{ limit: 2001 }, { timeoutMs: 30001 }, { mask: 'w1' }])
       expect(
         await codeOf(call(owner, 'market.query', { deskId, sql: 'select 1', ...bad }, 'mcp')),
@@ -136,12 +143,15 @@ describe('market reads', () => {
       'market.read': { deskId, name: 'run.orphans' },
       'market.query': { deskId, sql: 'select 1' },
     };
-    for (const [permanent, code, message] of [
-      [true, 'bad_request', 'Not one SELECT.'],
-      [false, 'unavailable', 'The analysis service is unreachable.'],
+    for (const [serviceCode, permanent, code, message] of [
+      ['query_refused', true, 'bad_request', 'Not one SELECT.'],
+      ['unreachable', false, 'unavailable', 'The analysis service is unreachable.'],
+      // Only an operator fixes these: the request itself is fine.
+      ['bad_signature', true, 'unavailable', 'ANALYSIS_SECRET differs'],
+      ['unconfigured', true, 'unavailable', 'ANALYSIS_SECRET is not set'],
     ] as const) {
       const fail = async (): Promise<never> => {
-        throw new AnalysisServiceError('x', message, permanent);
+        throw new AnalysisServiceError(serviceCode, message, permanent);
       };
       setAnalysisServiceForTests({
         ...fixtureAnalysis(),
@@ -154,6 +164,50 @@ describe('market reads', () => {
         expect(e.code, op).toBe(code);
         expect(e.message, op).toContain(message);
       }
+    }
+  });
+});
+
+describe('desks read only their own runs', () => {
+  it("desk A cannot read desk B's run", async () => {
+    // A service that keeps runs per owner, as the real one does: another owner's run is unknown.
+    const runOf: Record<string, string> = {};
+    const answer = (owner: string, runId: string | null) => {
+      const id = runId ?? Object.entries(runOf).find(([, o]) => o === owner)?.[0];
+      if (!id || runOf[id] !== owner)
+        throw new AnalysisServiceError('unknown_run', 'No finished run with that id.', true);
+      return { ...provenance, runId: id };
+    };
+    stubService({
+      read: async (req) => ({
+        ...answer(req.owner, req.runId ?? null),
+        rows: [],
+        truncated: false,
+      }),
+      query: async (req) => ({
+        ...answer(req.owner, req.runId ?? null),
+        columns: [],
+        rows: [],
+        truncated: false,
+      }),
+    });
+    const ann = await signUp('ann-a@markets.test', 'mcp');
+    const bob = await signUp('bob-b@markets.test', 'mcp');
+    const [deskA, deskB] = [await personalDesk(ann), await personalDesk(bob)];
+    runOf.r_a = deskA;
+    runOf.r_b = deskB;
+    expect(
+      (await call(ann, 'market.read', { deskId: deskA, name: 'run.orphans' }, 'mcp')).runId,
+    ).toBe('r_a');
+    expect((await call(bob, 'market.query', { deskId: deskB, sql: 'select 1' }, 'mcp')).runId).toBe(
+      'r_b',
+    );
+    for (const [op, input] of [
+      ['market.read', { deskId: deskA, name: 'run.orphans', runId: 'r_b' }],
+      ['market.query', { deskId: deskA, sql: 'select 1', runId: 'r_b' }],
+    ] as const) {
+      const e = await errorOf(call(ann, op, input, 'mcp'));
+      expect(e, op).toEqual({ code: 'bad_request', message: 'No finished run with that id.' });
     }
   });
 });

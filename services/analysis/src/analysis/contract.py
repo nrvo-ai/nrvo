@@ -18,10 +18,9 @@ def _valid_date(v: str) -> str:
 
 # Ids are [a-z0-9_] so a path never needs percent-encoding; times are UTC with milliseconds.
 Id = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]+$")]
-# The id of an authored row on a desk (exposure, label, membership), as the Worker's newScopedId makes
-# it: `<prefix>_desk.team_<14>.<14>`, the 14s in its id alphabet (Crockford base32, lowercase). Never
-# sent in a path.
-AUTHORED_ID = r"^[a-z]+_desk\.team_[0-9a-hjkmnp-tv-z]{14}\.[0-9a-hjkmnp-tv-z]{14}$"
+# The id of an authored row on a desk (exposure, label, membership), made by the Worker: lowercase
+# letters, digits, `_` and `.`, at most 128. The service does not depend on its layout. Never sent in a path.
+AUTHORED_ID = r"^[a-z0-9_.]{1,128}$"
 AuthoredId = Annotated[str, StringConstraints(pattern=AUTHORED_ID)]
 Time = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")]
 Day = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$"), AfterValidator(_valid_date)]
@@ -80,6 +79,8 @@ class AuthoredSnapshot(Wire):
 
 class RunRequest(Wire):
     key: Id
+    # The desk the run belongs to (its team id); reads and bases never cross owners.
+    owner: Id
     scope: Literal["full", "authored"]
     base_run_id: Id | None = None
     snapshot: AuthoredSnapshot
@@ -95,9 +96,12 @@ class Orphan(Wire):
 class Run(Wire):
     run_id: Id
     key: Id
+    owner: Id
     scope: Literal["full", "authored"]
     base_run_id: Id | None
     snapshot_seq: int
+    # The snapshot's `at`: when the authored data the run is built from was taken.
+    snapshot_at: Time
     status: Literal["queued", "running", "done", "failed"]
     started_at: str
     finished_at: str | None
@@ -107,6 +111,7 @@ class Run(Wire):
 
 class ReadRequest(Wire):
     name: str = Field(min_length=1)
+    owner: Id
     params: dict = Field(default_factory=dict)
     as_of: Day | None = None
     mask: Id | None = None
@@ -118,12 +123,14 @@ class ReadResult(Wire):
     run_id: Id
     base_run_id: Id | None
     snapshot_seq: int
+    snapshot_at: Time
     rows: list[dict]
     truncated: bool
 
 
 class QueryRequest(Wire):
     sql: str = Field(min_length=1)
+    owner: Id
     run_id: Id | None = None
     mask: Id | None = None
     limit: int = Field(default=500, ge=1, le=2000)
@@ -134,6 +141,7 @@ class QueryResult(Wire):
     run_id: Id
     base_run_id: Id | None
     snapshot_seq: int
+    snapshot_at: Time
     columns: list[str]
     rows: list[list]
     truncated: bool

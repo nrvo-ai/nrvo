@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from analysis.app import create_app
 from analysis.config import Settings
-from analysis.contract import ReadRequest, RunRequest
+from analysis.contract import AUTHORED_ID, ReadRequest, RunRequest
 from analysis.reads import READS, ReadCtx, mask_id, named_read, read_registry_scope
 from analysis.seed import seed
 from analysis.sign import sign_request
@@ -21,6 +22,10 @@ META_UNKNOWN_X = "exp_desk.team_7k2m9q4x1c0zab.0000000000000c"
 IDS = {e["attrs"][0]["value"]: e["id"] for e in json.loads((FIXTURES / "entities.json").read_text()) if e["attrs"]}
 META = IDS["FB"]
 UNKNOWN = "e_unknownq3m7x2c5vb"
+OWNER = "team_7k2m9q4x1c0zab"
+OTHER = "team_0000000000000b"
+# A snapshot taken before the replay days the masked tests read (2022-01-03 and later).
+EARLY = "2022-01-01T00:00:00.000Z"
 
 
 @pytest.fixture
@@ -42,14 +47,17 @@ def signed(client, method, path, body: bytes = b"", query: str = ""):
     return client.request(method, path + query, content=body, headers={**headers, "content-type": "application/json"})
 
 
-def start(app, key="k1"):
+def start(app, key="k1", owner=OWNER, at=None):
     body = json.loads((FIXTURES / "run-request.json").read_text())
-    run = app.state.runs.start(RunRequest.model_validate({**body, "key": key}))
+    if at:
+        body["snapshot"]["at"] = at
+    run = app.state.runs.start(RunRequest.model_validate({**body, "key": key, "owner": owner}))
     assert app.state.runs.wait_idle(10)
     return app.state.runs.get(run.run_id)
 
 
 def read(client, **body):
+    body.setdefault("owner", OWNER)
     return signed(client, "POST", "/read", json.dumps(body).encode())
 
 
@@ -60,6 +68,7 @@ def test_read_names_its_run(app, client):
     assert res.status_code == 200
     got = res.json()
     assert (got["runId"], got["baseRunId"], got["snapshotSeq"]) == (latest.run_id, None, 7)
+    assert got["snapshotAt"] == "2026-12-15T22:00:00.000Z"
     assert got["truncated"] is False
     assert got["rows"] == [{"source": "exposure", "id": META_UNKNOWN_X, "entityId": UNKNOWN}]
 
@@ -111,7 +120,7 @@ def test_attrs_params_are_validated(app, client):
 
 
 def test_mask_hides_ids_and_names(app, client):
-    start(app)
+    start(app, at=EARLY)
     ids = list(IDS.values())
     w1 = read(client, name="entity.attrs", params={"ids": ids}, asOf="2022-01-03", mask="w1").json()["rows"]
     w1_again = read(client, name="entity.attrs", params={"ids": ids}, asOf="2022-01-03", mask="w1").json()["rows"]
@@ -136,11 +145,11 @@ def test_mask_hides_ids_and_names(app, client):
     ):
         assert text_in_fixtures not in text
     assert w1 == w1_again == w2 == []  # no `sic` in the fixtures: nothing but the allowlist survives
-    orphans = read(client, name="run.orphans", mask="w1").json()["rows"]
+    orphans = read(client, name="run.orphans", mask="w1", asOf="2022-01-03").json()["rows"]
     assert orphans[0]["entityId"] == mask_id("mask-key", "w1", UNKNOWN)
     assert orphans[0]["id"] == mask_id("mask-key", "w1", META_UNKNOWN_X)
-    again = read(client, name="run.orphans", mask="w1").json()["rows"]
-    other = read(client, name="run.orphans", mask="w2").json()["rows"]
+    again = read(client, name="run.orphans", mask="w1", asOf="2022-01-03").json()["rows"]
+    other = read(client, name="run.orphans", mask="w2", asOf="2022-01-03").json()["rows"]
     assert again == orphans and other != orphans
     assert UNKNOWN not in json.dumps(orphans) and META_UNKNOWN_X not in json.dumps(orphans)
 
@@ -191,13 +200,15 @@ def test_rows_are_json_safe(app, client):
 
         @named_read("test.dates", (), ())
         def dates(ctx, params):
-            return [{"d": date(2024, 1, 2)}]
+            return [{"d": date(2024, 1, 2), "nan": float("nan"), "inf": float("inf"), "ninf": float("-inf")}]
 
-        assert read(client, name="test.dates").json()["rows"] == [{"d": "2024-01-02"}]
+        res = read(client, name="test.dates")
+        assert res.status_code == 200, res.text
+        assert res.json()["rows"] == [{"d": "2024-01-02", "nan": None, "inf": None, "ninf": None}]
 
 
 def test_mask_leak_guard_fails_closed(app, client):
-    start(app)
+    start(app, at=EARLY)
     with read_registry_scope():
 
         @named_read("test.leak", (), ())
@@ -205,7 +216,7 @@ def test_mask_leak_guard_fails_closed(app, client):
             return [{"hidden": META}]
 
         assert read(client, name="test.leak").json()["rows"] == [{"hidden": META}]
-        res = read(client, name="test.leak", mask="w1")
+        res = read(client, name="test.leak", mask="w1", asOf="2022-01-03")
         assert res.status_code == 500
         assert (res.json()["code"], res.json()["permanent"]) == ("mask_leak", True)
         assert META not in res.text
@@ -318,4 +329,36 @@ def test_mask_guard_ignores_authored_ids():
     snap = json.loads((FIXTURES / "snapshot.json").read_text())
     authored = [x["id"] for x in snap["exposures"]] + [m["id"] for m in snap["memberships"]]
     authored.append("note_desk.team_eeeeeeeeeeeeee.eeeeeeeeeeeeee")
+    assert all(re.fullmatch(AUTHORED_ID, a) for a in authored)
     assert not any(_REAL_ID.search(json.dumps(a)) for a in authored)
+
+
+def test_reads_see_only_the_owners_runs(app, client):
+    mine = start(app, "k_a")
+    theirs = start(app, "k_b", owner=OTHER)  # finished last
+    assert read(client, name="run.orphans").json()["runId"] == mine.run_id
+    assert read(client, name="run.orphans", owner=OTHER).json()["runId"] == theirs.run_id
+    stolen = read(client, name="run.orphans", runId=theirs.run_id)
+    assert stolen.status_code == 422
+    # Exactly the answer of an id never issued: nothing says the run exists.
+    never = read(client, name="run.orphans", runId="r_nope")
+    assert stolen.json() == never.json()
+    assert read(client, name="run.orphans", owner="team_0000000000000c").json()["code"] == "no_run"
+
+
+def test_read_needs_an_owner(app, client):
+    start(app)
+    res = signed(client, "POST", "/read", json.dumps({"name": "run.orphans"}).encode())
+    assert res.status_code == 422 and res.json()["code"] == "invalid_request"
+
+
+@pytest.mark.parametrize("as_of", [None, "2026-12-14"])
+def test_masked_read_refuses_hindsight(app, client, as_of):
+    start(app)  # the snapshot was taken 2026-12-15
+    body = {"name": "run.orphans", "mask": "w1"} | ({"asOf": as_of} if as_of else {})
+    res = read(client, **body)
+    assert res.status_code == 422
+    assert (res.json()["code"], res.json()["permanent"]) == ("hindsight", True)
+    # The snapshot's own day, or later, is allowed; unmasked reads are not refused.
+    assert read(client, name="run.orphans", mask="w1", asOf="2026-12-15").status_code == 200
+    assert read(client, name="run.orphans", asOf="2026-12-14").status_code == 200

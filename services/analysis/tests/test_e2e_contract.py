@@ -51,7 +51,13 @@ def ok(res):
 def test_full_run_then_its_orphans_and_attrs(app, client):
     request = json.loads(fixture("run-request.json"))
     run = Run.model_validate(ok(signed(client, "POST", "/runs", fixture("run-request.json"))))
-    assert (run.key, run.scope, run.snapshot_seq) == (request["key"], "full", request["snapshot"]["seq"])
+    assert (run.key, run.owner, run.scope, run.snapshot_seq, run.snapshot_at) == (
+        request["key"],
+        request["owner"],
+        "full",
+        request["snapshot"]["seq"],
+        request["snapshot"]["at"],
+    )
 
     assert app.state.runs.wait_idle(10)
     done = Run.model_validate(ok(signed(client, "GET", f"/runs/{run.run_id}")))
@@ -65,9 +71,10 @@ def test_full_run_then_its_orphans_and_attrs(app, client):
     }
     assert [o.model_dump(by_alias=True) for o in done.orphans] == [orphan]
 
-    body = json.dumps({"name": "run.orphans", "runId": run.run_id}).encode()
+    body = json.dumps({"name": "run.orphans", "owner": request["owner"], "runId": run.run_id}).encode()
     orphans = ReadResult.model_validate(ok(signed(client, "POST", "/read", body)))
     assert (orphans.run_id, orphans.base_run_id, orphans.snapshot_seq) == (run.run_id, None, 7)
+    assert orphans.snapshot_at == request["snapshot"]["at"]
     assert (orphans.rows, orphans.truncated) == ([orphan], False)
 
     attrs = ReadResult.model_validate(ok(signed(client, "POST", "/read", fixture("read-request.json"))))

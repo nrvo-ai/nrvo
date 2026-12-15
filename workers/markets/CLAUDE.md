@@ -48,9 +48,13 @@ scripts/e2e.ts  the end-to-end check against the real service (npm run e2e; READ
   run without throwing). An exposure's entity ids are checked there: unknown ids (tickers
   included) are `bad_request` with the closest entities, an unreachable service is `unavailable`,
   and nothing unchecked is written.
+- **A desk is the service's `owner`:** every run (`run.start`), `/read` and `/query` carries the
+  desk id as `owner`, and the service answers another owner's run as `unknown_run`. Never send a
+  run id or base without the desk it came from.
 - **Service reads** (`market.*`) call the service in `prepare` after `requireDesk(…, 'read')`; `run`
   re-checks access and returns the answer. `serviceCall` (src/ops/market.ts) maps a permanent
-  `AnalysisServiceError` to `bad_request` and a transient one to `unavailable`. No op takes `mask`.
+  `AnalysisServiceError` to `bad_request`, and a transient one or an operator fix
+  (`OPERATOR_FIXES`: `bad_signature`, `unconfigured`) to `unavailable`. No op takes `mask`.
   After a service change to the tables, regenerate `src/analysis/schema.json` (see the contract doc's
   Schema section; the service's pytest fails when it is stale) and review the catalog snapshot.
 - **Every authored write records its change** (`ctx.record`, before/after snapshots, `teamId` =
@@ -61,8 +65,9 @@ scripts/e2e.ts  the end-to-end check against the real service (npm run e2e; READ
   rows cannot be undone; a run's snapshot comes from the log as of its `snapshot_seq`.
 - **Agents undo only agents' changes** (`changes.revert` / `revertGroup` from mcp refuse a
   person's change with `forbidden`), as Study's.
-- **Authored ids on the wire:** desk row ids (`newScopedId`) are the contract's `AuthoredId`
-  (`<prefix>_desk.team_<14>.<14>`); entity ids, run ids and keys are `Id` (`[a-z0-9_]+`).
+- **Authored ids on the wire:** desk row ids (`newScopedId`, `<prefix>_desk.team_<14>.<14>`) fit the
+  contract's `AuthoredId` (`[a-z0-9_.]{1,128}`; the service does not read their layout); entity
+  ids, run ids, keys and the owner are `Id` (`[a-z0-9_]+`).
 - **Entity ids are the service's** (`e_` + 16 characters), permanent, never tickers.
 - **The Worker calls the service, never the reverse:** signed HTTP (`@nrvo/kernel/sign`), 5-minute
   window. A contract change updates `services/analysis`, `src/analysis/` and the contract doc in one

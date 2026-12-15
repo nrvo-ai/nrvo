@@ -20,7 +20,7 @@ Or with Docker from the repo root: `docker compose -f compose.market.yaml --env-
 | `ANALYSIS_MASK_KEY` | required | key for masking replay-window reads                              |
 | `ANALYSIS_DATA_DIR` | `/data`  | catalog, run files and raw archive                               |
 | `PORT`              | `8791`   | listen port                                                      |
-| `RUN_RETENTION`     | `30`     | runs kept before pruning                                         |
+| `RUN_RETENTION`     | `30`     | full runs kept per owner (desk) before pruning; at least 1       |
 
 ## Test
 

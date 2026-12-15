@@ -1,7 +1,7 @@
 # Markets on Workers
 
-The market Worker for open-compute: a team's desk of authored market data (exposures and notes,
-undoable), MCP and OAuth for agents, and the signed client of the analysis service
+The market Worker for open-compute: a team's desk of authored market data (exposures, labels
+with their memberships, and notes, undoable), MCP and OAuth for agents, and the signed client of the analysis service
 (`services/analysis`). There is no web app yet: use it through MCP, with OAuth or a personal
 access token.
 
@@ -34,7 +34,8 @@ then the end-to-end check. From the repo root:
 2. Seed the catalog with `services/analysis/contract-fixtures/entities.json` (ZIM, WMT, Freight
    PPI, Meta, BBBY), then start the service on `127.0.0.1:8791`. Seed while the service is
    stopped (DuckDB lets one process open the catalog), and only once per volume (the fixture ids
-   are fixed):
+   are fixed). A catalog made before runs had owners (desks) is refused at start: take the volume
+   down (`down -v`) and seed again:
 
    ```
    docker compose -f compose.market.yaml --env-file .env.market run --rm \
@@ -61,8 +62,8 @@ then the end-to-end check. From the repo root:
 
    It signs in a fresh account with the dev sign-in and drives the Worker's HTTP RPC
    (`/api/rpc/<op>`): `desks.list`, two exposures and a label with two members on the fixture
-   entities, `runs.start full`, `runs.get` until the service's run is `done` (60 s at most),
-   `market.read run.orphans` empty, the label undone (its memberships, then its creation), and
+   entities, `runs.start full`, `runs.get` until the service's run is `done` (60 s at most) and
+   owned by the desk, `market.read run.orphans` empty and naming the run's `snapshotAt`, the label undone (its memberships, then its creation), and
    `runs.start authored`, built on that full run with a higher `snapshotSeq`. It prints one
    `ok`/`FAIL` line per check and exits 1 on any failure. Each run leaves one account and desk
    behind.
@@ -93,6 +94,8 @@ queued, until it is set).
 A cron trigger (`cloudflare.config.ts`: `30 22 * * 1-5`, 22:30 UTC on weekdays, after the US
 close) starts a full analysis run on every desk that has had an op, as the system
 (`system:nightly` in runs_list). A desk whose nightly run is still queued does not get another.
+Each run is sent with its desk as `owner`: on the service a desk reads, builds on and keeps only
+its own runs.
 
 ## Deploy on open-compute (local daemon)
 

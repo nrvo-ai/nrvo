@@ -45,15 +45,19 @@ CREATE TABLE IF NOT EXISTS aliases (
     "at" TIMESTAMP NOT NULL
 );
 """
-_SCHEMA = CATALOG_DDL + """
+_SCHEMA = (
+    CATALOG_DDL
+    + """
 CREATE SEQUENCE IF NOT EXISTS runs_seq;
 CREATE TABLE IF NOT EXISTS runs (
     n BIGINT NOT NULL DEFAULT nextval('runs_seq'),
     run_id VARCHAR PRIMARY KEY,
     key VARCHAR NOT NULL UNIQUE,
+    owner VARCHAR NOT NULL,
     scope VARCHAR NOT NULL,
     base_run_id VARCHAR,
     snapshot_seq BIGINT NOT NULL,
+    snapshot_at VARCHAR NOT NULL,
     status VARCHAR NOT NULL,
     started_at VARCHAR NOT NULL,
     finished_at VARCHAR,
@@ -61,6 +65,7 @@ CREATE TABLE IF NOT EXISTS runs (
     orphans JSON NOT NULL DEFAULT '[]'
 );
 """
+)
 
 
 def valid_attrs_sql(schema: str | None = None) -> str:
@@ -109,6 +114,18 @@ class Catalog:
         self._con = duckdb.connect(str(self.path))
         self._lock = threading.Lock()
         self._con.execute(_SCHEMA)
+        # No migrations before a deployment: a catalog made before runs had owners is refused, not patched.
+        cols = {
+            r[0]
+            for r in self._con.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'runs'"
+            ).fetchall()
+        }
+        if not {"owner", "snapshot_at"} <= cols:
+            self._con.close()
+            raise RuntimeError(
+                f"{self.path} predates run owners: start the service on an empty ANALYSIS_DATA_DIR (no migration)."
+            )
 
     def cursor(self) -> duckdb.DuckDBPyConnection:
         """A cursor on the open connection, for reads and for later tables (never reattach the file)."""

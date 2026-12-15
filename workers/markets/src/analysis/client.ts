@@ -1,8 +1,9 @@
 // The client of services/analysis: signed HTTP (@nrvo/kernel/sign) to ANALYSIS_URL with
 // ANALYSIS_SECRET, answers checked against the contract (./contract.ts). Every failure is an
-// AnalysisServiceError whose `permanent` says whether a retry can help: a refusal (422) follows the
-// service's own `permanent`, a 401 is permanent (the secrets differ), an unreachable service or a
-// 5xx is transient. Tests replace the client with setAnalysisServiceForTests.
+// AnalysisServiceError whose `permanent` says whether a retry can help: an error body follows the
+// service's own `permanent` at any status, a 401 is permanent (the secrets differ), an unreachable
+// service or a 5xx without an error body is transient. Tests replace the client with
+// setAnalysisServiceForTests.
 
 import { signRequest } from '@nrvo/kernel/sign';
 import type { z } from 'zod';
@@ -44,6 +45,12 @@ export class AnalysisServiceError extends Error {
     this.permanent = permanent;
   }
 }
+
+/**
+ * Refusals an operator fixes, not the request (the secret differs, or a clock skew past the
+ * signing window; the secret is not set): permanent for the call, but worth waiting out.
+ */
+export const OPERATOR_FIXES: ReadonlySet<string> = new Set(['bad_signature', 'unconfigured']);
 
 export const DEFAULT_ANALYSIS_URL = 'http://127.0.0.1:8791';
 
@@ -108,8 +115,8 @@ export function analysisService(
         ? err.data.message
         : `The analysis service answered ${res.status}.`;
       const code = err.success ? err.data.code : `http_${res.status}`;
-      // A 5xx is transient whatever its body says; a refusal follows the body (default: permanent).
-      const permanent = res.status >= 500 ? false : err.success ? err.data.permanent : true;
+      // The service's error body says whether a retry can help; without one a 5xx is transient.
+      const permanent = err.success ? err.data.permanent : res.status < 500;
       throw new AnalysisServiceError(code, message, permanent);
     }
     const parsed = answer.safeParse(await bodyOf(res));

@@ -80,7 +80,7 @@ def create_tables(con: duckdb.DuckDBPyConnection, specs: Sequence[TableSpec]) ->
 # The run file's own tables, besides the computed ones (shared by the executor and GET /schema).
 RUN_INFO_DDL = (
     "CREATE TABLE run_info (run_id VARCHAR, scope VARCHAR, base_run_id VARCHAR, "
-    "snapshot_seq BIGINT, data_through DATE)"
+    "snapshot_seq BIGINT, snapshot_at TIMESTAMP)"
 )
 SNAPSHOT_DDL = "CREATE TABLE snapshot (snapshot JSON)"
 

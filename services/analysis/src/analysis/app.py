@@ -13,7 +13,7 @@ from .config import Settings
 from .contract import Day, EntityHit, QueryRequest, ReadRequest, Run, RunRequest
 from .query import execute_query
 from .reads import ReadError, execute_read
-from .runs import RunManager
+from .runs import KeyOwnerMismatch, RunManager
 from .schema import describe_schema
 from .sign import verify_request
 from .store.catalog import Catalog
@@ -25,7 +25,7 @@ ID_PATTERN = re.compile(r"[a-z0-9_]+")
 
 
 def error_response(status: int, code: str, message: str, permanent: bool) -> JSONResponse:
-    """The error shape of the contract: 422 for permanent refusals, 503 for transient ones."""
+    """The error shape of the contract. ``permanent`` in the body, not the status, says whether a retry can help."""
     return JSONResponse(status_code=status, content={"code": code, "message": message, "permanent": permanent})
 
 
@@ -70,7 +70,10 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.post("/runs")
     def start_run(req: RunRequest):
-        return wire(runs.start(req))
+        try:
+            return wire(runs.start(req))
+        except KeyOwnerMismatch as e:
+            return error_response(422, "invalid_request", str(e), True)
 
     @app.get("/runs/{run_id}")
     def get_run(run_id: str):

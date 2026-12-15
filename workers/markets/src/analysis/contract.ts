@@ -8,15 +8,13 @@ import { z } from 'zod';
 /** Every id on the wire: never needs percent-encoding in a path. */
 export const Id = z.string().regex(/^[a-z0-9_]+$/, 'ids are [a-z0-9_]+');
 /**
- * The id of a desk's authored row (exposure, label, membership), as newScopedId makes it:
- * `<prefix>_desk.team_<14>.<14>` in the id alphabet (lowercase Crockford base32). Never in a path.
+ * The id of a desk's authored row (exposure, label, membership): lowercase letters, digits, `_`
+ * and `.`, at most 128 (newScopedId's ids fit; the service does not depend on their layout).
+ * Never in a path.
  */
 export const AuthoredId = z
   .string()
-  .regex(
-    /^[a-z]+_desk\.team_[0-9a-hjkmnp-tv-z]{14}\.[0-9a-hjkmnp-tv-z]{14}$/,
-    'authored ids are <prefix>_desk.team_<14>.<14>',
-  );
+  .regex(/^[a-z0-9_.]{1,128}$/, 'authored ids are [a-z0-9_.], 1 to 128 characters');
 /** ISO 8601 UTC with milliseconds and a literal Z. */
 export const Time = z
   .string()
@@ -75,6 +73,8 @@ export const AuthoredSnapshot = z.strictObject({
 
 export const RunRequest = z.strictObject({
   key: Id,
+  /** The desk the run belongs to (its team id): reads and bases never cross owners. */
+  owner: Id,
   scope: z.enum(['full', 'authored']),
   baseRunId: Id.nullable().default(null),
   snapshot: AuthoredSnapshot,
@@ -90,9 +90,12 @@ export const Orphan = z.strictObject({
 export const Run = z.strictObject({
   runId: Id,
   key: Id,
+  owner: Id,
   scope: z.enum(['full', 'authored']),
   baseRunId: Id.nullable(),
   snapshotSeq: z.number().int(),
+  /** The snapshot's `at`: when the authored data the run is built from was taken. */
+  snapshotAt: Time,
   status: z.enum(['queued', 'running', 'done', 'failed']),
   startedAt: z.string(),
   finishedAt: z.string().nullable(),
@@ -102,6 +105,7 @@ export const Run = z.strictObject({
 
 export const ReadRequest = z.strictObject({
   name: z.string().min(1),
+  owner: Id,
   params: z.record(z.string(), z.unknown()).default({}),
   asOf: Day.nullable().default(null),
   mask: Id.nullable().default(null),
@@ -113,12 +117,14 @@ export const ReadResult = z.strictObject({
   runId: Id,
   baseRunId: Id.nullable(),
   snapshotSeq: z.number().int(),
+  snapshotAt: Time,
   rows: z.array(z.record(z.string(), z.unknown())),
   truncated: z.boolean(),
 });
 
 export const QueryRequest = z.strictObject({
   sql: z.string().min(1),
+  owner: Id,
   runId: Id.nullable().default(null),
   mask: Id.nullable().default(null),
   limit: z.number().int().min(1).max(2000).default(500),
@@ -129,6 +135,7 @@ export const QueryResult = z.strictObject({
   runId: Id,
   baseRunId: Id.nullable(),
   snapshotSeq: z.number().int(),
+  snapshotAt: Time,
   columns: z.array(z.string()),
   rows: z.array(z.array(z.unknown())),
   truncated: z.boolean(),

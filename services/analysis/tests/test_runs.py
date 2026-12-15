@@ -1,5 +1,6 @@
 import json
-from datetime import date
+import logging
+from datetime import datetime
 from pathlib import Path
 
 import duckdb
@@ -19,14 +20,19 @@ FIXTURES = Path(__file__).parent.parent / "contract-fixtures"
 SECRET = "test-secret"
 # The fixture exposure from META to an entity the catalog does not know.
 META_UNKNOWN_X = "exp_desk.team_7k2m9q4x1c0zab.0000000000000c"
+# Two desks: the fixture's and another.
+OWNER = "team_7k2m9q4x1c0zab"
+OTHER = "team_0000000000000b"
 
 
 def snapshot_json(**over) -> dict:
     return {**json.loads((FIXTURES / "snapshot.json").read_text()), **over}
 
 
-def request(key: str, snapshot: dict, scope="full", base=None) -> RunRequest:
-    return RunRequest.model_validate({"key": key, "scope": scope, "baseRunId": base, "snapshot": snapshot})
+def request(key: str, snapshot: dict, scope="full", base=None, owner=OWNER) -> RunRequest:
+    return RunRequest.model_validate(
+        {"key": key, "owner": owner, "scope": scope, "baseRunId": base, "snapshot": snapshot}
+    )
 
 
 @pytest.fixture
@@ -112,9 +118,10 @@ def test_run_files(manager, settings):
     con = duckdb.connect(":memory:")
     con.execute(f"ATTACH '{run_file(settings.data_dir, run.run_id)}' AS run (READ_ONLY)")
     con.execute(f"ATTACH '{cat_file(settings.data_dir, run.run_id)}' AS cat (READ_ONLY)")
-    assert con.execute(
-        "SELECT run_id, scope, base_run_id, snapshot_seq, data_through FROM run.run_info"
-    ).fetchall() == [(run.run_id, "full", None, 7, date(2026, 12, 15))]
+    assert con.execute("SELECT run_id, scope, base_run_id, snapshot_seq, snapshot_at FROM run.run_info").fetchall() == [
+        (run.run_id, "full", None, 7, datetime(2026, 12, 15, 22, 0))
+    ]
+    assert (run.owner, run.snapshot_at) == (OWNER, "2026-12-15T22:00:00.000Z")
     assert json.loads(con.execute("SELECT snapshot FROM run.snapshot").fetchone()[0])["seq"] == 7
     assert con.execute("SELECT count(*) FROM cat.entities").fetchone()[0] == 5
     assert con.execute("SELECT count(*) FROM cat.entity_attrs").fetchone()[0] > 5
@@ -211,9 +218,11 @@ def test_route_roundtrip(app):
     assert set(run) == {
         "runId",
         "key",
+        "owner",
         "scope",
         "baseRunId",
         "snapshotSeq",
+        "snapshotAt",
         "status",
         "startedAt",
         "finishedAt",
@@ -248,6 +257,8 @@ def test_route_errors(app):
         lambda b: b["snapshot"]["exposures"][0].update(knownAt="2026-12-01"),
         lambda b: b.update(baseRunId="r/../x"),
         lambda b: b.update(key="Has Space"),
+        lambda b: b.pop("owner"),
+        lambda b: b.update(owner="team.x"),
     ],
 )
 def test_route_rejects_bad_times_dates_and_ids(app, mutate):
@@ -275,9 +286,11 @@ def test_membership_orphan_names_the_membership(manager):
 @pytest.mark.parametrize(
     "change",
     [
-        lambda s: s["exposures"][0].update(id="x_zim_wmt"),
-        lambda s: s["labels"][0].update(id="lbl_desk.team_7k2m9q4x1c0zab.000000000000il"),
-        lambda s: s["memberships"][1].update(memberId="e_zimkfjw3qhd7a2bn"),
+        lambda s: s["exposures"][0].update(id="Exp_Upper"),
+        lambda s: s["labels"][0].update(id="lbl/desk"),
+        lambda s: s["labels"][0].update(id=""),
+        lambda s: s["labels"][0].update(id="x" * 129),
+        lambda s: s["memberships"][1].update(memberId="lbl-desk"),
         lambda s: s["memberships"][0].update(memberId=s["labels"][0]["id"]),
     ],
 )
@@ -286,3 +299,70 @@ def test_authored_ids_are_checked(change):
     change(snap)
     with pytest.raises(ValueError):
         request("bad", snap)
+
+
+def test_authored_ids_are_opaque():
+    """The service does not depend on the Worker's id layout: any [a-z0-9_.]{1,128}."""
+    snap = snapshot_json()
+    snap["exposures"][0]["id"] = "x_zim_wmt"
+    snap["labels"][0]["id"] = "a" * 128
+    snap["memberships"][1]["memberId"] = "lbl.v2.shipping"
+    assert request("opaque", snap).snapshot.labels[0].id == "a" * 128
+
+
+def test_owners_see_only_their_own_bases(manager):
+    mine = finish(manager, request("f_a", snapshot_json()))
+    theirs = finish(manager, request("f_b", snapshot_json(), owner=OTHER))
+    assert (mine.owner, theirs.owner) == (OWNER, OTHER)
+    # The latest full run is B's, but A's authored run builds on A's own.
+    assert finish(manager, request("a_a", snapshot_json(), scope="authored")).base_run_id == mine.run_id
+    stolen = finish(manager, request("a_x", snapshot_json(), scope="authored", base=theirs.run_id))
+    assert (stolen.status, stolen.error) == ("failed", "unknown_base_run")
+    lonely = finish(manager, request("a_c", snapshot_json(), scope="authored", owner="team_0000000000000c"))
+    assert (lonely.status, lonely.error) == ("failed", "no_base_run")
+    assert manager.latest_done(OTHER).run_id == theirs.run_id
+    assert manager.get(theirs.run_id, OWNER) is None and manager.get(theirs.run_id, OTHER) is not None
+
+
+def test_key_reused_by_another_owner_is_refused(app):
+    client = TestClient(app)
+    body = json.loads((FIXTURES / "run-request.json").read_text())
+    assert signed(client, "POST", "/runs", json.dumps(body).encode()).status_code == 200
+    body["owner"] = OTHER
+    res = signed(client, "POST", "/runs", json.dumps(body).encode())
+    assert res.status_code == 422
+    assert (res.json()["code"], res.json()["permanent"]) == ("invalid_request", True)
+
+
+def test_prune_keeps_the_latest_full_runs_of_each_owner(manager):
+    a = [finish(manager, request(f"a{i}", snapshot_json())).run_id for i in range(3)]
+    b = [finish(manager, request(f"b{i}", snapshot_json(), owner=OTHER)).run_id for i in range(2)]
+    manager.prune(2, set())
+    assert [manager.get(i) is not None for i in a] == [False, True, True]
+    assert [manager.get(i) is not None for i in b] == [True, True]
+
+
+def test_retention_below_one_is_refused():
+    with pytest.raises(ValueError, match="RUN_RETENTION must be at least 1"):
+        Settings.from_env({"ANALYSIS_SECRET": "s", "ANALYSIS_MASK_KEY": "m", "RUN_RETENTION": "0"})
+
+
+def test_worker_survives_a_failing_fail(manager, monkeypatch, caplog):
+    def broken_fail(run_id, code):
+        raise RuntimeError("catalog gone")
+
+    monkeypatch.setattr(manager, "_fail", broken_fail)
+    with caplog.at_level(logging.ERROR, logger="analysis.runs"):
+        stuck = finish(manager, request("auth", snapshot_json(), scope="authored"))  # no_base_run, then _fail raises
+    assert stuck.status == "running"
+    assert any("marking run" in r.getMessage() for r in caplog.records)
+    monkeypatch.undo()
+    assert finish(manager, request("next", snapshot_json())).status == "done"
+
+
+def test_old_catalog_is_refused(tmp_path):
+    con = duckdb.connect(str(tmp_path / "catalog.duckdb"))
+    con.execute("CREATE TABLE runs (n BIGINT, run_id VARCHAR, key VARCHAR)")
+    con.close()
+    with pytest.raises(RuntimeError, match="empty ANALYSIS_DATA_DIR"):
+        Catalog(tmp_path / "catalog.duckdb")

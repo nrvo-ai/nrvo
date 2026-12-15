@@ -7,6 +7,11 @@ connection. The live catalog is never attached here (DuckDB cannot attach a file
 ``mask`` (a replay window id) replaces every value of a read's ``entity_columns`` by ``mask_id`` and drops
 every attribute but those in ``MASKED_ATTRS``, so a replaying agent cannot recognise what it reads. Request
 ``params`` still carry real ids: they are matched before masking.
+
+A masked read fails closed on hindsight: it needs ``asOf``, and the run's ``snapshotAt`` (when its authored
+data was taken) must not be after that day, or the read is refused with ``hindsight``.
+
+Every read is on behalf of an ``owner`` (a desk) and sees only that owner's runs.
 """
 
 import contextlib
@@ -14,6 +19,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -144,7 +150,9 @@ def json_safe(v: Any) -> Any:
     if isinstance(v, date):
         return v.isoformat()
     if isinstance(v, Decimal):
-        return float(v)
+        v = float(v)
+    if isinstance(v, float) and not math.isfinite(v):
+        return None  # NaN and infinities are not JSON
     if isinstance(v, dict):
         return {k: json_safe(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
@@ -168,13 +176,14 @@ def cap(rows: list, limit: int) -> tuple[list, bool]:
     return kept, truncated
 
 
-def choose_run(runs: RunManager, run_id: str | None) -> Run:
+def choose_run(runs: RunManager, owner: str, run_id: str | None) -> Run:
+    """``owner``'s run ``run_id``, else its latest done run; another owner's run is unknown, as if never issued."""
     if run_id is not None:
-        run = runs.get(run_id)
+        run = runs.get(run_id, owner)
         if run is None or run.status != "done":
             raise ReadError("unknown_run", "No finished run with that id.")
         return run
-    run = runs.latest_done()
+    run = runs.latest_done(owner)
     if run is None:
         raise ReadError("no_run", "No run has finished yet.", permanent=False)
     return run
@@ -193,10 +202,10 @@ def attach(con: duckdb.DuckDBPyConnection, alias: str, path) -> None:
 
 @contextlib.contextmanager
 def open_run_view(
-    settings: Settings, runs: RunManager, run_id: str | None
+    settings: Settings, runs: RunManager, owner: str, run_id: str | None
 ) -> Iterator[tuple[Run, duckdb.DuckDBPyConnection]]:
     """The chosen run and a fresh connection with ``run`` and ``cat`` attached READ_ONLY; closed on exit."""
-    run = choose_run(runs, run_id)
+    run = choose_run(runs, owner, run_id)
     con = duckdb.connect(":memory:")
     try:
         attach(con, "run", run_file(settings.data_dir, run.run_id))
@@ -210,8 +219,12 @@ def execute_read(settings: Settings, runs: RunManager, req: ReadRequest) -> Read
     read = READS.get(req.name)
     if read is None:
         raise ReadError("unknown_read", f"No read named {req.name!r}; known: {', '.join(sorted(READS))}.")
-    with open_run_view(settings, runs, req.run_id) as (run, con):
-        as_of = date.fromisoformat(req.as_of) if req.as_of else None
+    as_of = date.fromisoformat(req.as_of) if req.as_of else None
+    if req.mask and as_of is None:
+        raise ReadError("hindsight", "A masked read needs asOf.")
+    with open_run_view(settings, runs, req.owner, req.run_id) as (run, con):
+        if req.mask and date.fromisoformat(run.snapshot_at[:10]) > as_of:
+            raise ReadError("hindsight", "The run's authored snapshot was taken after asOf; a masked read refuses it.")
         try:
             rows = read.fn(ReadCtx(con=con, as_of=as_of, run=run, mask=req.mask), req.params)
         except ValidationError as e:
@@ -229,5 +242,10 @@ def execute_read(settings: Settings, runs: RunManager, req: ReadRequest) -> Read
         log.error("read %s: a real entity id reached a masked result; refused", req.name)
         raise ReadError("mask_leak", "A masked read would have returned a real entity id.", status=500)
     return ReadResult(
-        run_id=run.run_id, base_run_id=run.base_run_id, snapshot_seq=run.snapshot_seq, rows=kept, truncated=truncated
+        run_id=run.run_id,
+        base_run_id=run.base_run_id,
+        snapshot_seq=run.snapshot_seq,
+        snapshot_at=run.snapshot_at,
+        rows=kept,
+        truncated=truncated,
     )
