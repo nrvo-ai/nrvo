@@ -32,6 +32,7 @@ import { layerNames, linkNormOf, type NamedPage, namesOf, uniqueAcross } from '.
 import { chunks, insertBatched } from './rows.ts';
 import {
   wikiCitations as citations,
+  wikiIndexLinks as indexLinks,
   wikiIndexPages as indexPages,
   wikiLinks as links,
   type PageRow,
@@ -40,7 +41,13 @@ import {
   wikiUsers,
 } from './schema.ts';
 import { indexStudy } from './study.ts';
-import { EMPTY_TEAM_VIEW, type TeamView, type TeamViewQuery } from './view.ts';
+import {
+  type BacklinkRef,
+  EMPTY_TEAM_VIEW,
+  type TeamPageRef,
+  type TeamView,
+  type TeamViewQuery,
+} from './view.ts';
 
 export type { PageRow };
 
@@ -221,12 +228,13 @@ export async function prepareTeamView(
 }
 
 /** The team index's pages, by space (team objects). */
-async function indexedBySpace(db: Db): Promise<Map<string, (NamedPage & { spaceId: string })[]>> {
-  const bySpace = new Map<string, (NamedPage & { spaceId: string })[]>();
+async function indexedBySpace(db: Db): Promise<Map<string, IndexRow[]>> {
+  const bySpace = new Map<string, IndexRow[]>();
   for (const p of await db
     .select({
       id: indexPages.id,
       spaceId: indexPages.spaceId,
+      kind: indexPages.kind,
       title: indexPages.title,
       aliases: indexPages.aliases,
     })
@@ -238,6 +246,54 @@ async function indexedBySpace(db: Db): Promise<Map<string, (NamedPage & { spaceI
   return bySpace;
 }
 
+interface IndexRow extends NamedPage {
+  spaceId: string;
+  kind: string;
+}
+
+/** The names under which `id` is reached in `byName` (a layer's names). */
+export const namesTo = (byName: ReadonlyMap<string, string>, id: string): string[] =>
+  [...byName].filter(([, to]) => to === id).map(([n]) => n);
+
+/** Pages linking any of `norms`, by the linking page: team pages here and indexed space pages. */
+async function linkersOf(
+  db: Db,
+  norms: string[],
+): Promise<{ team: BacklinkRef[]; spaces: (BacklinkRef & { norm: string })[] }> {
+  const team: BacklinkRef[] = [];
+  const spaces: (BacklinkRef & { norm: string })[] = [];
+  for (const batch of chunks(norms, 90)) {
+    team.push(
+      ...(await db
+        .selectDistinct({
+          id: pages.id,
+          title: pages.title,
+          kind: pages.kind,
+          showId: pages.showId,
+        })
+        .from(links)
+        .innerJoin(pages, eq(pages.id, links.fromPageId))
+        .where(and(live, isNull(pages.showId), inArray(links.targetNorm, batch)))),
+    );
+    for (const r of await db
+      .select({
+        id: indexPages.id,
+        title: indexPages.title,
+        kind: indexPages.kind,
+        showId: indexPages.spaceId,
+        norm: indexLinks.targetNorm,
+      })
+      .from(indexLinks)
+      .innerJoin(indexPages, eq(indexPages.id, indexLinks.fromPageId))
+      .where(inArray(indexLinks.targetNorm, batch)))
+      spaces.push(r);
+  }
+  return { team, spaces };
+}
+
+const byTitle = (a: BacklinkRef, b: BacklinkRef) =>
+  a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+
 /** A TeamView read in the team object (wiki.teamView, and the team wiki's own ops). */
 export async function teamViewHere(db: Db, teamId: string, q: TeamViewQuery): Promise<TeamView> {
   const team: Layer = { showId: null, teamId };
@@ -246,8 +302,9 @@ export async function teamViewHere(db: Db, teamId: string, q: TeamViewQuery): Pr
   const teamNames = Object.fromEntries([...teamAll].filter(([n]) => asked.has(n)));
   const bySpace = await indexedBySpace(db);
   const spaceOf = new Map([...bySpace].flatMap(([s, list]) => list.map((p) => [p.id, s] as const)));
+  const across = uniqueAcross(bySpace);
   const acrossNames = Object.fromEntries(
-    [...uniqueAcross(bySpace)].filter(([n, id]) => asked.has(n) && spaceOf.get(id) !== q.spaceId),
+    [...across].filter(([n, id]) => asked.has(n) && spaceOf.get(id) !== q.spaceId),
   );
   let teamPage: WikiPage | null = null;
   if (q.title) {
@@ -266,7 +323,69 @@ export async function teamViewHere(db: Db, teamId: string, q: TeamViewQuery): Pr
         backlinkCount: 0,
       };
   }
-  return { ...EMPTY_TEAM_VIEW, teamNames, acrossNames, teamPage };
+  let backlinks: BacklinkRef[] = [];
+  if (q.backlinksOf) {
+    const { id, names } = q.backlinksOf;
+    if (q.spaceId) {
+      // A space page: reached from the team wiki and other spaces by a name only its space uses
+      // that the team wiki doesn't take.
+      const remote = names.filter((n) => across.get(n) === id && !teamAll.has(n));
+      const l = await linkersOf(db, remote);
+      backlinks = [...l.team, ...l.spaces.filter((p) => p.showId !== q.spaceId)];
+    } else {
+      // A team page (asked in the team object, which lists the team's own linking pages itself):
+      // reached from each space without its own page of that name.
+      const l = await linkersOf(db, names);
+      const shadowed = new Map(
+        [...bySpace].map(([s, list]) => [s, new Set(namesOf(list).keys())] as const),
+      );
+      backlinks = l.spaces.filter((p) => !shadowed.get(p.showId!)?.has(p.norm));
+    }
+    const seen = new Set<string>();
+    backlinks = backlinks
+      .filter((p) => p.id !== id && !seen.has(p.id) && seen.add(p.id))
+      .map(({ id, title, kind, showId }) => ({ id, title, kind, showId }))
+      .sort(byTitle);
+  }
+  const described: Record<string, TeamPageRef> = {};
+  if (q.pageIds?.length) {
+    for (const batch of chunks(q.pageIds, 90))
+      for (const r of await db
+        .select()
+        .from(pages)
+        .where(and(live, inArray(pages.id, batch))))
+        described[r.id] = {
+          id: r.id,
+          showId: null,
+          teamId: r.teamId,
+          kind: r.kind,
+          title: r.title,
+          aliases: r.aliases,
+          names: namesTo(teamAll, r.id),
+        };
+    const want = new Set(q.pageIds);
+    for (const [spaceId, list] of bySpace)
+      for (const p of list)
+        if (want.has(p.id))
+          described[p.id] = {
+            id: p.id,
+            showId: spaceId,
+            teamId: null,
+            kind: p.kind,
+            title: p.title,
+            aliases: p.aliases,
+            names: namesTo(namesOf(list), p.id),
+          };
+  }
+  return {
+    ...EMPTY_TEAM_VIEW,
+    teamNames,
+    acrossNames,
+    teamPage,
+    backlinks: backlinks.slice(0, BACKLINK_LIMIT),
+    backlinkCount: backlinks.length,
+    pages: described,
+  };
 }
 
 // ── Writers and summaries ────────────────────────────────────────────────

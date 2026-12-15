@@ -1288,6 +1288,56 @@
     }
   },
   {
+    "name": "wiki.get",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Read a wiki page by pageId, or by spaceId (the space id) + title (aliases match too; case and extra spaces are ignored, as in [[links]]; a title the space has no page for finds the team wiki's page — teamId is then set on the result), or by teamId + title for the team's shared wiki. Includes `revision` (pass it as baseRevision when you rewrite the page), backlinkCount and backlinks (the pages linking here, first 50 by title; wiki_list with linksTo = this pageId pages through all of them); backlinks: false leaves the list out (backlinkCount stays). Long practice, pattern and risk pages can hold dozens of claims: read only what you need. section (optional) returns only the part under one heading, its subsections included — a heading trail as wiki_search's `section` gives it (\"Claims\", \"Options > Vector RAG only\") or a heading's own text, case ignored (# headings only); claims (optional, e.g. [\"claim-3\", \"claim-12\"], the anchors of [[Page#claim-N]] links) returns only those ## Claims lines. bodyMd then holds that part and `partial` says what it holds ({ section } or { claims, missingClaims? }, plus bodyChars, the whole body's length) — never save a partial body back with wiki_upsert (use wiki_patch). A heading that matches nothing or several, or claims the page doesn't have, is bad_request naming what it has. sourceChanges (only when there are some): sources the page cites that changed after it was last saved — [{ kind, sourceId (a recording) or documentId and title, at, citations (how many of the page's citations it concerns), ranges? }], kind \"document_withdrawn\" (not approved any more, whenever that happened: its quotes are no evidence — re-source those claims), \"document_changed\" (its text changed: check the quotes with documents_locate), \"transcript_edited\" (words or speakers changed in or within 5 s of a cited range; ranges lists them) or \"retranscribed\" (the whole transcript was replaced). Fix the page, or save it once checked: a save after a change clears it (a withdrawn document stays listed until no longer cited). To read many pages in one call use wiki_list with include \"summary\" or \"body\".",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "backlinks": {
+          "type": "boolean"
+        },
+        "claims": {
+          "minItems": 1,
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^claim-\\d+$"
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "wiki.createUpload",
     "kind": "write",
     "surfaces": [

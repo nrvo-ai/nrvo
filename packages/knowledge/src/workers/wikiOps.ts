@@ -9,16 +9,34 @@ import {
   badRequest,
   type Ctx,
   conflict,
+  type Db,
   defineOp,
+  homeOfId,
   notFound,
   type ScopeCtx,
   snapshot,
 } from '@nrvo/kernel';
-import { and, desc, eq, ne } from 'drizzle-orm';
-import { normTitle } from '../contract/index.ts';
-import { MAX_ALIASES, occurrences, relabelCitations, replaceOutsideLinks } from '../wikiText.ts';
+import { and, asc, desc, eq, gte, inArray, like, ne, sql } from 'drizzle-orm';
+import { normTitle, type WikiList, type WikiListItem, type WikiPage } from '../contract/index.ts';
+import {
+  firstParagraph,
+  hubLineTitle,
+  LIST_BODY_MAX_CHARS,
+  longestWord,
+  MAX_ALIASES,
+  matchingLines,
+  occurrences,
+  pageExcerpt,
+  relabelCitations,
+  replaceOutsideLinks,
+} from '../wikiText.ts';
 import { syncToTeam } from './changes.ts';
-import { knowledgeWorkerConfig, knowledgeWorkerHost, opDescription } from './config.ts';
+import {
+  knowledgeWorkerConfig,
+  knowledgeWorkerExtensions,
+  knowledgeWorkerHost,
+  opDescription,
+} from './config.ts';
 import {
   clampCitationEnds,
   pageReview,
@@ -26,7 +44,15 @@ import {
   savedCitations,
   storedRefHint,
 } from './review.ts';
-import { type PageRow, wikiPages as pages, wikiRevisions as revisions } from './schema.ts';
+import {
+  wikiCitations as citations,
+  wikiLinks as links,
+  type PageRow,
+  wikiPages as pages,
+  wikiRevisions as revisions,
+} from './schema.ts';
+import { pageSourceChanges } from './sourceChanges.ts';
+import { citesDocumentInput, documentCitationsOf, pagesCitingDocument } from './study.ts';
 import type { TeamView } from './view.ts';
 import {
   addRevision,
@@ -34,6 +60,7 @@ import {
   findByTitle,
   fullPage,
   indexWikiLinks,
+  inLayer,
   type Layer,
   layerHome,
   layerRef,
@@ -41,9 +68,11 @@ import {
   live,
   loadPage,
   lockAtRevision,
+  namesTo,
   newPageId,
   nextRevision,
   noteWriter,
+  ownNames,
   pageHome,
   prepareTeamView,
   requireLayer,
@@ -139,6 +168,134 @@ async function saved(
 /** The ScopeCtx an op's `prepare` checks access with (the object's own database). */
 const prepCtx = (actor: Actor): ScopeCtx => knowledgeWorkerHost().objectCtx(actor);
 
+/**
+ * wiki.list `linksTo`: the pages of this wiki whose [[links]] reach the page. A page of this wiki
+ * is reached by its names here; a team page (from a space) by its names in the team wiki that
+ * the space has no page for. A page of another space: bad_request, as on Postgres.
+ */
+async function linkersIn(
+  db: Db,
+  layer: Layer,
+  linksTo: string,
+  view: TeamView | undefined,
+): Promise<Set<string>> {
+  const home = pageHome(linksTo);
+  const here = layerRef(layer);
+  let names: string[];
+  if (home.kind === here.kind && home.id === here.id) {
+    const [target] = await db
+      .select({ id: pages.id })
+      .from(pages)
+      .where(and(live, eq(pages.id, linksTo)));
+    if (!target) throw notFound('Wiki page');
+    names = namesTo(await ownNames(db, layer), linksTo);
+  } else if (layer.showId && home.kind === knowledgeWorkerConfig().scopes.team) {
+    const target = view?.pages[linksTo];
+    if (!target) throw notFound('Wiki page');
+    const own = await ownNames(db, layer);
+    names = target.names.filter((n) => !own.has(n));
+  } else throw badRequest('linksTo is a page no page of this wiki can link.');
+  const ids = new Set<string>();
+  for (let i = 0; i < names.length; i += 90)
+    for (const r of await db
+      .selectDistinct({ id: links.fromPageId })
+      .from(links)
+      .where(inArray(links.targetNorm, names.slice(i, i + 90))))
+      if (r.id !== linksTo) ids.add(r.id);
+  return ids;
+}
+
+/**
+ * wiki.list `hub`: the pages whose `**Hub:** [[…]]` line names that hub — given as its pageId or
+ * a title or alias reaching a page (any of its names then matches), else as written.
+ */
+async function pagesUnderHub(
+  db: Db,
+  layer: Layer,
+  hub: string,
+  view: TeamView | undefined,
+  kind: string | undefined,
+): Promise<Set<string>> {
+  let names: string[];
+  if (homeOfId(hub)) {
+    const [local] = await db
+      .select()
+      .from(pages)
+      .where(and(live, eq(pages.id, hub)));
+    const remote = view?.pages[hub];
+    if (local) names = [local.titleNorm, ...local.aliases.map(normTitle)];
+    else if (remote) names = [normTitle(remote.title), ...remote.aliases.map(normTitle)];
+    else throw notFound('Hub page');
+  } else {
+    const n = normTitle(hub);
+    const own = await ownNames(db, layer);
+    const id = own.get(n) ?? view?.teamNames[n] ?? view?.acrossNames[n];
+    const local = id && own.get(n) === id ? await rowsById(db, [id]) : [];
+    names = local[0] ? [local[0].titleNorm, ...local[0].aliases.map(normTitle)] : [n];
+    if (!local[0] && id && view?.pages[id])
+      names = [normTitle(view.pages[id].title), ...view.pages[id].aliases.map(normTitle)];
+  }
+  const want = new Set(names);
+  const ids = new Set<string>();
+  for (const r of await db
+    .select({ id: pages.id, bodyMd: pages.bodyMd })
+    .from(pages)
+    .where(
+      and(
+        live,
+        inLayer(layer),
+        kind ? eq(pages.kind, kind) : undefined,
+        like(pages.bodyMd, '%**Hub:**%'),
+      ),
+    )) {
+    const t = hubLineTitle(r.bodyMd);
+    if (t !== null && want.has(normTitle(t))) ids.add(r.id);
+  }
+  return ids;
+}
+
+/** wiki.list `find`: the pages of this wiki with a matching body line, and those lines. */
+async function linesIn(
+  db: Db,
+  layer: Layer,
+  find: string,
+  kind: string | undefined,
+): Promise<Map<string, NonNullable<WikiListItem['lines']>>> {
+  // The longest word of `find` must be in the raw body: a cheap filter before reading bodies
+  // (ASCII words only: SQLite's lower() folds ASCII letters only).
+  const longest = longestWord(find);
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the ASCII range
+  const word = /^[\x00-\x7f]+$/.test(longest) ? longest : '';
+  const out = new Map<string, NonNullable<WikiListItem['lines']>>();
+  for (const r of await db
+    .select({ id: pages.id, bodyMd: pages.bodyMd })
+    .from(pages)
+    .where(
+      and(
+        live,
+        inLayer(layer),
+        kind ? eq(pages.kind, kind) : undefined,
+        word ? sql`instr(lower(${pages.bodyMd}), ${word}) > 0` : undefined,
+      ),
+    )) {
+    const lines = matchingLines(r.bodyMd, find);
+    if (lines.length) out.set(r.id, lines);
+  }
+  return out;
+}
+
+/** Pages by id, in the order given (ids of this object). */
+async function rowsById(db: Db, ids: string[]): Promise<PageRow[]> {
+  const byId = new Map<string, PageRow>();
+  for (let i = 0; i < ids.length; i += 90)
+    for (const r of await db
+      .select()
+      .from(pages)
+      .where(inArray(pages.id, ids.slice(i, i + 90))))
+      byId.set(r.id, r);
+  return ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+}
+
 export function registerWikiOps(): void {
   defineOp({
     name: 'wiki.list',
@@ -146,9 +303,171 @@ export function registerWikiOps(): void {
     kind: 'read',
     surfaces: ['web', 'mcp'],
     home: (input) => layerHome(input),
-    async run(ctx, input) {
-      await requireLayer(ctx, input, 'read');
-      return { pages: [], total: 0, nextOffset: null };
+    async prepare(actor, input) {
+      const c = prepCtx(actor);
+      const layer = await requireLayer(c, input, 'read');
+      const { hub } = input as { hub?: string };
+      const pageIds = [input.linksTo, hub].filter((x): x is string => Boolean(x && homeOfId(x)));
+      const names = hub && !homeOfId(hub) ? [normTitle(hub)] : [];
+      if (!pageIds.length && !names.length) return undefined;
+      return prepareTeamView(c, layer, { pageIds, names });
+    },
+    async run(ctx, input, view): Promise<WikiList> {
+      const {
+        showId,
+        teamId,
+        kind,
+        include,
+        linksTo,
+        citesSession,
+        countOnly,
+        find,
+        sourcesChanged,
+        updatedSince,
+        limit = 50,
+        offset = 0,
+      } = input;
+      const layer = await requireLayer(ctx, { showId, teamId }, 'read');
+      const { hub } = input as { hub?: string };
+      const citesDocument = citesDocumentInput(input);
+      // Every filter that is not a column narrows a set of page ids.
+      const keep: Set<string>[] = [];
+      if (linksTo) keep.push(await linkersIn(ctx.db, layer, linksTo, view));
+      if (countOnly && !citesSession) throw badRequest('countOnly needs citesSession.');
+      if (citesSession) {
+        const host = knowledgeWorkerHost();
+        if (!host.requireSource) throw notFound(sourceLabel());
+        await host.requireSource(ctx, citesSession, 'read');
+        keep.push(
+          new Set(
+            (
+              await ctx.db
+                .selectDistinct({ id: citations.fromPageId })
+                .from(citations)
+                .where(eq(citations.sessionId, citesSession))
+            ).map((r) => r.id),
+          ),
+        );
+      }
+      if (citesDocument) keep.push(await pagesCitingDocument(ctx.db, citesDocument));
+      if (hub) keep.push(await pagesUnderHub(ctx.db, layer, hub, view, kind));
+      const where = and(
+        live,
+        inLayer(layer),
+        kind ? eq(pages.kind, kind) : undefined,
+        updatedSince ? gte(pages.updatedAt, new Date(updatedSince)) : undefined,
+      );
+      let candidates = await ctx.db
+        .select({ id: pages.id, showId: pages.showId, updatedAt: pages.updatedAt })
+        .from(pages)
+        .where(where)
+        .orderBy(asc(pages.kind), asc(pages.title), asc(pages.id));
+      for (const set of keep) candidates = candidates.filter((p) => set.has(p.id));
+      const found = find ? await linesIn(ctx.db, layer, find, kind) : undefined;
+      if (found) candidates = candidates.filter((p) => found.has(p.id));
+      const changes = sourcesChanged ? await pageSourceChanges(ctx.db, candidates) : undefined;
+      if (changes) candidates = candidates.filter((p) => changes.has(p.id));
+      const total = candidates.length;
+      const ids = candidates.slice(offset, offset + limit).map((p) => p.id);
+      const rows = await rowsById(ctx.db, ids);
+      let list: WikiListItem[] = await summaries(ctx.db, rows);
+      if (found) list = list.map((p) => ({ ...p, lines: found.get(p.id) ?? [] }));
+      if (changes) list = list.map((p) => ({ ...p, sourceChanges: changes.get(p.id) ?? [] }));
+      if (citesDocument) {
+        const of = await documentCitationsOf(ctx.db, citesDocument, ids);
+        list = list.map((p) => ({ ...p, ...of.get(p.id) }));
+      }
+      const nextOffset = offset + rows.length < total ? offset + rows.length : null;
+      if (include === 'body') {
+        // Bodies stop at LIST_BODY_MAX_CHARS (at least one page); nextOffset continues after them.
+        let size = 0;
+        let kept = 0;
+        while (kept < rows.length) {
+          size += rows[kept]!.bodyMd.length;
+          if (size > LIST_BODY_MAX_CHARS && kept > 0) break;
+          kept++;
+        }
+        return {
+          pages: list.slice(0, kept).map((p, i) => ({ ...p, bodyMd: rows[i]!.bodyMd })),
+          total,
+          nextOffset: kept < rows.length ? offset + kept : nextOffset,
+        };
+      }
+      if (include === 'summary')
+        return {
+          pages: list.map((p, i) => ({ ...p, summary: firstParagraph(rows[i]!.bodyMd) })),
+          total,
+          nextOffset,
+        };
+      return { pages: list, total, nextOffset };
+    },
+  });
+
+  defineOp({
+    name: 'wiki.get',
+    description: opDescription('wiki.get'),
+    kind: 'read',
+    surfaces: ['web', 'mcp'],
+    home: (input) => (input.pageId ? pageHome(input.pageId) : layerHome(input)),
+    async prepare(actor, input) {
+      const c = prepCtx(actor);
+      const { pageId, showId, teamId, title, section, backlinks } = input;
+      const { claims } = input as { claims?: string[] };
+      const named = async (row: PageRow, layer: Layer) => ({
+        view: await prepareTeamView(c, layer, {
+          backlinksOf: { id: row.id, names: namesTo(await ownNames(c.db, layer), row.id) },
+        }),
+      });
+      if (pageId) {
+        const { row, layer } = await loadPage(c, pageId, 'read');
+        return named(row, layer);
+      }
+      if ((!showId && !teamId) || !title) return {};
+      const layer = await requireLayer(c, { showId, teamId }, 'read');
+      const row = await findByTitle(c.db, layer, title);
+      if (row) return named(row, layer);
+      if (!layer.showId) return {};
+      // A title the space has no page for: the team wiki's page of that name, else a page of
+      // the one other space that uses it, as a [[link]] resolves — read in its own object.
+      const n = normTitle(title);
+      const view = await prepareTeamView(c, layer, { names: [n] });
+      const id = view.teamNames[n] ?? view.acrossNames[n];
+      if (!id) return {};
+      const forwarded = (await knowledgeWorkerHost().readElsewhere(actor, 'wiki.get', {
+        pageId: id,
+        ...(section !== undefined ? { section } : {}),
+        ...(claims !== undefined ? { claims } : {}),
+        ...(backlinks !== undefined ? { backlinks } : {}),
+      })) as WikiPage;
+      return { forwarded };
+    },
+    async run(ctx, input, prep: { view?: TeamView; forwarded?: WikiPage }) {
+      const { pageId, showId, teamId, title, section, backlinks } = input;
+      // claims: in a variant's catalog only (knowledgeOpInputsFor).
+      const { claims } = input as { claims?: string[] };
+      if (section && claims) throw badRequest('Give section or claims, not both.');
+      if (claims && !knowledgeWorkerExtensions()?.claimKinds?.length)
+        throw badRequest('This wiki has no claims.');
+      const read = async (row: PageRow, layer: Layer) => {
+        const excerpt = pageExcerpt(
+          await fullPage(ctx.db, row, layer, { backlinks, view: prep.view }),
+          { section, claims },
+        );
+        if ('error' in excerpt) throw badRequest(excerpt.error);
+        const changed = (await pageSourceChanges(ctx.db, [row])).get(row.id);
+        return changed ? { ...excerpt.page, sourceChanges: changed } : excerpt.page;
+      };
+      if (pageId) {
+        const { row, layer } = await loadPage(ctx, pageId, 'read');
+        return read(row, layer);
+      }
+      if ((!showId && !teamId) || !title)
+        throw badRequest('Give pageId, or showId (or teamId) and title.');
+      const layer = await requireLayer(ctx, { showId, teamId }, 'read');
+      const row = await findByTitle(ctx.db, layer, title);
+      if (row) return read(row, layer);
+      if (prep.forwarded) return prep.forwarded;
+      throw notFound('Wiki page');
     },
   });
 

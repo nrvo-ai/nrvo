@@ -44,8 +44,26 @@ export interface TeamViewQuery {
   names?: string[];
   /** A title to find in the team wiki (`teamPage`). */
   title?: string;
-  /** A page id whose backlinks from the team wiki and other spaces are wanted. */
-  backlinksOf?: string;
+  /**
+   * A page of the asking layer (a page of the asking space, or a team page when the team object
+   * asks itself) whose backlinks from outside its own object are wanted, with the names it has
+   * in its own layer (normalised).
+   */
+  backlinksOf?: { id: string; names: string[] };
+  /** Pages (team pages or pages of the team's spaces) to describe in `pages`. */
+  pageIds?: string[];
+}
+
+/** A page of the team, as a space op sees it from the team object. */
+export interface TeamPageRef {
+  id: string;
+  showId: string | null;
+  teamId: string | null;
+  kind: string;
+  title: string;
+  aliases: string[];
+  /** The names that reach this page in its own wiki (normalised; titles win over aliases). */
+  names: string[];
 }
 
 /** A page linking another, as wiki.get lists it. */
@@ -66,11 +84,15 @@ export interface TeamView {
   acrossNames: Record<string, string>;
   /** The team page `title` reaches, whole. */
   teamPage: WikiPage | null;
-  /** Pages of the team wiki and of other spaces linking `backlinksOf`, by title, first 50. */
+  /**
+   * Pages outside the asking page's object linking `backlinksOf` (team pages and other spaces'
+   * pages; for a team page, the spaces' pages without their own page of that name), by title,
+   * first 50, and how many in all.
+   */
   backlinks: BacklinkRef[];
   backlinkCount: number;
-  /** Every space page named above, as the index has it. */
-  pages: Record<string, IndexedPage>;
+  /** The pages `pageIds` asked for that exist. */
+  pages: Record<string, TeamPageRef>;
   /** True when the team object could not be reached: everything above is empty. */
   unreachable?: boolean;
 }

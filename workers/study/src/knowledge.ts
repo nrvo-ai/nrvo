@@ -6,12 +6,13 @@
 // citation is an unknown recording, and no uploads (as on Postgres Study).
 
 import { docSnapshots, documents, liveTrust, reanchor } from '@nrvo/documents/workers';
-import { enqueue } from '@nrvo/host';
+import { enqueue, routeOp } from '@nrvo/host';
 import { type ChangeEntity, registerChangeEntity, unavailable } from '@nrvo/kernel';
 import { SKILL_SECTIONS } from '@nrvo/knowledge/contract';
 import {
   configureKnowledgeWorkers,
   type DocAnchor,
+  type DocumentState,
   type IndexMessage,
   knowledgeChangeEntities,
   registerKnowledgeWorkerOps,
@@ -21,6 +22,7 @@ import { STUDY_WIKI_DESCRIPTIONS } from '@nrvo/study-server/knowledgeDescription
 import { and, eq, inArray } from 'drizzle-orm';
 import { currentObject } from './objects/current.ts';
 import { teamObject } from './objects/stubs.ts';
+import { routerEnv } from './router.ts';
 import { spaces } from './schema/space.ts';
 import { requireSpace, requireTeamWiki } from './scopes.ts';
 
@@ -99,6 +101,10 @@ configureKnowledgeWorkers(
       const { db, role } = currentObject();
       return { actor, db, role };
     },
+    readElsewhere(actor, name, input) {
+      const { env } = currentObject();
+      return routeOp(routerEnv(env), name, input, actor, actor.via === 'mcp' ? 'mcp' : 'web');
+    },
     teamView: (teamId, q) => teamObject(currentObject().env, teamId).wikiView(teamId, q),
     async sendToTeam(ctx, message) {
       const [s] = await ctx.db.select({ teamId: spaces.teamId }).from(spaces).limit(1);
@@ -107,6 +113,26 @@ configureKnowledgeWorkers(
       await enqueue(ctx.db, { kind: TEAM_INDEX_MESSAGE, payload });
     },
     uploadsUnavailable: () => unavailable('Wiki uploads are not available in Study yet.'),
+
+    // Each cited document's status and when its text last changed (wiki.get sourceChanges).
+    async documentStates(ctx, spaceId, ids) {
+      const out = new Map<string, DocumentState>();
+      for (let i = 0; i < ids.length; i += 90)
+        for (const { id, ...d } of await ctx.db
+          .select({
+            id: documents.id,
+            status: documents.status,
+            title: documents.title,
+            url: documents.url,
+            decidedAt: documents.decidedAt,
+            changedAt: docSnapshots.fetchedAt,
+          })
+          .from(documents)
+          .leftJoin(docSnapshots, eq(docSnapshots.id, documents.latestSnapshotId))
+          .where(and(eq(documents.spaceId, spaceId), inArray(documents.id, ids.slice(i, i + 90)))))
+          out.set(id, d);
+      return out;
+    },
 
     // The quotes of @doc: citations, found in the newest snapshot of the space's documents (as
     // Postgres Study's docAnchors).

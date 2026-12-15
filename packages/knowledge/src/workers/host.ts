@@ -25,6 +25,11 @@ export interface KnowledgeWorkerHost {
   objectCtx(actor: Actor): ScopeCtx;
   /** Ask the team object (RPC: `prepare` only, never inside a transaction). */
   teamView(teamId: string, q: TeamViewQuery): Promise<TeamView>;
+  /**
+   * Run read op `name` as `actor` in the object its input names (`prepare` only): a space op
+   * reaching a page another object holds (the team wiki's, or another space's).
+   */
+  readElsewhere(actor: Actor, name: 'wiki.get', input: object): Promise<unknown>;
   /** Send an index message to the team object through this object's outbox (in the transaction). */
   sendToTeam(ctx: Ctx, message: IndexMessage): Promise<void>;
   /**

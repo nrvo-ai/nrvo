@@ -40,6 +40,7 @@ export const PORTED_OPS = [
   'sources.poll',
   'sources.save',
   'wiki.list',
+  'wiki.get',
   'wiki.createUpload',
   'wiki.upsert',
   'wiki.patch',

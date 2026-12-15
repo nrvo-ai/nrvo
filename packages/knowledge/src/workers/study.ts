@@ -5,11 +5,11 @@
 
 import { createHash } from 'node:crypto';
 import type { Db } from '@nrvo/kernel';
-import { eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { docCitations, parseClaims } from '../contract/index.ts';
 import type { KnowledgeExtensions } from '../hostTypes.ts';
 import { knowledgeWorkerExtensions, knowledgeWorkerHost } from './config.ts';
-import { insertBatched } from './rows.ts';
+import { chunks, insertBatched } from './rows.ts';
 import {
   wikiClaims as claims,
   wikiDocCitations as docCites,
@@ -150,4 +150,51 @@ export async function docCitationProblems(
       ? []
       : [{ docId: c.docId, label: c.label, status }];
   });
+}
+
+// ── wiki.list citesDocument ─────────────────────────────────────────────
+
+/** wiki.list `citesDocument` (a variant's catalog only): the document id, when the extension is on. */
+export function citesDocumentInput(input: object): string | undefined {
+  const v = (input as { citesDocument?: unknown }).citesDocument;
+  return knowledgeWorkerExtensions()?.docCitations && typeof v === 'string' ? v : undefined;
+}
+
+/** The ids of pages citing a document. */
+export async function pagesCitingDocument(db: Db, docId: string): Promise<Set<string>> {
+  const rows = await db
+    .selectDistinct({ id: docCites.fromPageId })
+    .from(docCites)
+    .where(eq(docCites.docId, docId));
+  return new Set(rows.map((r) => r.id));
+}
+
+/** Per page: how often it cites a document, and the anchors of its claims citing it. */
+export async function documentCitationsOf(
+  db: Db,
+  docId: string,
+  pageIds: string[],
+): Promise<Map<string, { docCitationCount: number; docClaims: string[] }>> {
+  const out = new Map<string, { docCitationCount: number; docClaims: string[] }>();
+  for (const id of pageIds) out.set(id, { docCitationCount: 0, docClaims: [] });
+  for (const batch of chunks(pageIds, 90)) {
+    for (const c of await db
+      .select({ id: docCites.fromPageId, n: sql<number>`count(*)` })
+      .from(docCites)
+      .where(and(eq(docCites.docId, docId), inArray(docCites.fromPageId, batch)))
+      .groupBy(docCites.fromPageId))
+      out.get(c.id)!.docCitationCount = c.n;
+    for (const c of await db
+      .select({ pageId: claims.pageId, anchor: claims.anchor })
+      .from(claims)
+      .where(
+        and(
+          inArray(claims.pageId, batch),
+          sql`exists (select 1 from json_each(${claims.docIds}) where value = ${docId})`,
+        ),
+      )
+      .orderBy(asc(claims.pageId), asc(claims.ord)))
+      out.get(c.pageId)!.docClaims.push(c.anchor);
+  }
+  return out;
 }
