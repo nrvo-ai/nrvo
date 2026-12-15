@@ -102,4 +102,5 @@ def as_of_clause(spec: TableSpec, as_of: date | None, table_ref: str | None = No
     if spec.kind == "causal":
         return "data_through <= ?", [as_of]
     ref = table_ref or spec.name
-    return f"pit_date = (SELECT max(pit_date) FROM {ref} WHERE pit_date <= ? AND data_through <= ?) AND data_through <= ?", [as_of] * 3
+    latest = f"SELECT max(pit_date) FROM {ref} WHERE pit_date <= ? AND data_through <= ?"
+    return f"pit_date = ({latest}) AND data_through <= ?", [as_of] * 3
