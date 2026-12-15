@@ -16,7 +16,7 @@
 
 import { routeOp } from '@nrvo/host';
 import type { Actor } from '@nrvo/kernel';
-import type { Env } from '../env.ts';
+import { allows, type Env, settings } from '../env.ts';
 import { CLAIMED_EVENT, type ClaimedPayload } from '../flows/github-event.ts';
 import type { InstallStateRow } from '../objects/account.ts';
 import { accountObject } from '../objects/stubs.ts';
@@ -45,7 +45,8 @@ const refuse = (
     | 'claimed'
     | 'github'
     | 'none_to_connect'
-    | 'already_connected',
+    | 'already_connected'
+    | 'account',
 ) => to(`/setup?error=${error}`);
 
 export async function handleGitHubSetup(req: Request, env: Env): Promise<Response> {
@@ -141,6 +142,8 @@ async function claim(
   } catch (e) {
     return failed(e);
   }
+  // While Factory is locked down, only the allowed accounts' installations can be claimed.
+  if (!allows(settings(env).allow.accounts, info.accountLogin)) return refuse('account');
   const claimed = await accountObject(env).claimInstallation({
     installationId,
     teamId: state.teamId,

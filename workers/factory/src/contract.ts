@@ -108,10 +108,6 @@ export const factoryOpInputs = {
       .describe('Where the answer was posted.'),
   }),
   'messages.list': z.object({ teamId: Id, states: z.array(MessageState).max(5).optional() }),
-  'messages.decide': z.object({
-    messageId: Id.describe('A held message (messageId from messages_list).'),
-    decision: z.enum(['approve', 'dismiss']),
-  }),
   'cards.create': z.object({
     teamId: Id,
     repoId: Id.describe('A repository of the team’s installation.'),
@@ -156,6 +152,7 @@ export const factoryOpInputs = {
       .describe('The GitHub account to connect, when the person administers several.'),
   }),
   'installations.list': z.object({ teamId: Id }),
+  'repos.protection': z.object({ teamId: Id }),
   /** Internal (no web or MCP surface): the team half of an install claim, run by /github/setup. */
   'installations.importRepos': z.object({
     teamId: Id,
@@ -380,7 +377,6 @@ export interface FactoryOpOutputs {
   'inbox.wait': InboxMessage[];
   'inbox.ack': { ok: true };
   'messages.list': MessageSummary[];
-  'messages.decide': { ok: true };
   'cards.create': CardDetail;
   'leads.register': { leadId: string; key: string; label: string };
   'leads.attachPr': { ok: true };
@@ -390,6 +386,13 @@ export interface FactoryOpOutputs {
   'installations.start': { installUrl: string };
   'installations.connect': { connectUrl: string };
   'installations.list': InstallationWithRepos[];
+  'repos.protection': {
+    repoId: string;
+    protected: boolean;
+    /** True when GitHub could not be asked; reason then names the step. */
+    unknown: boolean;
+    reason: string | null;
+  }[];
   'installations.importRepos': { ok: true };
   'github.token': { token: string; expiresAt: string; repoFullName: string };
   /** `pullChecks`: the pulls (pullIdOf) to check again after a delay (PrCheckFlow). */

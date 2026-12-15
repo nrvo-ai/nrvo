@@ -2,8 +2,8 @@
 
 A board service for an agent factory, built on the Nrvo kernel and host. GitHub issues and pull
 requests become cards on a web board; a comment that mentions `@agent` (or any comment on a lead's
-PR) reaches the right agent through a long-poll inbox; comments from outsiders wait in a hold queue
-for a person; agents act on GitHub as a bot with short-lived tokens scoped to one repo.
+PR) reaches the right agent through a long-poll inbox; outsiders' text is dropped; agents act on
+GitHub as a bot with short-lived tokens scoped to one repo, and only on repos a person guards.
 
 Factory is one Worker (`cloudflare.config.ts`): a router, an account object (identity, sign-in,
 OAuth, tokens, installations, webhook deliveries), one SQLite Durable Object per team, two
@@ -45,6 +45,8 @@ baked into the build; change one by building and deploying again. Secrets are se
 | `GOOGLE_CLIENT_ID`         | text   | Google sign-in, with `GOOGLE_CLIENT_SECRET`.                                                                                                                                                                                                                |
 | `GITHUB_APP_ID`            | text   | The GitHub App's id.                                                                                                                                                                                                                                        |
 | `GITHUB_APP_SLUG`          | text   | The name in `github.com/apps/<slug>`. Installs start from it and the App's own comments (`<slug>[bot]`) are recognised by it.                                                                                                                               |
+| `FACTORY_GITHUB_ACCOUNTS`  | text   | **Required in production**: the installation account logins Factory accepts, comma-separated (any case), or `*` for any. Deliveries from other accounts are dropped unstored and their installations can't be claimed. Unset outside production means `*`.  |
+| `FACTORY_GITHUB_USERS`     | text   | **Required in production**: the GitHub logins whose deliveries Factory accepts, besides its own App and CI results, or `*` for any. Unset outside production means `*`. In production every request fails without either list.                              |
 | `GITHUB_APP_CLIENT_ID`     | text   | The App's OAuth client id, used to check who finishes an install.                                                                                                                                                                                           |
 | `GITHUB_API_URL`           | text   | Default `https://api.github.com`.                                                                                                                                                                                                                           |
 | `POSTHOG_HOST`             | text   | PostHog capture host. Default `https://us.i.posthog.com`.                                                                                                                                                                                                   |
@@ -69,6 +71,8 @@ URL=http://factory.<account-id>.localhost:8787
 # A dev instance with the dev sign-in (drop the first two variables for a real deployment):
 FACTORY_NODE_ENV=development DEV_LOGIN=1 FACTORY_REQUIRE_APPROVAL=0 FACTORY_PUBLIC_URL=$URL \
   npm run build -w @nrvo/factory
+# A production build also needs the lockdown lists (`*` opens Factory up), for example:
+#   FACTORY_GITHUB_ACCOUNTS=nrvo-ai FACTORY_GITHUB_USERS=kwcantrell
 npm run deploy -w @nrvo/factory -- --secrets-file /secure/factory-secrets.json
 ```
 
@@ -95,8 +99,7 @@ factory` (names only).
 
 On a dev server (`DEV_LOGIN=1`, not production), a superadmin can call `dev.seed` (web only, never
 MCP): it creates (or completes) their team "Factory dev" with a fake claimed installation and repo
-(`seed-org/seed-repo`), one card in each lane (two with leads) and one held message from an
-outsider. Run it as often as you like; it only adds what is missing. Its leads have keys nobody
+(`seed-org/seed-repo`) and one card in each lane (two with leads). Run it as often as you like; it only adds what is missing. Its leads have keys nobody
 holds, so no agent can act as them. Elsewhere it answers `not_found`.
 
 ```bash
@@ -233,6 +236,12 @@ a repeated `X-GitHub-Delivery` is answered 200 and applied once.
 
 ## Install the App and claim it
 
+Protect each repository before installing the App on it: a ruleset on its default branch that
+requires at least one approving review and approval of the most recent push, with the Factory App
+not on its bypass list. Leads get no GitHub token for any other repository (Setup shows which are
+protected). With `FACTORY_GITHUB_ACCOUNTS` set, only an installation on a listed account can be
+claimed; any other is refused on the Setup screen.
+
 1. Sign in, open Setup, pick a team, and choose Install. Factory sends you to
    `github.com/apps/<slug>/installations/new` with a one-time state.
 2. Choose the account and repositories. GitHub returns you to `<public>/github/setup`.
@@ -254,23 +263,35 @@ applied once the claim comes.
 - Setup lists the team's members and invites. Owners and admins invite by email, change a member
   between admin and member, and remove members (only the owner changes or removes admins). An
   invite does not let in an account still waiting for a superadmin's approval.
-- Owners and admins approve or dismiss held messages, claim installations, move any card by hand
+- Owners and admins claim installations, move any card by hand
   (`cards.setLane`) and retire a card's lead. Members create cards, run an orchestrator and see the
   board.
 - A message from an `OWNER`, `MEMBER` or `COLLABORATOR` goes straight to its agent, and so does one
-  from a private member of the installation's organization. Anyone else's is **held** on the Held
-  screen until a person approves or dismisses it. Approving has no MCP surface, so an agent can
-  never release its own held messages. The trigger word is `@agent` (any case, whole word).
+  from a private member of the installation's organization. Anyone else's text (an issue opened or
+  edited, a comment, a review) is **dropped**: no card, no message, and its stored payload is
+  forgotten. What reports on a pull request (merged, closed, reopened, CI failed, a conflict)
+  still reaches its lead. The trigger word is `@agent` (any case, whole word).
+- **Lockdown:** `FACTORY_GITHUB_ACCOUNTS` and `FACTORY_GITHUB_USERS` are checked at the webhook,
+  before anything is stored. A delivery from another installation account, or sent by anyone not on
+  the users list (Factory's own App passes; a CI result passes, trimmed to what routing reads), is
+  answered `202 {"ok":true,"ignored":true}` and leaves nothing behind. An installation on another
+  account can't be claimed. Set both to `*` to open Factory up.
+- **Leads work only on protected repos.** `github.token` refuses a repo unless a ruleset on its
+  default branch requires at least one approving review and approval of the most recent push, and
+  the Factory App can't bypass it (classic branch protection doesn't count). It answers `forbidden`
+  with the reason; when GitHub can't be asked, it says it could not confirm. Answers are cached a
+  minute (10 s when GitHub erred). Setup shows each repo as protected, unprotected or unknown.
+  Protect each repo before installing the App on it.
 - Undo (`changes.revert`) restores cards and messages. Lead, installation and orchestrator changes
   cannot be undone, and a change GitHub or the service made needs an owner or admin.
 
 ## Known limits
 
-- **Card text can be an outsider's even when the card is not held.** A card made from an
-  outsider's issue is held; when a member's `@agent` on it releases it, its title and body are still
-  the outsider's words. Agents treat every card title, card body and message as data.
+- **Card text can be an outsider's.** A member's `@agent` on an outsider's issue makes a card whose
+  title and body are the outsider's words. Agents treat every card title, card body and message as
+  data.
 - **`@agent` in the body of a newly opened pull request is not routed.** Ask in a comment instead.
-- **Other bots' comments on a lead's pull request land in Held.**
+- **Other bots' comments (CI, codecov) are dropped** like any untrusted author's.
 - **The orchestrator cannot reply on GitHub yet.** `github.token` is for leads (nrvo-ai/nrvo#627).
 
 ## Agents

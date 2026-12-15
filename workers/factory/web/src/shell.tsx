@@ -22,7 +22,6 @@ import {
   ChevronDown,
   CircleUser,
   Factory,
-  Inbox,
   KanbanSquare,
   type LucideIcon,
   Plus,
@@ -38,7 +37,7 @@ import {
 } from 'react';
 import { Link, useLocation } from 'wouter';
 import { resetAnalytics } from './analytics.ts';
-import { LIVE, qk, useOp, useWrite } from './api.ts';
+import { qk, useOp, useWrite } from './api.ts';
 
 const TEAM_KEY = 'factory:team';
 
@@ -57,7 +56,7 @@ export function useTeam(): TeamState {
   return t;
 }
 
-/** Owners and admins decide held messages and install the GitHub App. */
+/** Owners and admins install the GitHub App and manage the team. */
 export const canManage = (team: TeamSummary) => team.role === 'owner' || team.role === 'admin';
 
 /**
@@ -144,7 +143,6 @@ function TopBar({ user }: { user?: { name: string; email: string } }) {
           <TeamSwitcher />
           <nav aria-label="Screens" className="flex min-w-0 items-center gap-0.5">
             <NavLink href="/" icon={KanbanSquare} label="Board" />
-            <NavLink href="/held" icon={Inbox} label="Held" badge={<HeldCount />} />
             <NavLink href="/setup" icon={Settings} label="Setup" />
           </nav>
         </>
@@ -198,25 +196,6 @@ function NavLink({
       <span className="max-md:sr-only">{label}</span>
       {badge}
     </Button>
-  );
-}
-
-/** How many messages wait in the hold queue (shown on the Held tab). */
-function HeldCount() {
-  const { team } = useTeam();
-  const held = useOp(
-    [...qk.messages(team.id), 'held'],
-    'messages.list',
-    { teamId: team.id, states: ['held'] },
-    LIVE,
-  );
-  const n = held.data?.length ?? 0;
-  if (!n) return null;
-  return (
-    <Badge variant="secondary" className="tabular-nums">
-      {n}
-      <span className="sr-only"> held</span>
-    </Badge>
   );
 }
 

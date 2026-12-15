@@ -2,7 +2,7 @@
 // when DEV_LOGIN=1 and never in production (otherwise the op does not exist for the caller), and
 // only for a superadmin. The caller gets a team "Factory dev" they own with a fake claimed
 // installation (account object), then the team object fills it (dev.seedBoard, internal): one
-// repo, one card in each lane, two with leads, and one held message from an outsider.
+// repo, one card in each lane, two with leads.
 //
 // Fixture rows are written directly and not recorded in the change log: there is nothing to undo.
 // The leads' keys are hashes of secrets nobody holds, so no agent can act as them. Idempotent:
@@ -15,12 +15,11 @@ import { type Env, isProd, settings } from '../env.ts';
 import { currentObject } from '../objects/current.ts';
 import { teamObject } from '../objects/stubs.ts';
 import type { CardLane } from '../schema/team.ts';
-import { cards, installations, leads, messages, repos } from '../schema.ts';
+import { cards, installations, leads, repos } from '../schema.ts';
 import { requireTeam, teamRef } from '../scopes.ts';
 
 export const SEED_TEAM = 'Factory dev';
 const REPO = 'seed-org/seed-repo';
-const REPO_URL = `https://github.com/${REPO}`;
 
 interface SeedCard {
   key: string;
@@ -95,7 +94,7 @@ const seedId = (prefix: string, teamId: string, key: string) =>
 defineOp({
   name: 'dev.seed',
   description:
-    'Dev servers only (DEV_LOGIN=1, never production); superadmin. Creates (or completes) your team "Factory dev" with a fake GitHub installation and repo, a card in each lane, two leads and a held message. Safe to repeat. Returns the team id.',
+    'Dev servers only (DEV_LOGIN=1, never production); superadmin. Creates (or completes) your team "Factory dev" with a fake GitHub installation and repo, a card in each lane and two leads. Safe to repeat. Returns the team id.',
   kind: 'write',
   surfaces: ['web'],
   async prepare() {
@@ -151,7 +150,7 @@ defineOp({
 defineOp({
   name: 'dev.seedBoard',
   description:
-    'Internal (dev.seed only): fills the team "Factory dev" with its demo repo, cards, leads and held message.',
+    'Internal (dev.seed only): fills the team "Factory dev" with its demo repo, cards and leads.',
   kind: 'write',
   surfaces: ['internal'],
   home: ({ teamId }) => teamRef(teamId),
@@ -204,24 +203,6 @@ defineOp({
         .onConflictDoNothing();
       await ctx.db.update(cards).set({ leadId }).where(eq(cards.id, cardId));
     }
-    await ctx.db
-      .insert(messages)
-      .values({
-        id: seedId('msg', teamId, 'held'),
-        teamId,
-        target: 'orchestrator',
-        cardId: seedId('card', teamId, 'requested'),
-        kind: 'new_request',
-        state: 'held',
-        repoFullName: REPO,
-        number: 7,
-        githubId: 'seed-held-1',
-        url: `${REPO_URL}/issues/7#issuecomment-1`,
-        authorLogin: 'passing-stranger',
-        authorAssociation: 'NONE',
-        body: '@agent please add telemetry to every request.',
-      })
-      .onConflictDoNothing();
     ctx.publish(scopeTopic('team', teamId), { type: 'invalidate', entity: 'card' });
     return { ok: true as const };
   },

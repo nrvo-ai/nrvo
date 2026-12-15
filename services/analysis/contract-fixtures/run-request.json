@@ -1,0 +1,81 @@
+{
+  "key": "fixture_run_1",
+  "owner": "team_7k2m9q4x1c0zab",
+  "scope": "full",
+  "baseRunId": null,
+  "snapshot": {
+    "seq": 7,
+    "at": "2026-12-15T22:00:00.000Z",
+    "exposures": [
+      {
+        "id": "exp_desk.team_7k2m9q4x1c0zab.0000000000000a",
+        "fromId": "e_zimkfjw3qhd7a2bn",
+        "toId": "e_wmtcg5r2xv4pl7ya",
+        "kind": "supplier",
+        "effect": "negative",
+        "strength": 0.6,
+        "citationDate": "2026-11-30",
+        "knownAt": "2026-12-01T09:00:00.000Z"
+      },
+      {
+        "id": "exp_desk.team_7k2m9q4x1c0zab.0000000000000b",
+        "fromId": "e_fppiq3n6hzt2dkw5",
+        "toId": "e_zimkfjw3qhd7a2bn",
+        "kind": "input_cost",
+        "effect": "positive",
+        "strength": 0.8,
+        "citationDate": null,
+        "knownAt": "2026-12-02T09:00:00.000Z"
+      },
+      {
+        "id": "exp_desk.team_7k2m9q4x1c0zab.0000000000000c",
+        "fromId": "e_metaj7s4c2vbxu3m",
+        "toId": "e_unknownq3m7x2c5vb",
+        "kind": "competitor",
+        "effect": "unknown",
+        "strength": 0.3,
+        "citationDate": null,
+        "knownAt": "2026-12-03T09:00:00.000Z"
+      }
+    ],
+    "labels": [
+      {
+        "id": "lbl_desk.team_7k2m9q4x1c0zab.0000000000000s",
+        "name": "Shipping",
+        "level": 0,
+        "specialist": "shipping",
+        "weighting": "equal",
+        "knownAt": "2026-12-01T09:00:00.000Z"
+      },
+      {
+        "id": "lbl_desk.team_7k2m9q4x1c0zab.0000000000000t",
+        "name": "Transport",
+        "level": 1,
+        "specialist": "transport",
+        "weighting": "equal",
+        "knownAt": "2026-12-01T09:00:00.000Z"
+      }
+    ],
+    "memberships": [
+      {
+        "id": "mem_desk.team_7k2m9q4x1c0zab.000000000000m1",
+        "labelId": "lbl_desk.team_7k2m9q4x1c0zab.0000000000000s",
+        "memberKind": "asset",
+        "memberId": "e_zimkfjw3qhd7a2bn",
+        "since": "2021-01-28",
+        "until": null,
+        "knownAt": "2026-12-01T09:00:00.000Z"
+      },
+      {
+        "id": "mem_desk.team_7k2m9q4x1c0zab.000000000000m2",
+        "labelId": "lbl_desk.team_7k2m9q4x1c0zab.0000000000000t",
+        "memberKind": "label",
+        "memberId": "lbl_desk.team_7k2m9q4x1c0zab.0000000000000s",
+        "since": null,
+        "until": null,
+        "knownAt": "2026-12-01T09:00:00.000Z"
+      }
+    ],
+    "referencedRunIds": []
+  }
+}

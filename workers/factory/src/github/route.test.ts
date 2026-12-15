@@ -1,6 +1,7 @@
 // The routing table, one test per row, on trimmed real payloads. Pure: no database.
 
 import { describe, expect, it } from 'vitest';
+import { isAuthored } from './apply.ts';
 import { fx, type Payload } from './fixtures/index.ts';
 import {
   type Action,
@@ -90,7 +91,6 @@ describe('routeEvent', () => {
         do: 'message',
         to: { lead: LEAD },
         kind: 'comment',
-        held: false,
         source: src({
           githubId: 'comment:3001',
           url: 'https://github.com/nrvo-ai/web/issues/12#issuecomment-3001',
@@ -105,7 +105,6 @@ describe('routeEvent', () => {
         do: 'message',
         to: { lead: LEAD },
         kind: 'review',
-        held: false,
         source: src({
           githubId: 'review:5001',
           url: 'https://github.com/nrvo-ai/web/pull/7#pullrequestreview-5001',
@@ -119,7 +118,6 @@ describe('routeEvent', () => {
         do: 'message',
         to: { lead: LEAD },
         kind: 'review_comment',
-        held: false,
         source: src({
           githubId: 'review_comment:6001',
           url: 'https://github.com/nrvo-ai/web/pull/7#discussion_r6001',
@@ -139,7 +137,6 @@ describe('routeEvent', () => {
         do: 'message',
         to: { lead: LEAD },
         kind: 'mention',
-        held: false,
         source: src({
           number: 20,
           githubId: 'comment:3001',
@@ -159,7 +156,6 @@ describe('routeEvent', () => {
         do: 'message',
         to: { lead: LEAD },
         kind: 'mention',
-        held: false,
         source: src({
           number: 13,
           githubId: 'issue:2002',
@@ -190,7 +186,6 @@ describe('routeEvent', () => {
         number: 12,
         title: 'Login button does nothing',
         body: 'Clicking it on Safari has no effect.',
-        held: false,
         mention,
       },
     ]);
@@ -217,14 +212,13 @@ describe('routeEvent', () => {
     const open = context({
       openCard: (repoId, on, n) =>
         repoId === REPO && ((on === 'issue' && n === 12) || (on === 'pr' && n === 9))
-          ? { cardId: 'card_9', held: false }
+          ? { cardId: 'card_9' }
           : null,
     });
     const toCard = (n: number) => ({
       do: 'message',
       to: { orchestrator: { teamId: TEAM, cardId: 'card_9' } },
       kind: 'mention',
-      held: false,
       source: mention(n),
     });
     expect(route('issue_comment', fx('issue_comment'), open)).toEqual([toCard(12)]);
@@ -233,18 +227,6 @@ describe('routeEvent', () => {
       p.issue.number = 9;
     });
     expect(route('issue_comment', onPr9, open)).toEqual([toCard(9)]);
-    // A member speaking up on an outsider's held card approves it; another outsider does not.
-    const held = context({ openCard: () => ({ cardId: 'card_9', held: true }) });
-    expect(route('issue_comment', fx('issue_comment'), held)).toEqual([
-      { do: 'release', cardId: 'card_9' },
-      toCard(12),
-    ]);
-    const outsider = fx('issue_comment', (p) => {
-      p.comment.author_association = 'NONE';
-    });
-    expect(route('issue_comment', outsider, held)).toMatchObject([
-      { do: 'message', kind: 'mention', held: true },
-    ]);
   });
 
   it('a plain comment on an issue with no lead goes nowhere', () => {
@@ -300,7 +282,6 @@ describe('routeEvent', () => {
         number: 9,
         title: 'Tweak footer',
         body: 'My PR',
-        held: false,
         mention: src({
           number: 9,
           githubId: 'comment:3001',
@@ -331,7 +312,6 @@ describe('routeEvent', () => {
         do: 'message',
         to: { orchestrator: { teamId: TEAM } },
         kind: 'new_request',
-        held: false,
         source: src({
           number: 9,
           githubId: 'comment:3001',
@@ -357,7 +337,6 @@ describe('routeEvent', () => {
       do: 'message',
       to: { lead: LEAD },
       kind: 'ci_failed',
-      held: false,
       source: src({
         githubId: 'suite:7001:7',
         url: 'https://github.com/nrvo-ai/web/pull/7/checks',
@@ -399,7 +378,6 @@ describe('routeEvent', () => {
     do: 'message',
     to,
     kind,
-    held: false,
     source: src({ githubId: null, authorLogin: 'bob', body: `Pull request #7 was ${kind}.` }),
   });
 
@@ -511,24 +489,6 @@ describe('routeEvent', () => {
     }
   });
 
-  it('holds an outsider and passes a collaborator', () => {
-    const outsider = fx('pull_request_review_comment', (p) => {
-      p.comment.author_association = 'NONE';
-    });
-    expect(route('pull_request_review_comment', outsider)).toMatchObject([{ held: true }]);
-    const collaborator = fx('pull_request_review_comment');
-    expect(route('pull_request_review_comment', collaborator)).toMatchObject([{ held: false }]);
-    const card = fx('issue_comment', (p) => {
-      p.comment.author_association = 'FIRST_TIME_CONTRIBUTOR';
-    });
-    expect(route('issue_comment', card)).toMatchObject([{ do: 'card', held: true }]);
-    // Lifecycle messages are never held, whoever caused them.
-    const closed = fx('pull_request', (p) => {
-      p.pull_request.author_association = 'NONE';
-    });
-    expect(route('pull_request', closed)).toMatchObject([{}, { held: false }, {}]);
-  });
-
   it('an unclaimed installation routes nothing but installation events', () => {
     expect(route('issue_comment', fx('issue_comment'), context(), null)).toEqual([]);
     expect(route('pull_request', fx('pull_request'), context(), null)).toEqual([]);
@@ -559,5 +519,83 @@ describe('routeEvent', () => {
     expect(route('installation', deleted, context(), null)).toMatchObject([
       { do: 'installation', installationId: '42', deleted: true },
     ]);
+  });
+});
+
+describe('every route that carries someone’s text is gated on its author', () => {
+  /** Events whose message, card or link comes from GitHub itself or needs triage rights. */
+  const LIFECYCLE = new Set(['pull_request', 'check_suite', 'issues.labeled']);
+  const ACTIONS: Record<string, string[]> = {
+    issues: ['opened', 'edited', 'labeled', 'unlabeled', 'closed', 'reopened', 'deleted'],
+    issue_comment: ['created', 'edited', 'deleted'],
+    pull_request_review: ['submitted', 'edited', 'dismissed'],
+    pull_request_review_comment: ['created', 'edited', 'deleted'],
+    pull_request: ['opened', 'edited', 'closed', 'reopened', 'synchronize', 'labeled'],
+    check_suite: ['completed', 'requested', 'rerequested'],
+  };
+  // Shapes that reach every branch: on the lead's PR or not, an @agent body naming the lead.
+  const SHAPES: Record<string, ((p: Payload) => void)[]> = {
+    issues: [
+      () => {},
+      (p) => {
+        p.issue.labels = [{ name: LABEL }];
+        p.label = { name: LABEL };
+      },
+      (p) => {
+        p.issue.number = 20;
+      },
+    ],
+    issue_comment: [() => {}, onPr, (p) => (p.issue.number = 20)],
+    pull_request_review: [
+      () => {},
+      (p) => {
+        p.pull_request.number = 9;
+        p.review.body = '@agent take this';
+      },
+    ],
+    pull_request_review_comment: [
+      () => {},
+      (p) => {
+        p.pull_request.number = 9;
+        p.comment.body = '@agent take this';
+      },
+    ],
+    pull_request: [
+      () => {},
+      (p) => {
+        p.pull_request.merged = false;
+      },
+    ],
+    check_suite: [() => {}],
+  };
+  const parked = context({ lead: { ...LEAD, state: 'parked' } });
+
+  for (const [event, actions] of Object.entries(ACTIONS))
+    for (const action of actions)
+      it(`${event}.${action}`, () => {
+        for (const shape of SHAPES[event]!)
+          for (const ctx of [context(), parked]) {
+            const p = fx(event as Parameters<typeof fx>[0], shape);
+            p.action = action;
+            const carries = route(event, p, ctx).some((a) =>
+              ['message', 'card', 'link'].includes(a.do),
+            );
+            if (!carries) continue;
+            expect(
+              isAuthored(event, action) ||
+                LIFECYCLE.has(event) ||
+                LIFECYCLE.has(`${event}.${action}`),
+              `${event}.${action} routes text but is neither authored nor lifecycle`,
+            ).toBe(true);
+          }
+      });
+
+  it('the guard can fail: issues.edited links, so it must stay authored', () => {
+    const p = fx('issues', (x) => {
+      x.action = 'edited';
+      x.issue.labels = [{ name: LABEL }];
+    });
+    expect(kinds(route('issues', p))).toContain('link');
+    expect(isAuthored('issues', 'edited')).toBe(true);
   });
 });

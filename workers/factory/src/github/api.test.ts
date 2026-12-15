@@ -211,4 +211,148 @@ describe('GitHub API client', () => {
       labels: ['lead:x'],
     });
   });
+
+  describe('branchProtection', () => {
+    const pr = (
+      id: number,
+      count = 1,
+      fresh: { dismiss_stale_reviews_on_push?: boolean; require_last_push_approval?: boolean } = {
+        require_last_push_approval: true,
+      },
+    ) => ({
+      type: 'pull_request',
+      ruleset_id: id,
+      ruleset_source_type: 'Organization',
+      parameters: { required_approving_review_count: count, ...fresh },
+    });
+    function protectionApi(
+      rules: unknown[],
+      rulesets: Record<number, { status: number; bypass?: string }>,
+    ) {
+      const reqs: Req[] = [];
+      const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+        reqs.push({
+          url,
+          method: init.method ?? 'GET',
+          headers: init.headers as Record<string, string>,
+          body: init.body ? JSON.parse(init.body as string) : undefined,
+        });
+        const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+        if (url.endsWith('/access_tokens')) return json({ token: 'ghs_p' }, 201);
+        if (url === 'https://gh.test/repos/acme/web') return json({ default_branch: 'trunk' });
+        if (url === 'https://gh.test/repos/acme/web/rules/branches/trunk') return json(rules);
+        const m = url.match(/\/repos\/acme\/web\/rulesets\/(\d+)\?includes_parents=true$/);
+        const rs = m ? rulesets[Number(m[1])] : undefined;
+        if (rs) {
+          return json(
+            rs.status === 200 ? { id: Number(m![1]), current_user_can_bypass: rs.bypass } : {},
+            rs.status,
+          );
+        }
+        return json({}, 599);
+      }) as unknown as typeof fetch;
+      return { reqs, api: createGitHubApi(cfg, fetchImpl) };
+    }
+
+    it('branchProtection: an approval rule the App cannot bypass is protected', async () => {
+      const { reqs, api } = protectionApi([pr(7), { type: 'deletion', ruleset_id: 7 }], {
+        7: { status: 200, bypass: 'never' },
+      });
+      expect(await api.branchProtection('42', 'acme/web')).toEqual({ protected: true });
+      expect(reqs[0]!.body).toEqual({ repositories: ['web'], permissions: { metadata: 'read' } });
+      for (const r of reqs.slice(1)) expect(r.headers.Authorization).toBe('Bearer ghs_p');
+    });
+
+    it('branchProtection: 0 approvals, or no pull_request rule, is unprotected', async () => {
+      const reason = 'no ruleset on trunk requires an approving review';
+      for (const rules of [[pr(7, 0)], [{ type: 'deletion', ruleset_id: 7 }], []]) {
+        const { api } = protectionApi(rules, { 7: { status: 200, bypass: 'never' } });
+        expect(await api.branchProtection('42', 'acme/web')).toEqual({
+          protected: false,
+          reason,
+        });
+      }
+    });
+
+    it('branchProtection: the last push must be approved (dismissing stale approvals is not enough)', async () => {
+      const stale = {
+        dismiss_stale_reviews_on_push: false,
+        require_last_push_approval: false,
+      };
+      const dismissOnly = {
+        dismiss_stale_reviews_on_push: true,
+        require_last_push_approval: false,
+      };
+      for (const rules of [
+        [pr(7, 1, stale)],
+        [pr(7, 1, {})],
+        [pr(7, 1, dismissOnly)],
+        [pr(7, 2, stale), pr(8, 0)],
+      ]) {
+        const { api } = protectionApi(rules, {
+          7: { status: 200, bypass: 'never' },
+          8: { status: 200, bypass: 'never' },
+        });
+        expect(await api.branchProtection('42', 'acme/web')).toEqual({
+          protected: false,
+          reason: 'no ruleset on trunk requires approval of the most recent push',
+        });
+      }
+      for (const fresh of [
+        { require_last_push_approval: true },
+        { dismiss_stale_reviews_on_push: true, require_last_push_approval: true },
+      ]) {
+        const { api } = protectionApi([pr(7, 1, stale), pr(8, 1, fresh)], {
+          7: { status: 200, bypass: 'never' },
+          8: { status: 200, bypass: 'never' },
+        });
+        expect(await api.branchProtection('42', 'acme/web')).toEqual({ protected: true });
+      }
+    });
+
+    it("branchProtection: bypassable rulesets don't count, one that isn't does", async () => {
+      const both = protectionApi([pr(7), pr(8)], {
+        7: { status: 200, bypass: 'always' },
+        8: { status: 200, bypass: 'never' },
+      });
+      expect(await both.api.branchProtection('42', 'acme/web')).toEqual({ protected: true });
+      const only = protectionApi([pr(7)], { 7: { status: 200, bypass: 'always' } });
+      expect(await only.api.branchProtection('42', 'acme/web')).toEqual({
+        protected: false,
+        reason:
+          'the Factory App can bypass every ruleset on trunk that requires an approving review',
+      });
+    });
+
+    it('branchProtection: a GitHub error is unknown (not protected), never a throw', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { api } = protectionApi([pr(7)], { 7: { status: 500 } });
+      const r = await api.branchProtection('42', 'acme/web');
+      expect(r).toEqual({ protected: false, unknown: true, reason: 'GitHub: rulesets' });
+      expect(JSON.stringify(r)).not.toContain('ghs_p');
+      expect(log.mock.calls.flat().join(' ')).not.toContain('ghs_p');
+      log.mockRestore();
+    });
+
+    it('branchProtection: a missing field is unknown', async () => {
+      const noBypass = protectionApi([pr(7)], { 7: { status: 200 } });
+      expect(await noBypass.api.branchProtection('42', 'acme/web')).toEqual({
+        protected: false,
+        unknown: true,
+        reason: 'GitHub: rulesets',
+      });
+      const notList = protectionApi({ message: 'odd' } as unknown as unknown[], {});
+      expect(await notList.api.branchProtection('42', 'acme/web')).toEqual({
+        protected: false,
+        unknown: true,
+        reason: 'GitHub: rules',
+      });
+      // One ruleset the App can't bypass is enough, whatever another one answers.
+      const mixed = protectionApi([pr(7), pr(8)], {
+        7: { status: 200 },
+        8: { status: 200, bypass: 'never' },
+      });
+      expect(await mixed.api.branchProtection('42', 'acme/web')).toEqual({ protected: true });
+    });
+  });
 });

@@ -257,6 +257,15 @@ export class AccountObject extends AccountObjectBase<Env> {
     );
   }
 
+  /** The account login of installation `installationId`, as its installation event stored it. */
+  async accountOfInstallation(installationId: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ login: installations.accountLogin })
+      .from(installations)
+      .where(eq(installations.id, installationId));
+    return row?.login ?? null;
+  }
+
   /** The team that claimed installation `installationId` (null: none yet). */
   async teamOfInstallation(installationId: string): Promise<string | null> {
     const [row] = await this.db

@@ -3,14 +3,17 @@
 import { type Db, newId } from '@nrvo/kernel';
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { Env } from './env.ts';
 import { useGitHub } from './github/api.ts';
 import { type FakeGitHub, fakeGitHub } from './github/fake.ts';
+import { clearProtectionCache, notProtectedMessage, repoProtection } from './github/protection.ts';
 import { cards, installations, leads, messages, repos } from './schema.ts';
 import { call, codeOf, idIn, inAccount, inTeam, signUp } from './test/helpers.ts';
 
 let gh: FakeGitHub;
 
 beforeEach(() => {
+  clearProtectionCache();
   gh = fakeGitHub();
   useGitHub(gh);
 });
@@ -202,6 +205,68 @@ describe('leads', () => {
     expect(await codeOf(call(s.actor, 'github.token', { lead: agent }, 'web'))).toBe('not_found');
     await s.db((db) => db.update(leads).set({ state: 'parked' }).where(eq(leads.id, lead.leadId)));
     expect(await codeOf(call(s.mcp, 'github.token', { lead: agent }, 'mcp'))).toBe('not_found');
+  });
+
+  /** The error a call ends with ({code, message}), or null when it succeeds. */
+  const failure = (p: Promise<unknown>) =>
+    p.then(
+      () => null,
+      (e: { code?: string; message?: string }) => e,
+    );
+  // The fake GitHub is injected, so repoProtection never reads the env.
+  const noEnv = {} as Env;
+
+  it('github.token is refused for an unprotected repo, with the reason', async () => {
+    const s = await setup('p@example.com');
+    const reason = 'no ruleset on main requires an approving review';
+    gh.protection.set(s.fullName, { protected: false, reason });
+    const lead = await s.register(await s.claimed());
+    const err = await failure(
+      call(s.mcp, 'github.token', { lead: { leadId: lead.leadId, key: lead.key } }, 'mcp'),
+    );
+    expect(err?.code).toBe('forbidden');
+    expect(err?.message).toBe(notProtectedMessage(s.fullName, reason));
+    expect(gh.calls.some((c) => c.method === 'installationToken')).toBe(false);
+  });
+
+  it('github.token says when protection could not be confirmed', async () => {
+    const s = await setup('u@example.com');
+    gh.protection.set(s.fullName, { protected: false, unknown: true, reason: 'GitHub: rules' });
+    const lead = await s.register(await s.claimed());
+    const err = await failure(
+      call(s.mcp, 'github.token', { lead: { leadId: lead.leadId, key: lead.key } }, 'mcp'),
+    );
+    expect(err?.code).toBe('forbidden');
+    expect(err?.message).toBe(
+      `Factory could not confirm ${s.fullName} is protected (GitHub: rules); try again in a minute.`,
+    );
+    expect(gh.calls.some((c) => c.method === 'installationToken')).toBe(false);
+  });
+
+  it('an unknown protection answer is cached for 10 seconds only', async () => {
+    const s = await setup('v@example.com');
+    gh.protection.set(s.fullName, { protected: false, unknown: true, reason: 'GitHub: rules' });
+    const repo = { id: s.repoId, installationId: s.installationId, fullName: s.fullName };
+    const asked = () => gh.calls.filter((c) => c.method === 'branchProtection').length;
+    const t = Date.now();
+    await repoProtection(noEnv, repo, t);
+    await repoProtection(noEnv, repo, t + 9_000);
+    expect(asked()).toBe(1);
+    await repoProtection(noEnv, repo, t + 10_001);
+    expect(asked()).toBe(2);
+  });
+
+  it('protection answers are cached for a minute', async () => {
+    const s = await setup('q@example.com');
+    const lead = await s.register(await s.claimed());
+    const agent = { leadId: lead.leadId, key: lead.key };
+    await call(s.mcp, 'github.token', { lead: agent }, 'mcp');
+    await call(s.mcp, 'github.token', { lead: agent }, 'mcp');
+    const asked = () => gh.calls.filter((c) => c.method === 'branchProtection').length;
+    expect(asked()).toBe(1);
+    const repo = { id: s.repoId, installationId: s.installationId, fullName: s.fullName };
+    await repoProtection(noEnv, repo, Date.now() + 60_001);
+    expect(asked()).toBe(2);
   });
 
   it('removing a lead sends it stop and requeues the card', async () => {

@@ -175,7 +175,6 @@ function CardItem({ card: c, now }: { card: BoardCard; now: number }) {
       </div>
       <h3 className="text-sm font-medium break-words">{c.title}</h3>
       <div className="flex flex-wrap items-center gap-1.5">
-        {c.held && <Badge variant="secondary">Held</Badge>}
         {c.leadLabel && (
           // The label as GitHub shows it, not upper-cased like other badges.
           <Badge variant="outline" className="normal-case tracking-normal">
