@@ -1,0 +1,111 @@
+{
+  "tables": [
+    {
+      "name": "run.run_info",
+      "schema": "run",
+      "kind": "metadata",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "scope",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "base_run_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "snapshot_seq",
+          "type": "BIGINT"
+        },
+        {
+          "name": "snapshot_at",
+          "type": "TIMESTAMP"
+        }
+      ]
+    },
+    {
+      "name": "run.snapshot",
+      "schema": "run",
+      "kind": "metadata",
+      "columns": [
+        {
+          "name": "snapshot",
+          "type": "JSON"
+        }
+      ]
+    },
+    {
+      "name": "cat.aliases",
+      "schema": "cat",
+      "kind": "catalog",
+      "columns": [
+        {
+          "name": "old_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "new_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "at",
+          "type": "TIMESTAMP"
+        }
+      ]
+    },
+    {
+      "name": "cat.entities",
+      "schema": "cat",
+      "kind": "catalog",
+      "columns": [
+        {
+          "name": "id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "kind",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMP"
+        }
+      ]
+    },
+    {
+      "name": "cat.entity_attrs",
+      "schema": "cat",
+      "kind": "catalog",
+      "columns": [
+        {
+          "name": "entity_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "attr",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "value",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "valid_from",
+          "type": "DATE"
+        },
+        {
+          "name": "valid_to",
+          "type": "DATE"
+        },
+        {
+          "name": "known_at",
+          "type": "TIMESTAMP"
+        }
+      ]
+    }
+  ]
+}

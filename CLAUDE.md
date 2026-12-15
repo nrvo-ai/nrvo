@@ -5,7 +5,7 @@ built on it. Read ARCHITECTURE.md first. Shared code is in `packages/` (`@nrvo/*
 `kernel-pg` and `host-node` (the Postgres platform AutoLogger and Study run on until they move),
 ui and the knowledge, transcripts, media and documents modules). Each app lives in one folder
 with its own `CLAUDE.md`: AutoLogger in `apps/autologger/`, Study in `apps/study/` (moving to
-`workers/study/`, which runs its ported parts on Workers), Factory in `workers/factory/`, the stt service in `apps/stt/`. Read the `CLAUDE.md` of the app or package you change. The rules that keep
+`workers/study/`, which runs its ported parts on Workers), Factory in `workers/factory/`, Markets in `workers/markets/` (with the Python analysis service in `services/analysis/`), the stt service in `apps/stt/`. Read the `CLAUDE.md` of the app or package you change. The rules that keep
 this codebase clean:
 
 - **New behaviour is an op in the registry.** Define it (`defineOp`) in the app's or module's ops
@@ -18,10 +18,11 @@ this codebase clean:
   job callbacks (`/hooks/stt/:jobId`, handled by the transcripts module) and Factory's
   `POST /hooks/github` and `GET /github/setup`.
 - **Authorize inside the op** with the app's wrappers over the kernel's `requireScope`
-  (AutoLogger: `requireShow` / `requireSession` / `requireTeamRole`; Study: `requireSpace`; Factory: `requireTeam`, `requireCard`).
+  (AutoLogger: `requireShow` / `requireSession` / `requireTeamRole`; Study: `requireSpace`; Factory: `requireTeam`, `requireCard`; Markets: `requireDesk`).
   Missing access answers `not_found`.
-- **Workers platform:** `packages/kernel` and `packages/host` serve Factory (and the apps that
-  move next). Kernel imports no host, module or Worker; host imports only the kernel; Workers
+- **Workers platform:** `packages/kernel` and `packages/host` serve Factory (`workers/factory`),
+  Study's ported parts (`workers/study`) and Markets (`workers/markets`), and the apps that move
+  next. Kernel imports no host, module or Worker; host imports only the kernel; Workers
   never import each other; nothing new imports `kernel-pg` or `host-node` (lint enforces it). Read
   `packages/kernel/CLAUDE.md` and `packages/host/CLAUDE.md` before changing them.
 - **`packages/kernel-pg` knows no app nouns** (no show, session, space, wiki) and imports nothing from
@@ -58,7 +59,7 @@ this codebase clean:
   the app through `UiProvider`. A change there ships to every app, so keep each app's screens
   identical unless the change is meant for them.
 - Tests: ops-level tests against real Postgres, next to the code they test (AutoLogger's in
-  `apps/autologger/server/src/test`). Workers code (`kernel`, `host`, `workers/factory`, `workers/study`) is tested
+  `apps/autologger/server/src/test`). Workers code (`kernel`, `host`, `workers/factory`, `workers/study`, `workers/markets`) is tested
   in the Workers pool of vitest and needs no Postgres. Keep them lean.
 - `apps/stt` is the Python speech-to-text service (its own `CLAUDE.md`, pyproject and CI job;
   not an npm workspace). Apps talk to it only through the contract in
@@ -66,6 +67,9 @@ this codebase clean:
 - `services/fetch` is the Node service (a Docker image) that fetches, extracts and reads feeds
   for Study's documents on Workers (its own `CLAUDE.md`). Workers call it only through signed
   HTTP and the contract in `packages/documents/src/service/`.
+- `services/analysis` is the Python market analysis service (DuckDB; its own `CLAUDE.md`, pyproject and CI
+  job; not an npm workspace). Only `workers/markets` calls it, through signed HTTP and the contract in
+  `docs/developers/market-analysis-v1.md`; a contract change updates both sides in one commit.
 - Docs live with what they describe: platform and contributor docs in `docs/developers/`, an
   app's docs in `apps/<app>/docs/` (AutoLogger's are served at `/docs`). Keep README,
   ARCHITECTURE and CLAUDE.md files true when you change what they describe.

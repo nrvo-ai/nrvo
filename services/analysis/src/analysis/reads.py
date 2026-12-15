@@ -1,0 +1,251 @@
+"""Named reads: the only way the Worker reads a run.
+
+Each read opens a fresh in-memory DuckDB connection with the run's two sealed files attached READ_ONLY
+(``run`` is the run file, ``cat`` the catalog frozen when the run executed), calls the read, and closes the
+connection. The live catalog is never attached here (DuckDB cannot attach a file twice in-process).
+
+``mask`` (a replay window id) replaces every value of a read's ``entity_columns`` by ``mask_id`` and drops
+every attribute but those in ``MASKED_ATTRS``, so a replaying agent cannot recognise what it reads. Request
+``params`` still carry real ids: they are matched before masking.
+
+A masked read fails closed on hindsight: it needs ``asOf``, and the run's ``snapshotAt`` (when its authored
+data was taken) must not be after that day, or the read is refused with ``hindsight``.
+
+Every read is on behalf of an ``owner`` (a desk) and sees only that owner's runs.
+"""
+
+import contextlib
+import hashlib
+import hmac
+import json
+import logging
+import math
+import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Any
+
+import duckdb
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from .config import Settings
+from .contract import Id, ReadRequest, ReadResult, Run
+from .runs import RunManager
+from .store.catalog import valid_attrs_sql
+from .store.tables import REGISTRY, as_of_clause, cat_file, run_file
+
+log = logging.getLogger("analysis.reads")
+MAX_BYTES = 256 * 1024
+# The only attributes a masked read returns; everything else can identify the entity, and a new one is
+# hidden until it is added here.
+MASKED_ATTRS = frozenset({"sic"})
+_REAL_ID = re.compile(r"e_[a-z2-7]{16}")
+
+
+class ReadError(Exception):
+    """A refused read; becomes ``{code, message, permanent}`` with ``status`` (422 unless set)."""
+
+    def __init__(self, code: str, message: str, permanent: bool = True, status: int = 422):
+        super().__init__(message)
+        self.code = code
+        self.permanent = permanent
+        self.status = status
+
+
+@dataclass
+class ReadCtx:
+    """What a read sees: a connection with ``run`` and ``cat`` attached, the ``asOf`` day, the run and the mask."""
+
+    con: duckdb.DuckDBPyConnection
+    as_of: date | None
+    run: Run | None
+    mask: str | None
+
+    def scan(self, table: str) -> tuple[str, str, list]:
+        """``(source, where, params)`` for a registered table: ``SELECT ... FROM {source} WHERE {where}``."""
+        source = f"run.{table}"
+        clause, params = as_of_clause(REGISTRY[table], self.as_of, table_ref=source)
+        return source, clause, params
+
+
+@dataclass(frozen=True)
+class NamedRead:
+    name: str
+    tables: tuple[str, ...]
+    entity_columns: tuple[str, ...]
+    fn: Callable[[ReadCtx, dict], list[dict]]
+
+
+READS: dict[str, NamedRead] = {}
+
+
+def named_read(name: str, tables: tuple[str, ...], entity_columns: tuple[str, ...]):
+    """Register ``fn(ctx, params) -> list[dict]``; ``tables`` must be registered computed tables."""
+
+    def register(fn: Callable[[ReadCtx, dict], list[dict]]):
+        if name in READS:
+            raise ValueError(f"read {name!r} already registered")
+        for t in tables:
+            if t not in REGISTRY:
+                raise ValueError(f"read {name}: table {t!r} is not registered")
+        READS[name] = NamedRead(name, tables, entity_columns, fn)
+        return fn
+
+    return register
+
+
+@contextlib.contextmanager
+def read_registry_scope() -> Iterator[None]:
+    """Restore ``READS`` on exit, so tests can register reads without leaking them."""
+    saved = dict(READS)
+    try:
+        yield
+    finally:
+        READS.clear()
+        READS.update(saved)
+
+
+def mask_id(mask_key: str, window_id: str, entity_id: str) -> str:
+    digest = hmac.new(mask_key.encode(), f"{window_id}|{entity_id}".encode(), hashlib.sha256).hexdigest()
+    return "x_" + digest[:12]
+
+
+# -- the reads of project 1 --------------------------------------------------------------------
+
+
+@named_read("run.orphans", (), ("id", "entityId"))
+def run_orphans(ctx: ReadCtx, params: dict) -> list[dict]:
+    """Entity ids in the run's snapshot that the catalog could not resolve."""
+    return [o.model_dump(by_alias=True) for o in ctx.run.orphans]
+
+
+class _AttrsParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[Id]
+
+
+@named_read("entity.attrs", (), ("entityId",))
+def entity_attrs(ctx: ReadCtx, params: dict) -> list[dict]:
+    """Attributes valid on ``asOf`` (today when absent) of ``params.ids``, from the run's frozen catalog."""
+    ids = _AttrsParams.model_validate(params).ids
+    day = ctx.as_of or datetime.now(UTC).date()
+    rows = ctx.con.execute(
+        f"SELECT entity_id, attr, value FROM ({valid_attrs_sql('cat')}) "
+        "WHERE entity_id IN (SELECT unnest($2)) ORDER BY entity_id, attr",
+        [day, ids],
+    ).fetchall()
+    if ctx.mask:
+        rows = [r for r in rows if r[1] in MASKED_ATTRS]
+    return [{"entityId": e, "attr": a, "value": v} for e, a, v in rows]
+
+
+# -- execution ---------------------------------------------------------------------------------
+
+
+def json_safe(v: Any) -> Any:
+    if isinstance(v, datetime):
+        return v.isoformat()
+    if isinstance(v, date):
+        return v.isoformat()
+    if isinstance(v, Decimal):
+        v = float(v)
+    if isinstance(v, float) and not math.isfinite(v):
+        return None  # NaN and infinities are not JSON
+    if isinstance(v, dict):
+        return {k: json_safe(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [json_safe(x) for x in v]
+    if v is None or isinstance(v, (str, int, float, bool)):
+        return v
+    return str(v)
+
+
+def cap(rows: list, limit: int) -> tuple[list, bool]:
+    """Keep at most ``limit`` rows and 256 KiB of compact JSON, cutting from the end."""
+    truncated = len(rows) > limit
+    kept: list = []
+    size = 2  # the brackets
+    for row in rows[:limit]:
+        row_size = len(json.dumps(row, separators=(",", ":"), ensure_ascii=False).encode()) + (1 if kept else 0)
+        if size + row_size > MAX_BYTES:
+            return kept, True
+        kept.append(row)
+        size += row_size
+    return kept, truncated
+
+
+def choose_run(runs: RunManager, owner: str, run_id: str | None) -> Run:
+    """``owner``'s run ``run_id``, else its latest done run; another owner's run is unknown, as if never issued."""
+    if run_id is not None:
+        run = runs.get(run_id, owner)
+        if run is None or run.status != "done":
+            raise ReadError("unknown_run", "No finished run with that id.")
+        return run
+    run = runs.latest_done(owner)
+    if run is None:
+        raise ReadError("no_run", "No run has finished yet.", permanent=False)
+    return run
+
+
+def attach(con: duckdb.DuckDBPyConnection, alias: str, path) -> None:
+    if not path.exists():
+        raise ReadError("unknown_run", "The files of that run are gone.")
+    quoted = str(path).replace("'", "''")
+    try:
+        con.execute(f"ATTACH '{quoted}' AS {alias} (READ_ONLY)")
+    except duckdb.IOException:
+        log.exception("attaching %s of a run failed", alias)
+        raise ReadError("read_failed", "The run could not be read.", permanent=False, status=503) from None
+
+
+@contextlib.contextmanager
+def open_run_view(
+    settings: Settings, runs: RunManager, owner: str, run_id: str | None
+) -> Iterator[tuple[Run, duckdb.DuckDBPyConnection]]:
+    """The chosen run and a fresh connection with ``run`` and ``cat`` attached READ_ONLY; closed on exit."""
+    run = choose_run(runs, owner, run_id)
+    con = duckdb.connect(":memory:")
+    try:
+        attach(con, "run", run_file(settings.data_dir, run.run_id))
+        attach(con, "cat", cat_file(settings.data_dir, run.run_id))
+        yield run, con
+    finally:
+        con.close()
+
+
+def execute_read(settings: Settings, runs: RunManager, req: ReadRequest) -> ReadResult:
+    read = READS.get(req.name)
+    if read is None:
+        raise ReadError("unknown_read", f"No read named {req.name!r}; known: {', '.join(sorted(READS))}.")
+    as_of = date.fromisoformat(req.as_of) if req.as_of else None
+    if req.mask and as_of is None:
+        raise ReadError("hindsight", "A masked read needs asOf.")
+    with open_run_view(settings, runs, req.owner, req.run_id) as (run, con):
+        if req.mask and date.fromisoformat(run.snapshot_at[:10]) > as_of:
+            raise ReadError("hindsight", "The run's authored snapshot was taken after asOf; a masked read refuses it.")
+        try:
+            rows = read.fn(ReadCtx(con=con, as_of=as_of, run=run, mask=req.mask), req.params)
+        except ValidationError as e:
+            first = e.errors()[0]
+            where = ".".join(["params", *(str(p) for p in first["loc"])])
+            raise ReadError("invalid_request", f"{where}: {first['msg']}") from None
+    if req.mask:
+        key = settings.mask_key
+        rows = [
+            {k: mask_id(key, req.mask, v) if k in read.entity_columns and v is not None else v for k, v in r.items()}
+            for r in rows
+        ]
+    kept, truncated = cap([json_safe(r) for r in rows], req.limit)
+    if req.mask and _REAL_ID.search(json.dumps(kept)):
+        log.error("read %s: a real entity id reached a masked result; refused", req.name)
+        raise ReadError("mask_leak", "A masked read would have returned a real entity id.", status=500)
+    return ReadResult(
+        run_id=run.run_id,
+        base_run_id=run.base_run_id,
+        snapshot_seq=run.snapshot_seq,
+        snapshot_at=run.snapshot_at,
+        rows=kept,
+        truncated=truncated,
+    )

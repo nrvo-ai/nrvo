@@ -22,6 +22,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how the kernel, the modules and an ap
 | [AutoLogger](apps/autologger/) | Session logging for live productions: operators log timecoded events, audio is transcribed, agents build topics, dashboards and a show wiki. Its docs are served by the app at `/docs`.                                                                                                       |
 | [Factory](workers/factory/)    | A board for an agent factory, a Worker on open-compute (Durable Objects, Workflows): GitHub issues and PRs become cards, comments reach the right agent, and agents act on GitHub as a bot. A web board, a hold queue for outsiders' comments and an MCP surface for orchestrators and leads. |
 | [Study](apps/study/)           | Research wikis from trusted documents and recordings; approved practices ship as Claude Code skills and agents.                                                                                                                                                                               |
+| [Markets](workers/markets/)    | A team's authored market graph (exposures, labels, notes) with undo, MCP for agents and runs on the analysis service. A Worker on open-compute; no web app yet.                                                                                                                               |
 | [stt](apps/stt/)               | Self-hosted speech-to-text service (Python, GPU) the apps' transcripts module can use instead of Deepgram.                                                                                                                                                                                    |
 
 ## Platform
@@ -99,6 +100,8 @@ checks in CI.
 | `apps/autologger/`   | AutoLogger: server, web, contract, Companion module, import helper, its docs and deploy |
 | `apps/study/`        | Study: server, web and its docs                                                         |
 | `workers/factory/`   | Factory: the Worker, its web app, docs and open-compute deploy                          |
+| `workers/markets/`   | Markets: the Worker (authored market data, MCP, runs on the analysis service)           |
+| `services/analysis/` | The market analysis service (Python, DuckDB; not an npm workspace)                      |
 | `apps/stt/`          | The speech-to-text service (Python; not an npm workspace)                               |
 | `plugins/`           | Claude Code plugins; `.claude-plugin/marketplace.json` is the catalogue                 |
 | `docs/developers/`   | Repo-wide developer docs: contributing, plugins, the platform and transcripts designs   |

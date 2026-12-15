@@ -1,0 +1,18 @@
+# The market analysis service (services/analysis), for local and open-compute use:
+#   docker compose -f compose.market.yaml --env-file .env.market up -d
+# .env.market is not committed (it holds secrets); its variables are in services/analysis/README.md.
+name: market
+services:
+  analysis:
+    build: services/analysis
+    image: nrvo-analysis
+    environment:
+      ANALYSIS_SECRET: ${ANALYSIS_SECRET:?set ANALYSIS_SECRET in .env.market}
+      ANALYSIS_MASK_KEY: ${ANALYSIS_MASK_KEY:?set ANALYSIS_MASK_KEY in .env.market}
+      RUN_RETENTION: ${RUN_RETENTION:-30}
+    env_file: [.env.market]
+    ports: ["127.0.0.1:8791:8791"]
+    volumes: [marketdata:/data]
+
+volumes:
+  marketdata:
