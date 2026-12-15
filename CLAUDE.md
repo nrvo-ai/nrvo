@@ -63,6 +63,9 @@ this codebase clean:
 - `apps/stt` is the Python speech-to-text service (its own `CLAUDE.md`, pyproject and CI job;
   not an npm workspace). Apps talk to it only through the contract in
   `docs/developers/transcripts-v2.md`; a contract change updates both sides in one PR.
+- `services/fetch` is the Node service (a Docker image) that fetches, extracts and reads feeds
+  for Study's documents on Workers (its own `CLAUDE.md`). Workers call it only through signed
+  HTTP and the contract in `packages/documents/src/service/`.
 - Docs live with what they describe: platform and contributor docs in `docs/developers/`, an
   app's docs in `apps/<app>/docs/` (AutoLogger's are served at `/docs`). Keep README,
   ARCHITECTURE and CLAUDE.md files true when you change what they describe.

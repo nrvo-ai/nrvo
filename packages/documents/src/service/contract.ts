@@ -13,6 +13,8 @@ export interface FetchRequest {
   accept: string[];
   etag?: string | null;
   lastModified?: string | null;
+  /** The URL the validators were answered for; other candidates are fetched unconditionally. */
+  conditionalUrl?: string | null;
 }
 
 /** What a 200 from /fetch carries in its `x-fetch-meta` header (the body is the bytes). */

@@ -79,6 +79,8 @@ workers/factory/      Factory: a Worker on open-compute (Durable Objects, Workfl
                       workers/factory/ARCHITECTURE.md)
 workers/study/        Study on Workers: its own ops, MCP and OAuth so far, serving apps/study/web
                       (workers/study/CLAUDE.md, workers/study/ARCHITECTURE.md)
+services/fetch/       the guarded document fetcher, extractor and feed reader Study's Workflows call
+                      over signed HTTP (Node, Docker; services/fetch/CLAUDE.md)
 apps/stt/             speech-to-text service (Python, GPU; own image and CI job); contract in
                       docs/developers/transcripts-v2.md
 plugins/              Claude Code plugins: autologger, study, nrvo-dev (docs/developers/plugins.md)

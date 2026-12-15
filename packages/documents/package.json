@@ -14,7 +14,9 @@
     "./net": "./src/net.ts",
     "./robots": "./src/robots.ts",
     "./extractRun": "./src/extractRun.ts",
-    "./feeds": "./src/feeds.ts"
+    "./feeds": "./src/feeds.ts",
+    "./testing/server": "./test/server.ts",
+    "./extract": "./src/extract.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

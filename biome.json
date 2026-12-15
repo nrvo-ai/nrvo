@@ -572,6 +572,38 @@
       }
     },
     {
+      "includes": ["services/fetch/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@nrvo/kernel-pg": "services/fetch uses the documents module's pure files and @nrvo/documents/service, never the Postgres platform.",
+                  "@nrvo/host-node": "services/fetch uses the documents module's pure files and @nrvo/documents/service, never the Postgres platform.",
+                  "@nrvo/host": "services/fetch is not a Worker: it never imports the Workers host."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "**/apps/**",
+                      "**/workers/study/**",
+                      "**/workers/factory/**",
+                      "@nrvo/study-*",
+                      "@nrvo/factory",
+                      "@autologger/*"
+                    ],
+                    "message": "services/fetch never imports an app or a Worker: they call it over signed HTTP."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["workers/study/**"],
       "linter": {
         "rules": {
