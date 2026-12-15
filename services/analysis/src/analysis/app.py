@@ -1,5 +1,6 @@
 """The FastAPI app: every route but /healthz sits behind the request signature."""
 
+import re
 from contextlib import asynccontextmanager
 from datetime import date
 from typing import Annotated
@@ -17,6 +18,9 @@ from .sign import verify_request
 from .store.catalog import Catalog
 
 UNSIGNED_PATHS = {"/healthz"}
+# GET /entities?ids=: at most this many ids per call.
+MAX_IDS = 50
+ID_PATTERN = re.compile(r"[a-z0-9_]+")
 
 
 def error_response(status: int, code: str, message: str, permanent: bool) -> JSONResponse:
@@ -92,12 +96,24 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/entities")
     def entities(
-        q: Annotated[str, Query(min_length=1)],
+        q: Annotated[str | None, Query(min_length=1)] = None,
+        ids: Annotated[str | None, Query()] = None,
         as_of: Annotated[Day | None, Query(alias="asOf")] = None,
         limit: Annotated[int, Query(ge=1, le=50)] = 10,
     ):
+        if (q is None) == (ids is None):
+            return error_response(422, "invalid_request", "Pass exactly one of q and ids.", True)
         day = date.fromisoformat(as_of) if as_of else None
-        hits = [EntityHit(**vars(h)) for h in catalog.search(q, day, limit)]
+        if ids is not None:
+            wanted = ids.split(",")
+            if len(wanted) > MAX_IDS or not all(ID_PATTERN.fullmatch(i) for i in wanted):
+                return error_response(
+                    422, "invalid_request", f"ids: 1 to {MAX_IDS} comma-separated ids of [a-z0-9_].", True
+                )
+            found = catalog.lookup(wanted, day)
+        else:
+            found = catalog.search(q, day, limit)
+        hits = [EntityHit(**vars(h)) for h in found]
         return JSONResponse([h.model_dump(mode="json", by_alias=True) for h in hits])
 
     return app

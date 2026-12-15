@@ -121,17 +121,23 @@ ReadResult  { runId, baseRunId: string|null, snapshotSeq: int, rows: [object], t
 
 ### GET /entities
 
-`GET /entities?q=<text>&asOf=<YYYY-MM-DD>&limit=<n>`: `q` required and non-empty, `asOf` optional,
-`limit` default 10, max 50 (else `422 invalid_request`). The body is empty and the signature covers the
-path `/entities` without the query string. Searches the live catalog, values valid on `asOf` (today
-when absent), and answers `200` with a list ordered by score, then name:
+Two forms, exactly one of `q` and `ids` (both, or neither, is `422 invalid_request`). The body is empty
+and the signature covers the path `/entities` without the query string. Both answer `200` with a list of
+hits from the live catalog, with the ticker and name valid on `asOf` (today when absent):
 
 ```
 [ { id, kind: asset|company|sector|driver|filing, ticker: string|null, name: string|null, score: int } ]
 ```
 
-`score` is 3 for an exact ticker match (case-insensitive), 2 for a name prefix, 1 for a name that
-contains the text. Nothing matching gives `[]`.
+- **Search:** `GET /entities?q=<text>&asOf=<YYYY-MM-DD>&limit=<n>`: `q` non-empty, `asOf` optional,
+  `limit` default 10, max 50 (else `422 invalid_request`). Ordered by score, then name. `score` is 3 for
+  an exact ticker match (case-insensitive), 2 for a name prefix, 1 for a name that contains the text.
+  Nothing matching gives `[]`. Search finds tickers and names, never ids.
+- **Lookup by id:** `GET /entities?ids=<id>,<id>,…&asOf=<YYYY-MM-DD>`: 1 to 50 comma-separated ids, each
+  `[a-z0-9_]+` (else `422 invalid_request`); `limit` does not apply. One hit per known id, in the order
+  given, with `score` 0. Aliases are followed: the hit's `id` is the live id, which differs from the id
+  asked for when that one was merged. Unknown ids are left out, so a caller that must tell which id
+  became which asks for one id per call.
 
 ## Ad-hoc SQL
 
@@ -178,9 +184,9 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, columns: [string
 
 `{"code": string, "message": string, "permanent": boolean}`.
 
-| Status | Meaning |
-| --- | --- |
-| 401 | `bad_signature`: headers missing, malformed, outside the window, or not matching |
-| 404 | `unknown_run` on `GET /runs/{runId}` (`permanent: true`) |
-| 422 | a refusal: `invalid_request`, `unknown_read`, `query_refused`, `query_invalid`, `query_timeout` (not permanent), `query_not_in_replay`, `unknown_run` (permanent: the same request will never succeed), `no_run` (`permanent: false`) |
-| 503 | a transient failure: retry later |
+| Status | Meaning                                                                                                                                                                                                                               |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 401    | `bad_signature`: headers missing, malformed, outside the window, or not matching                                                                                                                                                      |
+| 404    | `unknown_run` on `GET /runs/{runId}` (`permanent: true`)                                                                                                                                                                              |
+| 422    | a refusal: `invalid_request`, `unknown_read`, `query_refused`, `query_invalid`, `query_timeout` (not permanent), `query_not_in_replay`, `unknown_run` (permanent: the same request will never succeed), `no_run` (`permanent: false`) |
+| 503    | a transient failure: retry later                                                                                                                                                                                                      |

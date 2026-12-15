@@ -286,3 +286,25 @@ def test_entities_needs_signature(client):
 def test_read_request_fixture():
     req = ReadRequest.model_validate_json((FIXTURES / "read-request.json").read_text())
     assert req.name == "entity.attrs" and req.limit == 200 and META in req.params["ids"]
+
+
+def test_entities_by_ids(app, client):
+    zim = IDS["ZIM"]
+    old = app.state.catalog.add_entity("asset", [])
+    app.state.catalog.add_alias(old, zim)
+    res = signed(client, "GET", "/entities", query=f"?ids={META},{UNKNOWN},{old}&asOf=2023-01-03")
+    assert res.status_code == 200
+    assert res.json() == [
+        {"id": META, "kind": "company", "ticker": "META", "name": "Meta Platforms", "score": 0},
+        {"id": zim, "kind": "asset", "ticker": "ZIM", "name": "ZIM Integrated Shipping Services", "score": 0},
+    ]
+    assert signed(client, "GET", "/entities", query=f"?ids={UNKNOWN}").json() == []
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["?q=meta&ids=e_x", "?ids=", "?ids=a,,b", "?ids=E_UPPER", "?ids=" + ",".join(f"e_{i}" for i in range(51))],
+)
+def test_entities_by_ids_rejects_bad_query(client, query):
+    res = signed(client, "GET", "/entities", query=query)
+    assert res.status_code == 422 and res.json()["code"] == "invalid_request"

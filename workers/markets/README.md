@@ -1,0 +1,53 @@
+# Markets on Workers
+
+The market Worker for open-compute: a team's desk of authored market data (exposures and notes,
+undoable), MCP and OAuth for agents, and the signed client of the analysis service
+(`services/analysis`). There is no web app yet: use it through MCP, with OAuth or a personal
+access token.
+
+## Develop
+
+```
+npm test -w @nrvo/markets-worker
+npm run dev -w @nrvo/markets-worker      # cf dev, http://localhost:5186
+npm run db:generate -w @nrvo/markets-worker
+```
+
+## Settings
+
+Text bindings, read from the build's environment: `MARKETS_PUBLIC_URL` (required in production),
+`DEV_LOGIN` (`1`: email-only sign-in on localhost), `MARKETS_REQUIRE_APPROVAL` (`0`: open sign-up;
+by default new accounts wait for a superadmin, and the first account is one), `SUPERADMIN_EMAILS`,
+`GOOGLE_CLIENT_ID`, `MARKETS_NODE_ENV`.
+
+`ANALYSIS_URL`: where the Worker reaches `services/analysis` (default `http://127.0.0.1:8791`, the
+port `compose.market.yaml` publishes).
+
+Secrets (optional, set at deploy): `GOOGLE_CLIENT_SECRET` (with `GOOGLE_CLIENT_ID`: Google
+sign-in, as Study's) and `ANALYSIS_SECRET` (shared with the service; without it every call fails
+with "The analysis service is not configured", so exposures cannot be written).
+
+## Deploy on open-compute (local daemon)
+
+Build with the settings in the environment, then deploy with `ocd` (as Study's README describes):
+
+```
+URL=http://markets.<account-id>.localhost:8787
+MARKETS_NODE_ENV=development DEV_LOGIN=1 MARKETS_REQUIRE_APPROVAL=0 MARKETS_PUBLIC_URL=$URL \
+  ANALYSIS_URL=http://127.0.0.1:8791 npm run build -w @nrvo/markets-worker
+npm run deploy -w @nrvo/markets-worker -- --secrets-file ~/.config/nrvo-markets/secrets.json
+```
+
+The secrets file holds `ANALYSIS_SECRET` (and `GOOGLE_CLIENT_SECRET` if wanted). Make it once
+without printing it, then start the service with the same secret in `.env.market`
+(`services/analysis/README.md`):
+
+```
+umask 077; mkdir -p ~/.config/nrvo-markets
+[ -f ~/.config/nrvo-markets/secrets.json ] ||
+  printf '{"ANALYSIS_SECRET":"%s"}' "$(openssl rand -hex 32)" > ~/.config/nrvo-markets/secrets.json
+docker compose -f compose.market.yaml --env-file .env.market up -d
+```
+
+Connect an agent to `$URL/mcp` with OAuth, or with a personal access token
+(`Authorization: Bearer <token>`).

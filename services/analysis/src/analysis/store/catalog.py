@@ -225,6 +225,22 @@ class Catalog:
         )
         return [EntityHit(*r) for r in rows]
 
+    def lookup(self, ids: list[str], as_of: date | None) -> list[EntityHit]:
+        """One hit per known id, in the given order, aliases followed (the hit carries the live id); score 0.
+
+        Unknown ids are left out. Ticker and name are the values valid on ``as_of`` (today if None).
+        """
+        day = as_of or datetime.now(UTC).date()
+        hits = []
+        for requested in ids:
+            eid = self.resolve(requested)
+            if eid is None:
+                continue
+            kind = self.cursor().execute("SELECT kind FROM entities WHERE id = ?", [eid]).fetchone()[0]
+            attrs = self.attrs_as_of(eid, day)
+            hits.append(EntityHit(eid, kind, attrs.get("ticker"), attrs.get("name"), 0))
+        return hits
+
     def listed_as_of(self, day: date) -> list[str]:
         """Entities with a ``listed`` date <= day and no ``delisted`` date <= day (dates are attr values)."""
         rows = (

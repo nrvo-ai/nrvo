@@ -1,0 +1,426 @@
+[
+  {
+    "name": "changes.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Recent changes on a desk (newest first, at most `limit`, default 50): what changed (entity exposure or note, its id, create/update/delete and a summary such as \"Exposure ZIM → WMT (input_cost)\"), who made it (actorName; via mcp for agents, with clientName) and whether it was undone (revertedAt). Every write made by one tool call shares a groupId. Undo one change with changes_revert(changeId) or a whole call with changes_revertGroup(groupId).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "deskId"
+      ]
+    }
+  },
+  {
+    "name": "changes.revert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Undo one change on a desk (changeId from changes_list): restores what it changed (a created item is removed, a deleted one comes back, an update is put back). Only the latest change of an item can be undone (conflict otherwise: undo the newer one first). The undo is itself a change, so undoing it redoes the original. Returns the undo's changeId.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "changeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "changeId"
+      ]
+    }
+  },
+  {
+    "name": "changes.revertGroup",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Undo every change one tool call made on a desk, in one step (groupId from changes_list). All or nothing: if an item in the group was changed again later by another call, nothing is undone and it fails with conflict (undo the newer change first; later changes already undone do not count). Changes of the group already undone one by one are skipped. The undo is recorded as a new group (the returned groupId): undoing that group redoes the call. Returns how many changes were undone.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "groupId"
+      ]
+    }
+  },
+  {
+    "name": "desks.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "The desks you can use, one per team you belong to: [{ deskId, name }], where deskId is the team id and name the team name (\"<you> (personal)\" is your own). Every other tool takes the deskId of the desk it works on. A desk holds the team’s authored market data (exposures and notes) and its change log.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "exposures.delete",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Delete an exposure of the desk (id from exposures_upsert or changes_list). Recorded in the change log and undoable (changes_revert restores it).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "deskId",
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "exposures.upsert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Write an exposure: a directed link from one reference entity to another (fromId → toId), with its kind (supplier, customer, input_cost, competitor, holding, route, other), its effect on the \"to\" side (positive, negative, unknown), the strength you judge (0..1), the date its evidence speaks for (citationDate, YYYY-MM-DD) and its citations: SEC filing references { accession (e.g. 0000950170-23-012345), section, quote (copied exactly) } or quote anchors { anchor }. fromId and toId are entity ids of the analysis service (e_ followed by 16 letters and digits), never tickers: an id the service does not know (a ticker included) is refused with bad_request naming the closest entities, and an id the service merged into another is stored as the live id. Without id it creates an exposure; with id (from an earlier answer) it replaces that exposure's fields. Recorded in the desk's change log (changes_list) and undoable (changes_revert). Returns the exposure.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "fromId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "toId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "supplier",
+            "customer",
+            "input_cost",
+            "competitor",
+            "holding",
+            "route",
+            "other"
+          ]
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "positive",
+            "negative",
+            "unknown"
+          ]
+        },
+        "strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "citationDate": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "citations": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "accession": {
+                    "type": "string",
+                    "pattern": "^\\d{10}-\\d{2}-\\d{6}$"
+                  },
+                  "section": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "quote": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  }
+                },
+                "required": [
+                  "accession",
+                  "section",
+                  "quote"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "anchor": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "deskId",
+        "fromId",
+        "toId",
+        "kind",
+        "effect",
+        "strength",
+        "citations"
+      ]
+    }
+  },
+  {
+    "name": "notes.delete",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Delete a note or write-up of the desk (id from notes_upsert or changes_list). Recorded in the change log and undoable (changes_revert restores it).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "deskId",
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "notes.upsert",
+    "kind": "write",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Write a note (kind note: a short observation) or a write-up (kind writeup: a longer analysis) on the desk: a title, a Markdown body and refs to what it is about, each { kind, ref, runId? }: kind exposure, label or note (ref: its id on this desk), entity (ref: an analysis-service entity id), anchor (a documents quote anchor), filing (an SEC accession number) or run (ref: a run id of the analysis service; runId optional, the run a result came from). Without id it creates one; with id it replaces that note's fields. Recorded in the change log and undoable (changes_revert). Returns the note.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The desk: the id of the team that owns it (from desks_list)."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "note",
+            "writeup"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "refs": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "exposure",
+                  "label",
+                  "note",
+                  "entity",
+                  "anchor",
+                  "filing",
+                  "run"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "deskId",
+        "kind",
+        "title",
+        "body",
+        "refs"
+      ]
+    }
+  },
+  {
+    "name": "tokens.create",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Create a personal access token for an agent (Authorization: Bearer <token> on /mcp). The secret is shown once.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "tokens.list",
+    "kind": "read",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Your personal access tokens (for connecting an agent). Secrets are never shown.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "tokens.revoke",
+    "kind": "write",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Revoke one of your personal access tokens (tokenId from tokens_list).",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "tokenId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "tokenId"
+      ]
+    }
+  }
+]
