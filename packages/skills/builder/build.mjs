@@ -36,20 +36,30 @@ function walk(dir, prefix = '') {
  * except what git ignores (node_modules, eval results, local scratch); elsewhere, every file.
  */
 function listFiles(dir) {
+  if (!insideCheckout(dir)) return walk(dir);
   let out;
   try {
     out = execFileSync('git', ['-C', dir, 'ls-files', '-co', '--exclude-standard', '-z', '.'], {
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
-  } catch {
-    return walk(dir);
+  } catch (e) {
+    // Without git's answer the build would copy ignored files and delete ignored output.
+    throw new Error(`git ls-files failed in ${dir}: ${String(e.stderr || e.message).trim()}`);
   }
   return out
     .split('\0')
     .filter((rel) => rel && existsSync(join(dir, rel)))
     .sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))
     .map((rel) => [rel, join(dir, rel)]);
+}
+
+/** Whether dir is inside a git checkout: a .git (folder or file) in it or a parent. */
+function insideCheckout(dir) {
+  for (let d = dir; ; d = dirname(d)) {
+    if (existsSync(join(d, '.git'))) return true;
+    if (dirname(d) === d) return false;
+  }
 }
 
 /** JSON laid out as Biome formats it: objects expanded, short arrays of plain values on one line. */

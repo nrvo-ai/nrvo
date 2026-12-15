@@ -203,3 +203,17 @@ test('in a git checkout, leaves out ignored files and keeps ignored output', () 
   assert.equal(readFileSync(join(root, 'plugins/a/evals/results/run.json'), 'utf8'), '{}\n');
   rmSync(root, { recursive: true });
 });
+
+test('in a git checkout, stops when git fails instead of listing ignored files', () => {
+  const { root, skills } = fixture();
+  execFileSync('git', ['init', '-q', root]);
+  const saved = process.env.GIT_DIR;
+  process.env.GIT_DIR = join(root, 'no-such-git-dir');
+  try {
+    assert.throws(() => buildFiles(skills), /git/);
+  } finally {
+    if (saved === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = saved;
+  }
+  rmSync(root, { recursive: true });
+});
