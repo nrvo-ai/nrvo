@@ -70,11 +70,12 @@ export const qk = {
   messages: (teamId: string) => ['messages', teamId] as const,
   orchestrator: (teamId: string) => ['orchestrator', teamId] as const,
   installations: (teamId: string) => ['installations', teamId] as const,
+  repoProtection: (teamId: string) => ['repoProtection', teamId] as const,
   tokens: ['tokens'] as const,
 };
 
 /**
- * Factory has no socket in the browser (like Study): the board, the hold queue and the
+ * Factory has no socket in the browser (like Study): the board and the
  * orchestrator's status poll every few seconds so agents' moves and new messages show up.
  */
 export const LIVE = { refetchInterval: 5_000, staleTime: 0 } as const;

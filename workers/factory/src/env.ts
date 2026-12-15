@@ -31,6 +31,10 @@ export interface Env {
   GITHUB_APP_CLIENT_SECRET?: string;
   GITHUB_API_URL?: string;
   GITHUB_APP_SLUG?: string;
+  /** Installation account logins Factory accepts (comma list, or `*`); required in production. */
+  FACTORY_GITHUB_ACCOUNTS?: string;
+  /** GitHub logins whose deliveries Factory accepts (comma list, or `*`); required in production. */
+  FACTORY_GITHUB_USERS?: string;
   /** PostHog project key (secret); without it no analytics are sent or loaded. */
   POSTHOG_KEY?: string;
   POSTHOG_HOST?: string;
@@ -44,6 +48,26 @@ const list = (v: string | undefined) =>
     .filter(Boolean);
 
 export const isProd = (env: Env) => env.NODE_ENV === 'production';
+
+/** A list of GitHub logins (lowercase), or '*' for no restriction. */
+export type Allowlist = readonly string[] | '*';
+
+/**
+ * An allowlist setting: '*' when set to `*`, or when unset outside production (development keeps
+ * the open behaviour). In production it must be set, so the lock can't fall off on a redeploy.
+ */
+export function allowlist(name: string, raw: string | undefined, prod: boolean): Allowlist {
+  const v = raw?.trim() ?? '';
+  if (v === '*' || (!v && !prod)) return '*';
+  const items = list(v);
+  if (items.length === 0)
+    throw new Error(`${name} is not set: list the GitHub logins Factory accepts, or * for any.`);
+  return items;
+}
+
+/** Whether `login` is on `list` (case-insensitive; '*' allows any). */
+export const allows = (list: Allowlist, login: string): boolean =>
+  list === '*' || (login !== '' && list.includes(login.toLowerCase()));
 
 /** Factory's settings, read from the Worker env. */
 export function settings(env: Env) {
@@ -72,6 +96,13 @@ export function settings(env: Env) {
       clientSecret: env.GITHUB_APP_CLIENT_SECRET || null,
       apiUrl: (env.GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, ''),
       appSlug: env.GITHUB_APP_SLUG || null,
+    },
+    /** Who Factory accepts GitHub deliveries and installation claims from (github/webhook.ts). */
+    allow: {
+      /** Installation accounts Factory accepts (deliveries and claims). */
+      accounts: allowlist('FACTORY_GITHUB_ACCOUNTS', env.FACTORY_GITHUB_ACCOUNTS, prod),
+      /** Senders whose deliveries Factory accepts, besides its own App and CI results. */
+      users: allowlist('FACTORY_GITHUB_USERS', env.FACTORY_GITHUB_USERS, prod),
     },
   };
 }

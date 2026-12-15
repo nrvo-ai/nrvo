@@ -321,7 +321,7 @@
     "surfaces": [
       "web"
     ],
-    "description": "Dev servers only (DEV_LOGIN=1, never production); superadmin. Creates (or completes) your team \"Factory dev\" with a fake GitHub installation and repo, a card in each lane, two leads and a held message. Safe to repeat. Returns the team id.",
+    "description": "Dev servers only (DEV_LOGIN=1, never production); superadmin. Creates (or completes) your team \"Factory dev\" with a fake GitHub installation and repo, a card in each lane and two leads. Safe to repeat. Returns the team id.",
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -334,7 +334,7 @@
     "surfaces": [
       "internal"
     ],
-    "description": "Internal (dev.seed only): fills the team \"Factory dev\" with its demo repo, cards, leads and held message.",
+    "description": "Internal (dev.seed only): fills the team \"Factory dev\" with its demo repo, cards and leads.",
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1024,43 +1024,12 @@
     }
   },
   {
-    "name": "messages.decide",
-    "kind": "write",
-    "surfaces": [
-      "web"
-    ],
-    "description": "Decide a held message (messageId from messages_list with states [\"held\"]; owners and admins). `approve` lets it through to its agent and, for a held new request, releases its card to the orchestrator; `dismiss` drops it and, for a held new request, closes its card. A message is decided once: deciding it again is a conflict.",
-    "input": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "messageId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "description": "A held message (messageId from messages_list)."
-        },
-        "decision": {
-          "type": "string",
-          "enum": [
-            "approve",
-            "dismiss"
-          ]
-        }
-      },
-      "required": [
-        "messageId",
-        "decision"
-      ]
-    }
-  },
-  {
     "name": "messages.list",
     "kind": "read",
     "surfaces": [
       "web"
     ],
-    "description": "A team’s agent messages, newest first (the hold queue is states [\"held\"]); `states` narrows to those states.",
+    "description": "A team’s agent messages, newest first; `states` narrows to those states.",
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1157,6 +1126,28 @@
       "web"
     ],
     "description": "Web: the team’s active orchestrator (its host and last call), or null when none is registered.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "teamId"
+      ]
+    }
+  },
+  {
+    "name": "repos.protection",
+    "kind": "read",
+    "surfaces": [
+      "web"
+    ],
+    "description": "Web: for each repository of a team’s installations, whether its default branch is protected by a ruleset that requires approval of the most recent push by someone other than its pusher and that the Factory App cannot bypass (protected: false comes with the reason; unknown: true means GitHub could not be asked, and the reason names the step). Leads get GitHub tokens only for protected repositories. Sorted by full name; answers are cached for a minute (unknown ones for 10 seconds).",
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

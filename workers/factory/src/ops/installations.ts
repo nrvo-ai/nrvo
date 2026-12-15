@@ -9,6 +9,7 @@ import { asc, inArray } from 'drizzle-orm';
 import { preparing } from '../agents.ts';
 import type { InstallationSummary, InstallationWithRepos } from '../contract.ts';
 import { settings } from '../env.ts';
+import { repoProtection } from '../github/protection.ts';
 import { upsertRepos } from '../github/repos.ts';
 import { currentObject } from '../objects/current.ts';
 import { accountObject } from '../objects/stubs.ts';
@@ -137,5 +138,44 @@ defineOp({
       id: installationId,
     });
     return { ok: true as const };
+  },
+});
+
+defineOp({
+  name: 'repos.protection',
+  description:
+    'Web: for each repository of a team’s installations, whether its default branch is protected by a ruleset that requires approval of the most recent push by someone other than its pusher and that the Factory App cannot bypass (protected: false comes with the reason; unknown: true means GitHub could not be asked, and the reason names the step). Leads get GitHub tokens only for protected repositories. Sorted by full name; answers are cached for a minute (unknown ones for 10 seconds).',
+  kind: 'read',
+  surfaces: ['web'],
+  home: ({ teamId }) => teamRef(teamId),
+  // GitHub is asked in `prepare` (ops may not wait on the network in `run`).
+  async prepare(actor, { teamId }) {
+    const ctx = preparing(actor);
+    await requireTeamHere(ctx, teamId, 'read');
+    const env = currentObject().env;
+    const installs = await accountObject(env).installationsOf(teamId);
+    if (!installs.length) return [];
+    const rows = await ctx.db
+      .select({ id: repos.id, installationId: repos.installationId, fullName: repos.fullName })
+      .from(repos)
+      .where(
+        inArray(
+          repos.installationId,
+          installs.map((i) => i.id),
+        ),
+      )
+      .orderBy(asc(repos.fullName));
+    return Promise.all(
+      rows.map(async (r) => {
+        const p = await repoProtection(env, r);
+        return p.protected
+          ? { repoId: r.id, protected: true, unknown: false, reason: null }
+          : { repoId: r.id, protected: false, unknown: p.unknown === true, reason: p.reason };
+      }),
+    );
+  },
+  async run(ctx, { teamId }, prepared) {
+    await requireTeamHere(ctx, teamId, 'read');
+    return prepared;
   },
 });

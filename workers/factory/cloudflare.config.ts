@@ -57,6 +57,8 @@ export default defineConfig(({ mode }) => ({
       GOOGLE_CLIENT_ID: text('GOOGLE_CLIENT_ID'),
       GITHUB_APP_ID: text('GITHUB_APP_ID'),
       GITHUB_APP_SLUG: text('GITHUB_APP_SLUG'),
+      FACTORY_GITHUB_ACCOUNTS: text('FACTORY_GITHUB_ACCOUNTS'),
+      FACTORY_GITHUB_USERS: text('FACTORY_GITHUB_USERS'),
       GITHUB_APP_CLIENT_ID: text('GITHUB_APP_CLIENT_ID'),
       GITHUB_API_URL: text('GITHUB_API_URL', 'https://api.github.com'),
       POSTHOG_HOST: text('POSTHOG_HOST', 'https://us.i.posthog.com'),

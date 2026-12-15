@@ -1,10 +1,11 @@
-// GitHub's webhook deliveries: verify the signature, store the delivery in the account object,
-// start its Workflow (GitHubEventFlow, instance id = the delivery id), answer. The Workflow does
-// the rest (a non-op route: nothing here interprets the payload beyond its installation id).
+// GitHub's webhook deliveries: verify the signature, check who sent it, store the delivery in the
+// account object, start its Workflow (GitHubEventFlow, instance id = the delivery id), answer. The
+// Workflow does the rest (a non-op route: beyond the installation, its account and the sender,
+// nothing here interprets the payload).
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Env } from '../env.ts';
-import { settings } from '../env.ts';
+import { allows, settings } from '../env.ts';
 import { accountObject } from '../objects/stubs.ts';
 
 export const GITHUB_WEBHOOK_ROUTE = '/hooks/github';
@@ -45,6 +46,68 @@ async function instanceExists(flow: Workflow, id: string): Promise<boolean> {
   }
 }
 
+type Json = Record<string, unknown>;
+const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+const obj = (v: unknown): Json => (v && typeof v === 'object' ? (v as Json) : {});
+const isInstallationEvent = (event: string) =>
+  event === 'installation' || event === 'installation_repositories';
+
+/**
+ * The installation's account login. Only installation events carry it; every other delivery names
+ * just the installation id, so it comes from the row the installation event stored.
+ */
+async function accountOf(env: Env, event: string, installation: Json): Promise<string> {
+  if (isInstallationEvent(event)) return str(obj(installation.account).login);
+  const id = str(installation.id);
+  if (!id) return '';
+  return (await accountObject(env).accountOfInstallation(id)) ?? '';
+}
+
+/** A CI result keeps only what routing reads: never a commit message or its author. */
+function trimCheckSuite(body: Json): Json {
+  const repo = obj(body.repository);
+  const suite = obj(body.check_suite);
+  const app = obj(suite.app);
+  return {
+    action: body.action,
+    installation: { id: obj(body.installation).id },
+    repository: { id: repo.id, full_name: repo.full_name, html_url: repo.html_url },
+    check_suite: {
+      id: suite.id,
+      head_sha: suite.head_sha,
+      conclusion: suite.conclusion,
+      pull_requests: (Array.isArray(suite.pull_requests) ? suite.pull_requests : []).map((r) => ({
+        number: obj(r).number,
+      })),
+      app: { slug: app.slug, name: app.name },
+    },
+  };
+}
+
+/**
+ * What to store for a delivery, or null to drop it unstored. Its installation account must be on
+ * FACTORY_GITHUB_ACCOUNTS. Installation events (no one's text) then pass whoever sent them, so a
+ * suspend or uninstall is never missed; a CI result (`check_suite`, sent by CI apps) passes trimmed
+ * to the fields routing reads; anything else needs a sender on FACTORY_GITHUB_USERS or Factory's
+ * own App.
+ */
+export async function acceptDelivery(env: Env, event: string, raw: unknown): Promise<Json | null> {
+  const { allow, github } = settings(env);
+  const body = obj(raw);
+  if (allow.accounts !== '*') {
+    const account = await accountOf(env, event, obj(body.installation));
+    if (!allows(allow.accounts, account)) return null;
+  }
+  if (isInstallationEvent(event)) return body;
+  if (event === 'check_suite') return trimCheckSuite(body);
+  if (allow.users === '*') return body;
+  const sender = str(obj(body.sender).login);
+  if (!sender) return null;
+  if (github.appSlug && sender.toLowerCase() === `${github.appSlug}[bot]`.toLowerCase())
+    return body;
+  return allows(allow.users, sender) ? body : null;
+}
+
 export async function handleGitHubWebhook(req: Request, env: Env): Promise<Response> {
   const secret = settings(env).github.webhookSecret;
   if (!secret) return fail(503, 'unavailable');
@@ -63,10 +126,14 @@ export async function handleGitHubWebhook(req: Request, env: Env): Promise<Respo
     return fail(400, 'bad_request');
   }
   const event = req.headers.get('x-github-event') ?? '';
+  // Locked down: a delivery from another account or sender is dropped before anything is stored.
+  const accepted = await acceptDelivery(env, event, body);
+  if (!accepted) return reply(202, { ok: true, ignored: true });
+  const stored = accepted === body ? rawBody : JSON.stringify(accepted);
   const inst = body?.installation?.id;
   const installationId = inst == null ? null : String(inst);
   // The payload stays in the account object: Workflow params are too small for 25 MB.
-  const fresh = await accountObject(env).recordDelivery(deliveryId, event, rawBody, installationId);
+  const fresh = await accountObject(env).recordDelivery(deliveryId, event, stored, installationId);
   const duplicate = () => reply(200, { ok: true, duplicate: true });
   // Seen before: its Workflow exists, unless the first attempt stopped before starting it.
   if (!fresh && (await instanceExists(env.GITHUB_EVENT_FLOW, deliveryId))) return duplicate();
