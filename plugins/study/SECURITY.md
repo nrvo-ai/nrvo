@@ -22,12 +22,12 @@ review (it never reverts one itself: a concurrent run's writes look the same in 
 
 ## Write-capable grants
 
-| Agent           | Write / Bash | Why                                                                                                           |
-| --------------- | ------------ | ------------------------------------------------------------------------------------------------------------- |
-| `source-reader` | Write, Bash  | Notes in the run's notes folder; `rpc.mjs` for headless runs; `curl -sfT` body uploads                        |
-| `synthesizer`   | Write, Bash  | Work-folder drafts; `rpc.mjs`; `curl -sfT` body uploads                                                       |
-| `skill-builder` | Write, Bash  | Draft plugin tree in its work folder; `claude plugin eval`; `rpc.mjs`; appending its page's eval history line |
-| `theme-writer`  | Write, Bash  | Drafts in its own work folder; `rpc.mjs` for headless runs only                                               |
+| Agent           | Write / Bash | Why                                                                                                                                                   |
+| --------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source-reader` | Write, Bash  | Notes in the run's notes folder; `rpc.mjs` for headless runs; `curl -sfT` body uploads                                                                |
+| `synthesizer`   | Write, Bash  | Work-folder drafts; `rpc.mjs`; `curl -sfT` body uploads                                                                                               |
+| `skill-builder` | Write, Bash  | Draft plugin tree in its work folder; `claude plugin eval` and moving its results out of the draft; `rpc.mjs`; appending its page's eval history line |
+| `theme-writer`  | Write, Bash  | Drafts in its own work folder; `rpc.mjs` for headless runs only                                                                                       |
 
 `community-reader` (the `survey` skill's map step) is read-only: its `tools:` are three wiki
 read ops (`wiki_communities`, `wiki_claims`, `wiki_get`), and the `survey` skill's `allowed-tools` are read ops plus `Agent` and `Read`.
