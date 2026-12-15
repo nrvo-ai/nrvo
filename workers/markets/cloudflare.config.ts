@@ -46,6 +46,9 @@ export default defineConfig(({ mode }) => ({
       // Secrets are not declared here: a declared secret is required at every deploy, and
       // open-compute refuses an empty one. Each is optional (src/env.ts) and set only when its
       // feature is wanted: GOOGLE_CLIENT_SECRET, ANALYSIS_SECRET (README.md, Secrets).
+      // Under `cf dev` only, ANALYSIS_SECRET is declared so that `.dev.vars` reaches the Worker
+      // (the plugin passes only declared secrets from it).
+      ...(mode === 'production' ? {} : { ANALYSIS_SECRET: bindings.secret() }),
     },
   },
 }));
