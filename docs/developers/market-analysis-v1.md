@@ -3,7 +3,7 @@
 The contract between the markets Worker (`workers/markets/src/analysis/`) and the analysis service
 (`services/analysis`). The Worker is the only caller; the service never calls the Worker. A change
 updates the service, the Worker's mirror and this document in one commit. This version covers
-signing, `/healthz`, the error shape and `/runs`; later versions add reads and queries.
+signing, `/healthz`, the error shape, `/runs`, `/read` and `/entities`; later versions add queries.
 
 ## Signing
 
@@ -77,6 +77,58 @@ Run { runId, key, scope, baseRunId: string|null, snapshotSeq: int,
 
 `200` with the `Run`; `404 unknown_run` when the id was never issued or has been pruned.
 
+## Reads
+
+### POST /read
+
+Body `ReadRequest`; answers `200 ReadResult`. Fixture: `services/analysis/contract-fixtures/read-request.json`.
+
+```
+ReadRequest { name: string, params: object (default {}), asOf: string|null (YYYY-MM-DD),
+              mask: string|null ([a-z0-9_]+, the replay window id), runId: string|null,
+              limit: int (default 200, 1..2000) }
+ReadResult  { runId, baseRunId: string|null, snapshotSeq: int, rows: [object], truncated: boolean }
+```
+
+- **Which run:** with `runId`, that run, which must be `done` (else `422 unknown_run`, also when its
+  files have been pruned). Without it, the `done` run of any scope that finished last. With no `done`
+  run at all: `422 no_run`, `permanent: false` (retry after a run finishes). `runId`, `baseRunId` and
+  `snapshotSeq` in the result name the run that produced the rows.
+- **`asOf`:** a day. Rows of computed tables are those usable on that day (`causal`: `data_through <=
+  asOf`; `windowed`: the latest snapshot at or before `asOf` already known by then); an `asOf` before any
+  data gives no rows, not an error. Attributes are those valid on that day; without `asOf` reads are
+  unfiltered, and attributes are those valid today. Entity attributes come from the catalog frozen
+  when the run executed, never the live one.
+- **Reads (project 1):**
+  - `run.orphans`: rows `{source, id, entityId}`, the run's orphans.
+  - `entity.attrs`: `params.ids` (`[string]`, required); rows `{entityId, attr, value}`, the attributes
+    valid on `asOf` (`ticker`, `name`, `sic`, `exchange`, `listed`, `delisted`, `delist_reason`).
+    Unknown ids give no rows.
+- **Caps:** at most `limit` rows and 256 KiB of compact JSON; rows are cut from the end and
+  `truncated` is `true`. A `limit` above 2000 or below 1 is `422 invalid_request`. Rows are JSON-safe
+  (dates are `YYYY-MM-DD` strings).
+- **`mask`** (replay windows): every value in a read's entity columns (`entityId` above) is replaced by
+  `"x_" + hex(hmac_sha256(MASK_KEY, windowId + "|" + entityId))[:12]`, the same entity giving the same
+  value in one window and a different one in another; the attributes `ticker` and `name` are dropped.
+  Request `params` still carry **real** ids (they are matched before masking), so a replaying caller
+  sends real ids and receives masked ones. `/query` is never available with `mask`.
+- **Errors:** `422 unknown_read` (permanent; the message lists the known names), `422 unknown_run`,
+  `422 no_run` (not permanent), `422 invalid_request` (bad body, or `params` that do not fit the read).
+
+### GET /entities
+
+`GET /entities?q=<text>&asOf=<YYYY-MM-DD>&limit=<n>`: `q` required and non-empty, `asOf` optional,
+`limit` default 10, max 50 (else `422 invalid_request`). The body is empty and the signature covers the
+path `/entities` without the query string. Searches the live catalog, values valid on `asOf` (today
+when absent), and answers `200` with a list ordered by score, then name:
+
+```
+[ { id, kind: asset|company|sector|driver|filing, ticker: string|null, name: string|null, score: int } ]
+```
+
+`score` is 3 for an exact ticker match (case-insensitive), 2 for a name prefix, 1 for a name that
+contains the text. Nothing matching gives `[]`.
+
 ## Errors
 
 `{"code": string, "message": string, "permanent": boolean}`.
@@ -84,6 +136,6 @@ Run { runId, key, scope, baseRunId: string|null, snapshotSeq: int,
 | Status | Meaning |
 | --- | --- |
 | 401 | `bad_signature`: headers missing, malformed, outside the window, or not matching |
-| 404 | `unknown_run` (`permanent: true`) |
-| 422 | a permanent refusal: the same request will never succeed (`invalid_request`: the body does not match the contract) |
+| 404 | `unknown_run` on `GET /runs/{runId}` (`permanent: true`) |
+| 422 | a refusal: `invalid_request`, `unknown_read`, `unknown_run` (permanent: the same request will never succeed), `no_run` (`permanent: false`) |
 | 503 | a transient failure: retry later |

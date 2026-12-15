@@ -93,6 +93,15 @@ class RunManager:
         row = self._catalog.cursor().execute(f"SELECT {_COLUMNS} FROM runs WHERE run_id = ?", [run_id]).fetchone()
         return _row_to_run(row) if row else None
 
+    def latest_done(self) -> Run | None:
+        """The done run (any scope) that finished last."""
+        row = (
+            self._catalog.cursor()
+            .execute(f"SELECT {_COLUMNS} FROM runs WHERE status = 'done' ORDER BY finished_at DESC, n DESC LIMIT 1")
+            .fetchone()
+        )
+        return _row_to_run(row) if row else None
+
     def wait_idle(self, timeout: float) -> bool:
         """Block until every started run has finished; False on timeout."""
         with self._idle:

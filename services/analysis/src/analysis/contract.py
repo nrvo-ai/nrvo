@@ -1,4 +1,7 @@
-"""The wire contract of ``/runs`` (camelCase JSON); see ``docs/developers/market-analysis-v1.md``."""
+"""The wire contract of ``/runs``, ``/read`` and ``/entities`` (camelCase JSON).
+
+See ``docs/developers/market-analysis-v1.md``.
+"""
 
 from datetime import date
 from typing import Annotated, Literal
@@ -84,3 +87,28 @@ class Run(Wire):
     finished_at: str | None
     error: str | None
     orphans: list[Orphan]
+
+
+class ReadRequest(Wire):
+    name: str = Field(min_length=1)
+    params: dict = Field(default_factory=dict)
+    as_of: Day | None = None
+    mask: Id | None = None
+    run_id: Id | None = None
+    limit: int = Field(default=200, ge=1, le=2000)
+
+
+class ReadResult(Wire):
+    run_id: Id
+    base_run_id: Id | None
+    snapshot_seq: int
+    rows: list[dict]
+    truncated: bool
+
+
+class EntityHit(Wire):
+    id: Id
+    kind: str
+    ticker: str | None
+    name: str | None
+    score: int

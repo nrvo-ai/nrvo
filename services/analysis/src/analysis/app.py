@@ -1,13 +1,16 @@
 """The FastAPI app: every route but /healthz sits behind the request signature."""
 
 from contextlib import asynccontextmanager
+from datetime import date
+from typing import Annotated
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .config import Settings
-from .contract import Run, RunRequest
+from .contract import Day, EntityHit, ReadRequest, Run, RunRequest
+from .reads import ReadError, execute_read
 from .runs import RunManager
 from .sign import verify_request
 from .store.catalog import Catalog
@@ -69,6 +72,24 @@ def create_app(settings: Settings) -> FastAPI:
         if run is None:
             return error_response(404, "unknown_run", "No run with that id.", True)
         return wire(run)
+
+    @app.post("/read")
+    def read(req: ReadRequest):
+        try:
+            result = execute_read(settings, runs, req)
+        except ReadError as e:
+            return error_response(422, e.code, str(e), e.permanent)
+        return JSONResponse(result.model_dump(mode="json", by_alias=True))
+
+    @app.get("/entities")
+    def entities(
+        q: Annotated[str, Query(min_length=1)],
+        as_of: Annotated[Day | None, Query(alias="asOf")] = None,
+        limit: Annotated[int, Query(ge=1, le=50)] = 10,
+    ):
+        day = date.fromisoformat(as_of) if as_of else None
+        hits = [EntityHit(**vars(h)) for h in catalog.search(q, day, limit)]
+        return JSONResponse([h.model_dump(mode="json", by_alias=True) for h in hits])
 
     return app
 

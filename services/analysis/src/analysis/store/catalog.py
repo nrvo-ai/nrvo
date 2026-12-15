@@ -60,13 +60,23 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 """
 
-# Value of each attr valid on :day ($1): the latest valid_from, then the latest known_at.
-_VALID = """
+
+def valid_attrs_sql(schema: str | None = None) -> str:
+    """SQL for the value of each attr valid on the day ``$1``: the latest valid_from, then the latest known_at.
+
+    ``schema`` prefixes ``entity_attrs`` (``cat`` reads a run's frozen copy), so the live catalog and a
+    frozen one answer the same way.
+    """
+    table = f"{schema}.entity_attrs" if schema else "entity_attrs"
+    return f"""
     SELECT entity_id, attr, arg_max(value, (valid_from, known_at)) AS value
-    FROM entity_attrs
+    FROM {table}
     WHERE valid_from <= $1 AND (valid_to IS NULL OR $1 < valid_to)
     GROUP BY entity_id, attr
 """
+
+
+_VALID = valid_attrs_sql()
 
 
 @dataclass(frozen=True)
