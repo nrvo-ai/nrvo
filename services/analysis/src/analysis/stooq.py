@@ -14,6 +14,7 @@ spin-off) shifts all earlier days by about its share of the price.
 """
 
 import argparse
+import bisect
 import hashlib
 import io
 import math
@@ -51,6 +52,11 @@ _MAX_MEDIAN, _MAX_P95, _MAX_WORST, _MAX_MISSING = 0.01, 0.05, 0.20, 0.01
 # A plain symbol or a share class. W, U and R after the dot are warrants, units and rights.
 _SYMBOL = re.compile(r"([A-Z]+)(?:\.([A-Z]))?")
 _NOT_CLASSES = "WUR"
+
+# What the report explains of a symbol that looks wrong.
+_STEP = 0.002  # a smaller change of the ratio at an event is not shown
+_AROUND = 5  # days on each side that give the ratio before and after an event
+_SHOWN = 6  # events, the largest first
 
 _NOTE = (
     "Small steady differences are expected: every close before a dividend is adjusted for it, so a special dividend "
@@ -194,6 +200,59 @@ class Comparison:
         return found
 
 
+@dataclass(frozen=True)
+class Step:
+    """A dividend or split of ours at which the ratio of the two series changes. The cuts are what each side takes out
+    of the earlier prices there, as a share of them (of a split: beyond the split itself, so ours is 0)."""
+
+    day: date
+    what: str
+    ours: float
+    theirs: float
+
+
+def steps(ours: dict[date, float], theirs: dict[date, float], raw: dict[date, float], events: list) -> list[Step]:
+    """The steps, the largest first. An event where the ratio is not steady on both sides gives none: in old prices
+    of a fraction of a cent the rounding moves it every day."""
+    common = sorted(ours.keys() & theirs.keys())
+    ratio = [theirs[d] / ours[d] for d in common]
+    found = []
+    for day, kind, value in events:
+        at = bisect.bisect_left(common, day)
+        before, after = ratio[max(0, at - _AROUND) : at], ratio[at : at + _AROUND]
+        if len(before) < _AROUND or len(after) < _AROUND:
+            continue
+        change = statistics.median(before) / statistics.median(after)
+        noise = max(max(x) / min(x) - 1 for x in (before, after))
+        if abs(change - 1) <= max(_STEP, 2 * noise):
+            continue
+        cut = value / raw[common[at - 1]] if kind == "dividend" else 0.0
+        found.append(Step(day, f"{kind} {value:g}", cut, 1 - (1 - cut) * change))
+    return sorted(found, key=lambda s: (-abs(s.theirs - s.ours), s.day))
+
+
+def explain(ours: dict[date, float], theirs: dict[date, float], own: "_Own") -> list[str]:
+    """What the differences of a symbol go with. It excuses nothing: the symbol stays in the list."""
+    lines = []
+    first, last = max(min(ours), min(theirs)), min(max(ours), max(theirs))
+    for what, days in (
+        ("days only ours", [d for d in ours if d not in theirs and first <= d <= last]),
+        (
+            "days off by more than 0.5%",
+            [d for d in ours if d in theirs and abs(theirs[d] / ours[d] - 1) > CLOSE_ENOUGH],
+        ),
+    ):
+        if untraded := sum(d in own.untraded for d in days):
+            lines.append(
+                f"{untraded} of {len(days)} {what} have volume 0 here: our source reports no trading and repeats a price"
+            )
+    found = steps(ours, theirs, own.raw, own.events)
+    if found:
+        lines.append(f"the ratio steps at {len(found)} of our {len(own.events)} dividends and splits. Taken out there:")
+        lines += [f"  {s.day} {s.what}: ours {s.ours:.2%}, Stooq {s.theirs:.2%}" for s in found[:_SHOWN]]
+    return lines
+
+
 def compare(ours: dict[date, float], theirs: dict[date, float]) -> Comparison | None:
     """None when the two have no day in common. Closes are above zero."""
     common = ours.keys() & theirs.keys()
@@ -297,6 +356,7 @@ def _check(
 
     done: list[Comparison] = []
     wrong: list[str] = []
+    why: dict[str, list[str]] = {}  # by line of ``wrong``
     unknown, unmapped, absent, empty = [], [], [], []
     for symbol in chosen:
         name = stooq_member(symbol)
@@ -324,6 +384,7 @@ def _check(
             done.append(c)
             if problems := c.problems():
                 wrong.append(f"{symbol}: {', '.join(problems)}")
+                why[wrong[-1]] = explain(ours, theirs, _own(con, assets[symbol], as_of))
             print(
                 f"{symbol:<8} {c.days:>6} {c.median:>8.3%} {c.p95:>8.3%} {c.within / c.days:>8.1%}  {c.worst_day} "
                 f"{c.ours:>12.4f} {c.theirs:>12.4f} {c.worst:>8.2%} {c.only_ours:>9} {c.only_theirs:>10}",
@@ -345,6 +406,8 @@ def _check(
     print(f"\nLook wrong: {len(wrong)}")
     for line in wrong:
         print(f"  {line}")
+        for reason in why.get(line, []):
+            print(f"      {reason}")
     print("\n" + textwrap.fill(_NOTE, 110))
 
 
@@ -394,22 +457,43 @@ def _assets(con: duckdb.DuckDBPyConnection, as_of: date) -> dict[str, str]:
     return dict(rows)
 
 
+# What a read of the day sees: the latest version known by then of each bar and action, without the voided actions and
+# without anything later.
+_BARS = """(
+    SELECT * FROM (
+        SELECT entity_id, date, open, high, low, close, volume, date AS known_on, src_seq FROM bars
+        UNION ALL
+        SELECT entity_id, date, open, high, low, close, volume, known_on, src_seq FROM bar_revisions
+    ) WHERE entity_id = $id AND date <= $day AND known_on <= $day
+    QUALIFY row_number() OVER (PARTITION BY date ORDER BY known_on DESC, src_seq DESC) = 1
+)"""
+_ACTIONS = """(
+    SELECT * FROM (
+        SELECT * FROM corporate_actions WHERE entity_id = $id AND ex_date <= $day AND known_on <= $day
+        QUALIFY row_number() OVER (PARTITION BY ex_date, kind ORDER BY known_on DESC, src_seq DESC) = 1
+    ) WHERE NOT voided
+)"""
+
+
 def _our_closes(con: duckdb.DuckDBPyConnection, entity_id: str, as_of: date) -> dict[date, float]:
-    """Fully adjusted as of the day, from what a read of that day sees: the latest version known by then of each bar
-    and action, without the voided actions and without anything later."""
-    bars = """(
-        SELECT * FROM (
-            SELECT entity_id, date, open, high, low, close, volume, date AS known_on, src_seq FROM bars
-            UNION ALL
-            SELECT entity_id, date, open, high, low, close, volume, known_on, src_seq FROM bar_revisions
-        ) WHERE entity_id = $id AND date <= $day AND known_on <= $day
-        QUALIFY row_number() OVER (PARTITION BY date ORDER BY known_on DESC, src_seq DESC) = 1
-    )"""
-    actions = """(
-        SELECT * FROM (
-            SELECT * FROM corporate_actions WHERE entity_id = $id AND ex_date <= $day AND known_on <= $day
-            QUALIFY row_number() OVER (PARTITION BY ex_date, kind ORDER BY known_on DESC, src_seq DESC) = 1
-        ) WHERE NOT voided
-    )"""
-    sql = f"SELECT date, close FROM ({daily_sql(bars, actions, 'full', as_of)})"
+    """Fully adjusted as of the day."""
+    sql = f"SELECT date, close FROM ({daily_sql(_BARS, _ACTIONS, 'full', as_of)})"
     return dict(con.execute(sql, {"id": entity_id, "day": as_of}).fetchall())
+
+
+@dataclass(frozen=True)
+class _Own:
+    """Our side as traded: closes, the days without volume, and the dividends and splits by day."""
+
+    raw: dict[date, float]
+    untraded: set[date]
+    events: list[tuple[date, str, float]]
+
+
+def _own(con: duckdb.DuckDBPyConnection, entity_id: str, as_of: date) -> _Own:
+    params = {"id": entity_id, "day": as_of}
+    rows = con.execute(f"SELECT date, close, volume FROM {_BARS}", params).fetchall()
+    events = con.execute(
+        f"SELECT ex_date, kind, coalesce(ratio, amount) FROM {_ACTIONS} ORDER BY ex_date, kind", params
+    ).fetchall()
+    return _Own({d: c for d, c, _ in rows}, {d for d, _, v in rows if v == 0}, events)

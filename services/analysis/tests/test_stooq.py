@@ -180,6 +180,28 @@ def test_only_what_was_known_by_the_last_day_counts(w, check):
     assert row(out, "AAA")[:4] == [str(len(DAYS)), "0.000%", "0.000%", "100.0%"]
 
 
+def test_what_the_differences_go_with(check):
+    """A dividend Stooq lacks, one it counts twice and days without a trade are named, and the symbols stay listed."""
+    days = [str(date(2026, 9, 7) + timedelta(days=i)) for i in range(99) if (i % 7) < 5]
+    steady = [(d, 100.0, 1000) for d in days]
+    untraded = [(d, 100.0, 0 if i % 3 == 0 else 1000) for i, (d, _, _) in enumerate(steady)]
+    ex = days[40]
+    out = check(
+        {"LACKS": (steady, [], [(ex, 10.0)]), "TWICE": (steady, [], [(ex, 10.0)]), "THIN": (untraded,)},
+        {
+            "lacks.us.txt": member("LACKS.US", [(d, 100.0) for d in days]),
+            "twice.us.txt": member("TWICE.US", [(d, 80.0 if d < ex else 100.0) for d in days]),
+            "thin.us.txt": member("THIN.US", [(d, c) for d, c, v in untraded if v]),
+        },
+    )
+    report = out[out.index("Look wrong: 3") :]
+    assert "the ratio steps at 1 of our 1 dividends and splits" in report
+    assert f"{ex} dividend 10: ours 10.00%, Stooq 0.00%" in report
+    assert f"{ex} dividend 10: ours 10.00%, Stooq 20.00%" in report
+    missing = sum(v == 0 for _, _, v in untraded[1:])
+    assert f"{missing} of {missing} days only ours have volume 0 here" in report
+
+
 def test_report(check):
     same = [(d, 100.0) for d in DAYS]
     bars = {s: (FLAT,) for s in ("BRK.B", "EMPTY", "GONE", "ODD", "OLD", "SPLIT", "STEADY")}
