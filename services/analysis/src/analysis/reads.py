@@ -5,7 +5,7 @@ Each read opens a fresh in-memory DuckDB connection with the run's two sealed fi
 connection. The live catalog is never attached here (DuckDB cannot attach a file twice in-process).
 
 ``mask`` (a replay window id) replaces every value of a read's ``entity_columns`` by ``mask_id`` and drops
-the ``ticker`` and ``name`` attributes, so a replaying agent cannot recognise what it reads. Request
+every attribute but those in ``MASKED_ATTRS``, so a replaying agent cannot recognise what it reads. Request
 ``params`` still carry real ids: they are matched before masking.
 """
 
@@ -13,6 +13,8 @@ import contextlib
 import hashlib
 import hmac
 import json
+import logging
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -28,17 +30,22 @@ from .runs import RunManager
 from .store.catalog import valid_attrs_sql
 from .store.tables import REGISTRY, as_of_clause, cat_file, run_file
 
+log = logging.getLogger("analysis.reads")
 MAX_BYTES = 256 * 1024
-MASKED_ATTRS = ("ticker", "name")
+# The only attributes a masked read returns; everything else can identify the entity, and a new one is
+# hidden until it is added here.
+MASKED_ATTRS = frozenset({"sic"})
+_REAL_ID = re.compile(r"e_[a-z2-7]{16}")
 
 
 class ReadError(Exception):
-    """A refused read; becomes ``{code, message, permanent}`` with status 422."""
+    """A refused read; becomes ``{code, message, permanent}`` with ``status`` (422 unless set)."""
 
-    def __init__(self, code: str, message: str, permanent: bool = True):
+    def __init__(self, code: str, message: str, permanent: bool = True, status: int = 422):
         super().__init__(message)
         self.code = code
         self.permanent = permanent
+        self.status = status
 
 
 @dataclass
@@ -102,7 +109,7 @@ def mask_id(mask_key: str, window_id: str, entity_id: str) -> str:
 # -- the reads of project 1 --------------------------------------------------------------------
 
 
-@named_read("run.orphans", (), ("entityId",))
+@named_read("run.orphans", (), ("id", "entityId"))
 def run_orphans(ctx: ReadCtx, params: dict) -> list[dict]:
     """Entity ids in the run's snapshot that the catalog could not resolve."""
     return [o.model_dump(by_alias=True) for o in ctx.run.orphans]
@@ -124,7 +131,7 @@ def entity_attrs(ctx: ReadCtx, params: dict) -> list[dict]:
         [day, ids],
     ).fetchall()
     if ctx.mask:
-        rows = [r for r in rows if r[1] not in MASKED_ATTRS]
+        rows = [r for r in rows if r[1] in MASKED_ATTRS]
     return [{"entityId": e, "attr": a, "value": v} for e, a, v in rows]
 
 
@@ -180,7 +187,8 @@ def _attach(con: duckdb.DuckDBPyConnection, alias: str, path) -> None:
     try:
         con.execute(f"ATTACH '{quoted}' AS {alias} (READ_ONLY)")
     except duckdb.IOException:
-        raise ReadError("unknown_run", "The files of that run are gone.") from None
+        log.exception("attaching %s of a run failed", alias)
+        raise ReadError("read_failed", "The run could not be read.", permanent=False, status=503) from None
 
 
 def execute_read(settings: Settings, runs: RunManager, req: ReadRequest) -> ReadResult:
@@ -208,6 +216,9 @@ def execute_read(settings: Settings, runs: RunManager, req: ReadRequest) -> Read
             for r in rows
         ]
     kept, truncated = _cap([_json_safe(r) for r in rows], req.limit)
+    if req.mask and _REAL_ID.search(json.dumps(kept)):
+        log.error("read %s: a real entity id reached a masked result; refused", req.name)
+        raise ReadError("mask_leak", "A masked read would have returned a real entity id.", status=500)
     return ReadResult(
         run_id=run.run_id, base_run_id=run.base_run_id, snapshot_seq=run.snapshot_seq, rows=kept, truncated=truncated
     )

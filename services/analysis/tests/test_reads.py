@@ -111,20 +111,36 @@ def test_attrs_params_are_validated(app, client):
 def test_mask_hides_ids_and_names(app, client):
     start(app)
     ids = list(IDS.values())
-    plain = read(client, name="entity.attrs", params={"ids": ids}, asOf="2022-01-03").json()["rows"]
     w1 = read(client, name="entity.attrs", params={"ids": ids}, asOf="2022-01-03", mask="w1").json()["rows"]
     w1_again = read(client, name="entity.attrs", params={"ids": ids}, asOf="2022-01-03", mask="w1").json()["rows"]
     w2 = read(client, name="entity.attrs", params={"ids": ids}, asOf="2022-01-03", mask="w2").json()["rows"]
     text = json.dumps(w1)
     assert all(real not in text for real in ids)
-    assert {r["attr"] for r in plain} >= {"ticker", "name"}
-    assert not {r["attr"] for r in w1} & {"ticker", "name"}
-    assert w1 == w1_again and w1 != w2
-    assert all(r["entityId"].startswith("x_") and len(r["entityId"]) == 14 for r in w1)
-    assert w1[0]["entityId"] == mask_id("mask-key", "w1", plain[0]["entityId"])
+    late = read(client, name="entity.attrs", params={"ids": ids}, asOf="2023-06-01").json()["rows"]
+    assert {r["attr"] for r in late} >= {"ticker", "name", "listed", "delisted", "delist_reason"}
+    late_masked = read(client, name="entity.attrs", params={"ids": ids}, asOf="2023-06-01", mask="w1").json()["rows"]
+    assert {r["attr"] for r in late_masked} <= {"sic"}
+    text += json.dumps(late_masked)
+    assert {r["attr"] for r in w1} <= {"sic"}
+    for text_in_fixtures in (
+        "FB",
+        "META",
+        "BBBY",
+        "Meta Platforms",
+        "Facebook",
+        "Bed Bath",
+        "performance",
+        "2023-05-03",
+    ):
+        assert text_in_fixtures not in text
+    assert w1 == w1_again == w2 == []  # no `sic` in the fixtures: nothing but the allowlist survives
     orphans = read(client, name="run.orphans", mask="w1").json()["rows"]
     assert orphans[0]["entityId"] == mask_id("mask-key", "w1", UNKNOWN)
-    assert UNKNOWN not in json.dumps(orphans)
+    assert orphans[0]["id"] == mask_id("mask-key", "w1", "x_meta_unknown")
+    again = read(client, name="run.orphans", mask="w1").json()["rows"]
+    other = read(client, name="run.orphans", mask="w2").json()["rows"]
+    assert again == orphans and other != orphans
+    assert UNKNOWN not in json.dumps(orphans) and "x_meta_unknown" not in json.dumps(orphans)
 
 
 def test_mask_id_shape():
@@ -176,6 +192,41 @@ def test_rows_are_json_safe(app, client):
             return [{"d": date(2024, 1, 2)}]
 
         assert read(client, name="test.dates").json()["rows"] == [{"d": "2024-01-02"}]
+
+
+def test_mask_leak_guard_fails_closed(app, client):
+    start(app)
+    with read_registry_scope():
+
+        @named_read("test.leak", (), ())
+        def leak(ctx, params):
+            return [{"hidden": META}]
+
+        assert read(client, name="test.leak").json()["rows"] == [{"hidden": META}]
+        res = read(client, name="test.leak", mask="w1")
+        assert res.status_code == 500
+        assert (res.json()["code"], res.json()["permanent"]) == ("mask_leak", True)
+        assert META not in res.text
+
+
+def test_missing_files_are_unknown_run_other_io_errors_are_transient(app, client):
+    run = start(app)
+    runs_dir = Path(app.state.settings.data_dir) / "runs"
+    (runs_dir / f"{run.run_id}.cat.duckdb").unlink()
+    assert read(client, name="run.orphans").json()["code"] == "unknown_run"
+    other = start(app, "k2")
+    cat = runs_dir / f"{other.run_id}.cat.duckdb"
+    cat.chmod(0o644)
+    cat.write_bytes(b"not a duckdb file" * 100)
+    res = read(client, name="run.orphans")
+    assert res.status_code == 503
+    assert (res.json()["code"], res.json()["permanent"]) == ("read_failed", False)
+
+
+def test_as_of_before_any_data_is_empty(app, client):
+    start(app)
+    res = read(client, name="entity.attrs", params={"ids": [META]}, asOf="1900-01-01")
+    assert res.status_code == 200 and res.json()["rows"] == []
 
 
 def test_unknown_read_422(app, client):

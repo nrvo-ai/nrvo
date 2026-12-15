@@ -109,11 +109,15 @@ ReadResult  { runId, baseRunId: string|null, snapshotSeq: int, rows: [object], t
   (dates are `YYYY-MM-DD` strings).
 - **`mask`** (replay windows): every value in a read's entity columns (`entityId` above) is replaced by
   `"x_" + hex(hmac_sha256(MASK_KEY, windowId + "|" + entityId))[:12]`, the same entity giving the same
-  value in one window and a different one in another; the attributes `ticker` and `name` are dropped.
+  value in one window and a different one in another; `entity.attrs` returns only an allowlist of attributes (today `sic`); `ticker`, `name`, `exchange`,
+  `listed`, `delisted` and `delist_reason` are dropped, and a new attribute is hidden until it is added.
+  `run.orphans` masks the orphan `id` as well as `entityId`. As a last guard, a masked result containing
+  anything shaped like a real entity id is refused with `500 mask_leak` (`permanent: true`).
   Request `params` still carry **real** ids (they are matched before masking), so a replaying caller
   sends real ids and receives masked ones. `/query` is never available with `mask`.
 - **Errors:** `422 unknown_read` (permanent; the message lists the known names), `422 unknown_run`,
-  `422 no_run` (not permanent), `422 invalid_request` (bad body, or `params` that do not fit the read).
+  `422 no_run` (not permanent), `422 invalid_request` (bad body, or `params` that do not fit the read),
+  `503 read_failed` (`permanent: false`; the run's files exist but could not be opened).
 
 ### GET /entities
 

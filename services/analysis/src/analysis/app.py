@@ -78,7 +78,7 @@ def create_app(settings: Settings) -> FastAPI:
         try:
             result = execute_read(settings, runs, req)
         except ReadError as e:
-            return error_response(422, e.code, str(e), e.permanent)
+            return error_response(e.status, e.code, str(e), e.permanent)
         return JSONResponse(result.model_dump(mode="json", by_alias=True))
 
     @app.get("/entities")
