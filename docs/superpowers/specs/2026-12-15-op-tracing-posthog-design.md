@@ -139,6 +139,7 @@ Object ids: the scoped object's id is a team or space id, not user content; it g
 ### Testing
 
 Workers-pool tests (no network): a fake exporter collects spans.
+
 - One RPC op on a scoped object → one trace id across the router and the object, with the expected
   parent chain, names and attributes; no input values appear anywhere in the exported JSON
   (assert by serialising spans and searching for the input strings).
