@@ -660,7 +660,7 @@ defineOp({
   async run(ctx, { showId, teamId, countsOnly, only, pageIds, updatedSince }): Promise<WikiLint> {
     const layer = await requireLayer(ctx, { showId, teamId }, 'read');
     if (only) {
-      const known = lintListKeys();
+      const known = lintListKeys(knowledgeExtensions());
       const unknown = only.filter((k) => !known.includes(k));
       if (unknown.length)
         throw badRequest(
