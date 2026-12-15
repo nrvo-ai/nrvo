@@ -8,3 +8,5 @@ import './jobs.ts';
 // The documents module: Study configures it as its host, then its ops register.
 import '../documents.ts';
 import '@nrvo/documents/workers';
+// The knowledge module (the wiki): Study configures it as its host and registers its ops.
+import '../knowledge.ts';

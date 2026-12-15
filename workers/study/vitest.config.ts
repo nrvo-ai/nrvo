@@ -24,6 +24,7 @@ export default defineWorkersConfig({
           durableObjects: {
             ACCOUNT: { className: 'AccountObject', useSQLite: true },
             SPACE: { className: 'SpaceObject', useSQLite: true },
+            TEAM: { className: 'TeamObject', useSQLite: true },
           },
           workflows: {
             DOC_FETCH_FLOW: { name: 'study-doc-fetch', className: 'DocFetchFlow' },

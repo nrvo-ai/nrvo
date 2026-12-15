@@ -13,6 +13,7 @@ export { DocFetchFlow } from './flows/docFetch.ts';
 export { FeedPollFlow } from './flows/feedPoll.ts';
 export { AccountObject } from './objects/account.ts';
 export { SpaceObject } from './objects/space.ts';
+export { TeamObject } from './objects/team.ts';
 export { routerEnv } from './router.ts';
 
 /**

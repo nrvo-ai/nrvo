@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
-/** The ops this Worker runs: Postgres Study's own and the documents module's. */
+/** The ops this Worker runs: Postgres Study's own and the documents and knowledge modules'. */
 export const PORTED_OPS = [
   'me.get',
   'teams.list',
@@ -39,6 +39,7 @@ export const PORTED_OPS = [
   'sources.list',
   'sources.poll',
   'sources.save',
+  'wiki.list',
 ];
 
 const here = dirname(fileURLToPath(import.meta.url));

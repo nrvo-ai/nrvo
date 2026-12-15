@@ -1192,5 +1192,99 @@
         "spaceId"
       ]
     }
+  },
+  {
+    "name": "wiki.list",
+    "kind": "read",
+    "surfaces": [
+      "web",
+      "mcp"
+    ],
+    "description": "Wiki pages of a space (spaceId = the space id from spaces_list) — or, with teamId instead (from teams_list), of the team's shared wiki — sorted by kind then title, as { pages, total, nextOffset }. Paged: limit (default 50, max 200) and offset; while nextOffset is not null, call again with offset = nextOffset. Metadata only by default. Filter with kind (hub, concept, practice, pattern, risk, decision, source, question, theme, skill, agent). include \"summary\" adds each page's first paragraph (headings and **Label:** metadata lines such as **Hub:** skipped, max 400 chars); include \"body\" adds every full bodyMd (a page of results stops early once bodies pass about 40000 characters — continue from nextOffset); narrow it with kind and a smaller limit. linksTo (a pageId of this space) keeps the pages whose [[links]] point to that page — its full backlinks, e.g. with kind \"skill\" the skills citing a claim page. citesSession (a recording id, rec_… from recordings_list) keeps the pages citing that recording and adds `citations`: [{ startSec, endSec?, label }] in body order and `citationTotal`; countOnly: true gives `citationCount` instead. citesDocument (a documentId from documents_list) keeps the pages citing that document (@doc citations, any page kind) and adds to each `docCitationCount` (its citations of the document) and `docClaims` (the anchors, claim-N, of its ## Claims items citing it — empty on pages without claims) — e.g. before withdrawing or re-reading a document, or to find the claims to re-source after wiki_lint reports one withdrawn. find (text, case-insensitive) keeps the pages with a body line containing it — raw Markdown or as read — and adds `lines`: [{ line, markdown }] (first 10 per page, 1-based line numbers): the exact raw text for a wiki_patch `find`, e.g. the end of a ## Claims line to add a citation to, without reading whole pages. hub (a topic hub's title, alias or pageId) keeps the pages whose **Hub:** line names it — a topic's practice, pattern, risk, decision and source pages; updatedSince (an ISO date or date-time, e.g. 2026-12-01) keeps the pages changed at or after it (each page's updatedAt), e.g. what changed since your last run. sourcesChanged: true keeps the pages citing a document withdrawn or changed, or a recording edited or re-transcribed, after the page was last saved, each with sourceChanges as in wiki_get — the worklist after a source changes.",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "concept",
+            "practice",
+            "pattern",
+            "risk",
+            "decision",
+            "source",
+            "question",
+            "theme",
+            "skill",
+            "agent"
+          ]
+        },
+        "include": {
+          "type": "string",
+          "enum": [
+            "summary",
+            "body"
+          ]
+        },
+        "linksTo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "citesSession": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "countOnly": {
+          "type": "boolean"
+        },
+        "sourcesChanged": {
+          "type": "boolean"
+        },
+        "find": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 500,
+          "pattern": "[\\p{L}\\p{N}]{2}"
+        },
+        "updatedSince": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:[T ][\\d:.]+(?:Z|[+-]\\d{2}:?\\d{2}))?$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "citesDocument": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "hub": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    }
   }
 ]

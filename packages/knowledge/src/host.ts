@@ -9,6 +9,9 @@
 
 import type { DbOrTx, ScopeCtx } from '@nrvo/kernel-pg';
 import type { Moment } from './contract/types.ts';
+import type { DocAnchor, DocAnchorRef, DocumentState, SpaceInfo } from './hostTypes.ts';
+
+export type { DocAnchor, DocAnchorRef, DocumentState, SpaceInfo } from './hostTypes.ts';
 
 /** A source pages can cite (AutoLogger: a session). */
 export interface SourceInfo {
@@ -21,22 +24,6 @@ export interface SourceInfo {
   /** Publication date (YYYY-MM-DD), else null (createdAt is used). */
   episodeDate: string | null;
   createdAt: Date;
-}
-
-/** A space as the graph names it (AutoLogger: a show). */
-export interface SpaceInfo {
-  id: string;
-  name: string;
-  /** Short code (AutoLogger: the show code, used in `CODE-EPISODE` citation refs). */
-  code: string;
-  /** The exported plugin's name (Study's export settings); default: the name as a slug. */
-  pluginName?: string | null;
-  /** The exported plugin's license, an SPDX id (EXPORT_LICENSES); none: no LICENSE file. */
-  pluginLicense?: string | null;
-  /** The exported plugin's author (plugin.json `author.name`, the LICENSE copyright holder). */
-  pluginAuthor?: string | null;
-  /** The `owner/repo` the plugin is pushed to, for the README's install line; none: local. */
-  pluginRepo?: string | null;
 }
 
 /** One stretch of a source to read the words of (wiki.lint unheardLinks). */
@@ -166,44 +153,6 @@ export interface SourceTranscriptChange {
   startSec: number | null;
   endSec: number | null;
   at: Date;
-}
-
-/** See KnowledgeHost.documentStates. */
-export interface DocumentState {
-  /** approved, withdrawn, rejected or proposed: only approved counts as evidence. */
-  status: string;
-  title: string | null;
-  url: string;
-  changedAt: Date | null;
-  decidedAt: Date | null;
-}
-
-/** One document quote to find (see KnowledgeHost.docAnchors). */
-export interface DocAnchorRef {
-  docId: string;
-  exact: string;
-  prefix?: string;
-  suffix?: string;
-  snapshotId?: string | null;
-  sectionPath?: string | null;
-}
-
-export interface DocAnchor {
-  /**
-   * unknown_document: not a document of this space; no_text: nothing fetched or extracted yet;
-   * withdrawn: a document of this space that is not approved (withdrawn by a person, or never
-   * approved) — its quotes are no evidence, whatever its trust.
-   */
-  status: 'same' | 'moved' | 'changed' | 'gone' | 'unknown_document' | 'no_text' | 'withdrawn';
-  /** The newest snapshot the quote was looked for in (null without one). */
-  snapshotId: string | null;
-  sectionPath: string | null;
-  title: string | null;
-  url: string | null;
-  /** The trust tier of the allowlist entry the document came through, as that entry is now. */
-  trust: 'primary' | 'reputable' | 'community' | null;
-  /** When the document's text last changed (its newest snapshot with new content). */
-  changedAt: Date | null;
 }
 
 /** A plugin release to push. */
