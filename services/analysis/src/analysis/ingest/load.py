@@ -760,7 +760,7 @@ def _cut_former_holders(con: duckdb.DuckDBPyConnection, series: list[_Series]) -
         )
         SELECT j.entity_id, since, same > 0 AND same >= least(3, traded) AND x.entity_id IS NULL AS proven,
             CASE WHEN proven THEN greatest(first - 1, other_until)
-                WHEN last IS NULL THEN greatest(since, first_trade - 1) ELSE since END AS until,
+                WHEN last IS NULL THEN coalesce(first_trade - 1, DATE 'infinity') ELSE since END AS until,
             last <= since AND NOT proven AS not_continued, last IS NULL AND known_on <= since + ? AS too_early,
             last_before
         FROM judged j LEFT JOIN strange x ON x.entity_id = j.entity_id

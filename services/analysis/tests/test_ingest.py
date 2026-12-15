@@ -7,6 +7,7 @@ import httpx
 import pytest
 from fake_sources import GSCPI, OTHER, Gate, Service, bars, not_found
 from fastapi.testclient import TestClient
+from market_items import chart
 
 from analysis.app import create_app
 from analysis.config import Settings
@@ -202,6 +203,26 @@ def test_a_symbol_that_passes_on_stays_tracked(s, before):
         _, by = s.ingest(f"n{i}")
     assert by["bars"].message is None
     assert len(s.mkt("SELECT DISTINCT entity_id FROM bars")) == 1 + before
+
+
+def test_a_waiting_asset_hands_its_place_in_the_nightly_on(s):
+    s.listed = [*OTHER, ("MVRS", "Facebook, Inc.")]
+    s.ingest("k", ["listings"])
+    for name in ("Meta Platforms, Inc.", "Zeta Corp"):
+        s.now += timedelta(days=1)
+        s.listed = [*OTHER, ("MVRS", name)]
+        s.ingest(name[:4].lower(), symbols=["MVRS"] if name[0] == "M" else None)
+    assert s.asked() == ["MVRS"] * 2
+
+
+def test_a_new_listing_without_bars_yet_stays_tracked(s):
+    s.instead["ZIM"] = httpx.Response(200, content=chart("ZIM", []))
+    _, by = s.ingest("k", ["listings", "bars"], symbols=["ZIM"])
+    assert counts(by["bars"]) == (1, 1, 0) and s.mkt("SELECT count(*) FROM bars") == [(0,)]
+    del s.instead["ZIM"]
+    s.now += timedelta(days=1)
+    s.ingest("n")
+    assert s.asked() == ["ZIM"] * 2 and s.mkt("SELECT count(*) > 0 FROM bars") == [(True,)]
 
 
 def test_a_delisted_asset_is_not_fetched(s):

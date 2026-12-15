@@ -600,9 +600,11 @@ def test_a_former_holders_bars_never_reach_the_new_one(w, passed_on, alphas, lat
 
 def test_repeated_closes_before_the_new_holders_first_trade_are_not_its_bars(w, passed_on):
     _, beta = passed_on
-    repeated = [(d, OLD[TAKEN][1], 0) for d, _, _ in OLD[TAKEN + 1 : 29]]
-    put(w, OLD[39][0], OLD[: TAKEN + 1] + repeated + NEW[29:39], id=beta)
-    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[29:39]]
+    repeated = [(d, OLD[TAKEN][1], 0) for d, _, _ in OLD[TAKEN + 1 : 35]]
+    put(w, OLD[35][0], OLD[: TAKEN + 1] + repeated, id=beta)
+    assert stored(w, beta) == []
+    put(w, OLD[39][0], OLD[: TAKEN + 1] + repeated + NEW[35:39], id=beta)
+    assert stored(w, beta) == [(d, c) for d, c, _ in NEW[35:39]]
 
 
 def test_a_late_first_download_after_a_takeover(w, passed_on):

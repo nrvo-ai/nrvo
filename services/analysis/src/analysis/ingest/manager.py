@@ -478,10 +478,14 @@ class IngestManager:
         if req.all_symbols:
             return _Bars({id: s for s, id in listed.items()}, {})
         tracked = {id for (id,) in self._market_rows("SELECT DISTINCT entity_id FROM bars", [])}
-        # One that took a symbol over may wait for its first bars, or be the tracked company itself under a new name.
-        asked = {id for (id,) in self._catalog.cursor().execute("SELECT entity_id FROM fetch_state").fetchall()}
-        passed = handovers(self._catalog, list(listed.values()), self._clock().date())
-        tracked |= {id for id, h in passed.items() if id in asked or not tracked.isdisjoint(h["from"])}
+        asked = dict(
+            self._catalog.cursor().execute("SELECT entity_id, last_ok_at IS NOT NULL FROM fetch_state").fetchall()
+        )
+        passed = handovers(self._catalog, [*listed.values(), *asked], self._clock().date())
+        # Without bars yet: a new listing, or one that waits for its first because another asset had its symbol.
+        tracked |= {id for id, answered in asked.items() if answered or id in passed}
+        # The tracked company itself under a new name, for all the files say.
+        tracked |= {id for id, h in passed.items() if not tracked.isdisjoint(h["from"])}
         return _Bars({id: s for s, id in listed.items() if id in tracked}, {})
 
     def _take_up(self, job: _Job, b: _Bars) -> None:
