@@ -349,7 +349,8 @@ for D from the UTC day of that on, the two are apart again, and for the days in 
 that its frozen catalog has.
 
 When the listings files list the old id on `since` or later, the alias is **set aside** from the day that was known: both ids stand
-for themselves, each with its own rows, until the operator decides again. `company.coverage` reports it.
+for themselves, each with its own rows. Without a decision it stays so also when the old id is delisted once more; the operator can undo the
+alias and join the two again with a later `since`. `company.coverage` reports it.
 
 From that day on the two are one asset with one history, and either id, or any in a chain of several, answers with all of it, in
 rows that carry the id **asked for**. The last id of a chain is the **live** one. Each day of the history is of one id only:
@@ -444,8 +445,9 @@ A company is an entity of its own (kind `company`), made from its SEC number (CI
 - **Names** come from the headers (`published`), from the SEC's record of former names (`backfilled`) and from the list of tickers (`observed`).
 
 **Joins.** The service never joins two assets. It **proposes** pairs, and the operator confirms, rejects or undoes them with a command of
-the service (`python -m analysis.ingest joins`); no route does. A proposal, a doubt and a rejection change no read. A confirmation makes
-the alias that Joined assets (Market reads) describes, counted from the moment it was made.
+the service (`python -m analysis.ingest joins`); no route does. A proposal, a doubt and a rejection change no read but `company.coverage`, which reports them. A confirmation makes
+the alias that Joined assets (Market reads) describes. It counts from the UTC day it was made on, that whole day included, and an undo from the
+UTC day of the undo: a pair joined and undone on one day was never joined for any read.
 
 A pair is `proposed` when all of this holds:
 
@@ -464,11 +466,18 @@ company, or another company number, of its own), or the new one's with a name of
 the new symbol to the old one's company under a name that the exchange's does not agree with. A later list can change a verdict: prices, for
 example, come later.
 
-**Not reported, because nothing in the sources connects the two:** a reorganisation in which the new asset has a new company number and
-neither name is one of the other company's; a new asset whose symbol is missing from the SEC's list, or still stands there under the
-old ticker, when its exchange name agrees with no SEC name of the old one's company; two assets of which neither ever got a
-company; changes that are more than 30 days apart; and those before the first listings file. Funds (ETFs) are never looked at. So the
-absence of a pair here proves nothing.
+**Not reported,** because nothing in the sources connects the two, or too little:
+
+- a reorganisation in which the new asset has a new company number, when the old one's exchange name agrees with no SEC name of the new company;
+- an old asset that never got a company, when its exchange name agrees with no SEC name of the new one's;
+- a new asset whose symbol is missing from the SEC's list, or is not in it yet because the list still has the old ticker, when its exchange
+  name agrees with no SEC name of the old one's company;
+- two assets of which neither ever got a company;
+- a pair that the SEC's list does not give to one company, when either name says warrant, right, unit, preferred, note or the like;
+- an old asset that has not been absent for 5 file days yet, changes that are more than 30 days apart, and those before the first listings file;
+- funds (ETFs).
+
+So the absence of a pair proves nothing.
 
 - **`company.profile`**: `params { ids }`; one row per known id `{entityId, companyId, linkBasis, cik, name, sic, sicKnownAt, sicBasis,
   division, divisionName, majorGroup, majorGroupName, industryGroup}`, as of `asOf`. `companyId` is null for an asset without a company (most funds),
@@ -480,7 +489,8 @@ absence of a pair here proves nothing.
   `sourceId` replaces an earlier one, and a null `value` ends it. The same value can come from several sources.
   Masked, it has `sic` only, in order and each code once as long as it stays the same, with `validFrom`, `validTo` and `knownAt` null: the filing
   days of a company's annual reports, or how many there are, can say which company it is.
-- **`company.coverage`**: `params { by: "summary"|"joins" (default "summary") }`. The service's **live** state, whatever the run; never masked (`hindsight`).
+- **`company.coverage`**: `params { by: "summary"|"joins" (default "summary") }`. The service's **live** state, whatever the run, and as it is now whatever
+  `asOf`, but for the joins: their rows and counts are the verdicts and decisions made by `asOf`. Never masked (`hindsight`).
   - `summary`: one row `{listed, listedEtfs, withCompany, etfsWithCompany, companies, companiesRead, companiesFailed, oldestRead,
     companiesWithReportedSic, firstReportedSic, reportsRead, reportsWaiting, reportsFailed, pagesWaiting, pagesFailed, joined, joinsProposed, joinsUnsure,
     joinsSetAside, linkedSince, note}`. `listed` counts the assets in the last listings file and `withCompany` those with a company; `companies` are all those linked,
@@ -491,7 +501,7 @@ absence of a pair here proves nothing.
     has not decided; then `joined`, `rejected` or `undone`; `set_aside` for an alias that does not count because the old id is listed again;
     `replaced` when the old id was joined to another one afterwards. `oldClose` and `newClose` are the closes next to the change as traded, and
     `split` the new shares for one old that splits in between gave. A pair that the operator joined without a proposal has null in the
-    fields of the evidence. With `asOf` D: the verdicts and decisions made by D.
+    fields of the evidence.
 
 In a masked read `cik`, `name` and `sicKnownAt` (`knownAt`) are null, and `companyId` and `sourceId` are masked like `entityId`.
 

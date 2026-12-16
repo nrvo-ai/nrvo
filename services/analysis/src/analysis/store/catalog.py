@@ -73,8 +73,9 @@ def live_ids_sql(day: date, table: str = "aliases") -> str:
     before ``joined`` was known, both ids are what they would be without it. ``rejected`` only answers a proposal.
 
     An id that the exchange's files list, or listed again on ``since`` or later, is not continued by another one: the
-    alias is set aside from the day that was known, until somebody decides again. Otherwise the rows that came for it
-    since would be nobody's. ``live_id`` is NULL for aliases that go in a circle, or lead into one.
+    alias is set aside on every day that knows of it, or the rows that came for the id since would be nobody's. One that
+    was listed again only before ``since`` is so for as long as it is listed. ``live_id`` is NULL for aliases that go in
+    a circle, or lead into one.
     """
     d = f"DATE '{day.isoformat()}'"
     attrs = table.rpartition(".")[0]

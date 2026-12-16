@@ -2,7 +2,7 @@
 
 import subprocess
 import sys
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from market_items import World, chart
@@ -122,3 +122,27 @@ def test_the_closes_are_those_that_were_archived(world):
     put_tickers(world, "2026-03-13", (42, "Meta Platforms, Inc.", "META"))
     world.load()
     assert world.cat("SELECT new_close FROM join_proposals") == [(103.0,)]
+
+
+def test_one_day_and_one_order_for_all(world):
+    cat, pair = world.catalog, (world.old, world.new)
+    at = datetime(2026, 3, 12, 15, tzinfo=UTC)
+    with pytest.raises(NotDecided, match="still to come"):
+        confirm(cat, *pair, since=date(2026, 3, 13), now=at)
+    # Joined and undone on one day: no read ever saw it.
+    confirm(cat, *pair, now=at)
+    assert cat.live_ids(date(2026, 3, 12)) == {world.old: world.new} and cat.live_ids(date(2026, 3, 11)) == {}
+    undo(cat, *pair, now=at)
+    assert cat.live_ids(date(2026, 3, 12)) == {}
+
+
+def test_a_join_that_is_set_aside_can_still_close_a_circle(world):
+    confirm(world.catalog, world.old, world.new)
+    for day in ("2026-03-12", "2026-03-13", "2026-03-16", "2026-03-17", "2026-03-18"):
+        listings(world, (day, [("FBK", FB)]))
+    assert world.catalog.live_ids(date.max) == {}
+    with pytest.raises(NotDecided, match="in a circle"):
+        confirm(world.catalog, world.new, world.old, since=date(2026, 3, 12), anyway=True)
+    undo(world.catalog, world.old, world.new)
+    confirm(world.catalog, world.new, world.old, since=date(2026, 3, 12), anyway=True)
+    assert world.catalog.resolve(world.new) == world.old

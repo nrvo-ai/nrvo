@@ -84,11 +84,11 @@ each night takes about as long (one request per symbol; every 28 days a symbol's
 month, to find what the source changed since), and nightly runs wait for it. It can be stopped and
 started again (it resumes), and if the source refuses, start it again later with a new key.
 
-| Source                         | Contract name | Adapter            | Known since                                             |
-| ------------------------------ | ------------- | ------------------ | ------------------------------------------------------- |
-| Nasdaq Trader symbol files     | `listings`    | `ingest/nasdaq.py` | the files' creation time                                |
-| Yahoo chart endpoint           | `bars`        | `ingest/yahoo.py`  | the session's date; corrections: the download           |
-| NY Fed GSCPI (`.xls`, revised) | `drivers`     | `ingest/gscpi.py`  | the download, one vintage per change                    |
+| Source                         | Contract name | Adapter            | Known since                                                                       |
+| ------------------------------ | ------------- | ------------------ | --------------------------------------------------------------------------------- |
+| Nasdaq Trader symbol files     | `listings`    | `ingest/nasdaq.py` | the files' creation time                                                          |
+| Yahoo chart endpoint           | `bars`        | `ingest/yahoo.py`  | the session's date; corrections: the download                                     |
+| NY Fed GSCPI (`.xls`, revised) | `drivers`     | `ingest/gscpi.py`  | the download, one vintage per change                                              |
 | SEC (EDGAR)                    | `companies`   | `ingest/sec.py`    | the report's acceptance or filing date, the later; company, tickers: the download |
 
 **Survivorship.** Listings are collected from the first ingest on. Companies delisted before it, or

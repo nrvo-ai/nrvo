@@ -200,7 +200,7 @@ def _joins(ctx: ReadCtx) -> list[dict]:
         "newClose": "new_close",
         "split": "split",
     }
-    rows = ctx.live(f"SELECT {', '.join(names.values())} FROM ({joins_sql(ctx.day)}) LIMIT {ctx.limit + 1}", [])
+    rows = ctx.live(joins_sql(ctx.day, ", ".join(names.values()), ctx.limit + 1), [])
     found = [dict(zip(names, r, strict=True)) for r in rows]
     return [r | {k: utc_iso(r[k]) if r[k] else None for k in ("decidedAt", "foundAt")} for r in found]
 

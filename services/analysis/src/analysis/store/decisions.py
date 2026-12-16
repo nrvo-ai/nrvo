@@ -1,8 +1,8 @@
 """What an operator decides about two ids that may be one security: joined, rejected, and undone again.
 
 The loader only proposes (``ingest/proposals.py``). A decision is a row of ``aliases``, written here and nowhere else,
-only ever added, and counted by ``live_ids_sql`` from the day it was made. Nothing in ``raw/`` gives it again, so a
-rebuild leaves the table alone.
+only ever added, and counted by ``live_ids_sql`` from the UTC day it was made on. Nothing in ``raw/`` gives it again,
+so a rebuild leaves the table alone.
 """
 
 from datetime import UTC, date, datetime
@@ -17,7 +17,7 @@ class NotDecided(ValueError):
     """The decision makes no sense now; nothing was written."""
 
 
-def joins_sql(day: date) -> str:
+def joins_sql(day: date, columns: str = "*", limit: int | None = None) -> str:
     """One row for every pair that was proposed, doubted or decided by the end of ``day``, what needs a decision first.
 
     ``status`` is the last decision about it (``joined``, ``undone``, ``rejected``), or ``proposed`` or ``unsure`` as
@@ -44,9 +44,10 @@ def joins_sql(day: date) -> str:
             FROM proposals p FULL JOIN decided d ON d.old_id = p.old_id AND d.new_id = p.new_id
             LEFT JOIN ({live_ids_sql(day)}) l ON l.old_id = d.old_id AND l.new_id = d.new_id
         )
-        SELECT * FROM pairs WHERE status <> 'withdrawn'
+        SELECT {columns} FROM pairs WHERE status <> 'withdrawn'
         ORDER BY list_position(['set_aside', 'proposed', 'unsure', 'joined', 'replaced', 'undone', 'rejected'], status),
             coalesce(decided_at, found_at) DESC, old_id, new_id
+        {f"LIMIT {limit}" if limit else ""}
     """
 
 
@@ -80,9 +81,18 @@ def confirm(
     last = _last(cur, old_id)
     if last and last[0] == "joined":
         raise NotDecided(f"{old_id} is joined to {last[1]} already: undo that first")
-    live = cur.execute(f"SELECT live_id FROM ({live_ids_sql(date.max)}) WHERE old_id = ?", [new_id]).fetchone()
-    if live and live[0] in (old_id, None):
-        raise NotDecided(f"{new_id} leads to {old_id}, so the two would go in a circle: undo that first")
+    # Also through aliases that are set aside now: they can count again.
+    joined = dict(
+        cur.execute(
+            "SELECT old_id, new_id FROM (SELECT * FROM aliases WHERE decision <> 'rejected' "
+            "QUALIFY row_number() OVER (PARTITION BY old_id ORDER BY n DESC) = 1) WHERE decision = 'joined'"
+        ).fetchall()
+    )
+    chain = [new_id]
+    while (after := joined.get(chain[-1])) and after not in chain:
+        chain.append(after)
+    if old_id in chain or after:
+        raise NotDecided(f"{new_id} leads to {after or old_id}, so the ids would go in a circle: undo that first")
     proposal = cur.execute(
         f"SELECT verdict, reason, came_on FROM ({LAST_PROPOSALS}) WHERE old_id = ? AND new_id = ?", [old_id, new_id]
     ).fetchone()
@@ -93,10 +103,13 @@ def confirm(
         since = proposal[2] if proposal else _first_day(cur, new_id)
         if since is None:
             raise NotDecided("nothing says on which day the new one began: give it with --since")
-    # What live_ids_sql would set aside at once.
+    if since > (now or datetime.now(UTC)).date():
+        raise NotDecided(f"{since} is still to come")
+    # What live_ids_sql would set aside at once, in its order.
     listed = cur.execute(
-        "SELECT valid_from, value IS NOT NULL FROM entity_attrs WHERE entity_id = ? AND attr = 'ticker' "
-        "AND src_seq IS NOT NULL ORDER BY valid_from DESC, known_at DESC NULLS LAST, recorded_at DESC, src_seq DESC",
+        "SELECT valid_from, value IS NOT NULL AND src_seq IS NOT NULL FROM entity_attrs WHERE entity_id = ? "
+        "AND attr = 'ticker' ORDER BY valid_from DESC, known_at DESC NULLS LAST, recorded_at DESC, "
+        "src_seq DESC NULLS LAST",
         [old_id],
     ).fetchall()
     if listed and listed[0][1]:

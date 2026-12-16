@@ -131,13 +131,13 @@ def _joins(args: argparse.Namespace, settings: Settings) -> int:
         try:
             if args.decide == "confirm":
                 since = decisions.confirm(catalog, old, new, since=args.since, anyway=args.anyway, note=args.note)
-                print(f"joined: {new} continues {old} from {since} on. Runs from now on and reads as of today see it.")
+                print(f"joined: {new} continues {old} from {since} on. New runs and reads as of today (UTC) see it.")
             elif args.decide == "reject":
                 decisions.reject(catalog, old, new, note=args.note)
                 print(f"rejected: {new} does not continue {old}.")
             else:
                 decisions.undo(catalog, old, new, note=args.note)
-                print(f"undone: {old} and {new} stand for themselves again, as of today.")
+                print(f"undone: {old} and {new} stand for themselves again, as of today (UTC).")
         except decisions.NotDecided as e:
             raise _Refused(f"nothing was written: {e}") from e
         return 0
