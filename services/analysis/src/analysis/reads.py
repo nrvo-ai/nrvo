@@ -258,7 +258,7 @@ def attach_catalog(con: duckdb.DuckDBPyConnection, path) -> None:
     """
     attach(con, "cat", path)
     columns = con.execute("SELECT table_name, column_name FROM duckdb_columns() WHERE database_name = 'cat'").fetchall()
-    if ("aliases", "known_at") in columns:
+    if ("aliases", "decision") in columns:
         return
     dated = ("entity_attrs", "known_basis") in columns
     con.execute("DETACH cat")

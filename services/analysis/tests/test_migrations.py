@@ -60,7 +60,8 @@ WRITTEN = datetime(2026, 12, 15, 9, 30)
 STARTED = "2026-12-15T10:00:00.000Z"
 TABLES = {
     "entities", "entity_attrs", "aliases", "runs", "catalog_migrations", "listing_state", "catalog_loads",
-    "fetch_state", "ingests", "ingest_sources", "companies", "company_filings", "company_pages", "company_joins",
+    "fetch_state", "ingests", "ingest_sources", "companies", "company_filings", "company_pages", "join_proposals",
+    "sec_misses",
 }  # fmt: skip
 
 
@@ -130,9 +131,7 @@ def test_old_catalogs_upgrade_in_place(tmp_path, raw, ddl):
         (A, "asset", WRITTEN),
         (B, "asset", WRITTEN),
     ]
-    assert cur.execute("SELECT * FROM aliases").fetchall() == [
-        (B, A, WRITTEN.date(), WRITTEN, "observed", WRITTEN, None)
-    ]
+    assert cur.execute("SELECT * FROM aliases").fetchall() == [(1, B, A, "joined", WRITTEN.date(), None, WRITTEN)]
     assert cur.execute("SELECT * FROM entity_attrs ORDER BY valid_from").fetchall() == [
         (A, "ticker", "AAA", date(2020, 1, 2), date(2026, 12, 15), None, "backfilled", WRITTEN, None),
         (A, "name", "Aaa Corp", date(2026, 12, 14), None, None, "backfilled", WRITTEN, None),
@@ -186,9 +185,7 @@ def test_a_catalog_of_version_4_keeps_its_rows(tmp_path, monkeypatch):
     catalog = Catalog(path)
     cur = catalog.cursor()
     assert cur.execute("SELECT * FROM entity_attrs").fetchall() == facts
-    assert cur.execute("SELECT * FROM aliases").fetchall() == [
-        (A, B, WRITTEN.date(), WRITTEN, "observed", WRITTEN, None)
-    ]
+    assert cur.execute("SELECT * FROM aliases").fetchall() == [(1, A, B, "joined", WRITTEN.date(), None, WRITTEN)]
     assert cur.execute("SELECT * FROM catalog_loads").fetchall() == [(7, "loaded", None, 2)]
     # The alias counts from the day it was written.
     assert [catalog.resolve(A, date(2026, 12, d)) for d in (14, 15)] == [A, B]

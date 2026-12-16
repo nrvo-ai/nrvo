@@ -11,12 +11,14 @@ never has them, so a caller can archive, store and log all of it.
 """
 
 import logging
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from urllib.parse import quote, quote_plus
+from html import escape, unescape
+from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
 import httpx
 
@@ -114,6 +116,7 @@ class Fetcher:
         self._last: dict[str, datetime] = {}
         # 429s in a row per site, across URLs: asking for the next symbol instead must not reset the count.
         self._throttled: dict[str, int] = {}
+        self.sent = 0  # requests, repeated ones too
 
     def close(self) -> None:
         self._client.close()
@@ -126,6 +129,7 @@ class Fetcher:
         failures = 0
         while True:
             self._pace(site)
+            self.sent += 1
             asked: float | None = None
             try:
                 answer, retry_after = self._request(url, first_bytes)
@@ -144,8 +148,10 @@ class Fetcher:
                     continue
                 self._throttled.pop(site, None)
                 if answer.status < 500:
-                    if any(form.encode() in answer.body for form in _forms(secret)):
-                        raise FetchFailed(f"{url}: the body repeats our contact or key, so it cannot be archived")
+                    if _repeats(answer.body.decode(errors="replace"), secret):
+                        raise FetchFailed(
+                            f"{url}: the body repeats our contact or key, or a part of it, so it cannot be archived"
+                        )
                     return answer
                 problem = f"status {answer.status}"
             if failures == len(BACKOFF_S):
@@ -225,15 +231,35 @@ def _is_sec(host: str) -> bool:
     return host.split(".")[-2:] == ["sec", "gov"]
 
 
-def _forms(secret: str | None) -> set[str]:
-    """How a secret can be written in a text: as it is, or as a URL has it."""
-    return {secret, quote(secret), quote(secret, safe=""), quote_plus(secret)} if secret else set()
+def _parts(secret: str | None) -> list[str]:
+    """What must not be told: the secret, and an address in it alone."""
+    if not secret:
+        return []
+    return [secret, *(p for word in secret.split() if "@" in (p := word.strip("<>()[]{},;:\"'")) and p != secret)]
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _repeats(text: str, secret: str | None) -> bool:
+    """Whether a text has a part of the secret in any case, as it is or as JSON, HTML or a URL would write it."""
+    parts = [_plain(p) for p in _parts(secret)]
+    if not parts:
+        return False
+    decoded = unescape(re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), text).replace("\\/", "/"))
+    for form in (text, decoded, unquote(decoded), unquote_plus(decoded)):
+        plain = _plain(form)
+        if any(p in plain for p in parts):
+            return True
+    return False
 
 
 def _redact(text: str, secret: str | None) -> str:
-    for form in _forms(secret):
-        text = text.replace(form, "[redacted]")
-    return text
+    for part in _parts(secret):
+        for form in (part, quote(part), quote(part, safe=""), quote_plus(part), escape(part)):
+            text = re.sub(re.escape(form), "[redacted]", text, flags=re.IGNORECASE)
+    return "[redacted]" if _repeats(text, secret) else text
 
 
 def _seconds(retry_after: str | None, now: datetime) -> float | None:

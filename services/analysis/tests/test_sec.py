@@ -279,12 +279,28 @@ def read(body):
 
 
 def test_header():
-    evening = datetime(2025, 1, 30, 1, 0, 50, tzinfo=UTC)
-    assert read(header()) == ("Alpha Platforms, Inc.", "7370", evening)
-    assert read(header(accepted="20250729200050"))[2] == datetime(2025, 7, 30, 0, 0, 50, tzinfo=UTC)  # summer time
+    time = datetime(2025, 1, 30, 21, 0, 50, tzinfo=UTC)
+    assert read(header(accepted="20250130160050")) == ("Alpha Platforms, Inc.", "7370", time)
+    summer = header(accepted="20250729160050", filed="20250729")
+    assert read(summer)[2] == datetime(2025, 7, 29, 20, 0, 50, tzinfo=UTC)
     # An hour that came twice: the later one, so that nothing is known too early.
-    assert read(header(accepted="20251102013000"))[2] == datetime(2025, 11, 2, 6, 30, tzinfo=UTC)
+    assert read(header(accepted="20251102013000", filed="20251101"))[2] == datetime(2025, 11, 2, 6, 30, tzinfo=UTC)
     assert read(header(company(name="Caf\xe9  Alpha")))[0] == "Caf\xe9 Alpha"
+
+
+@pytest.mark.parametrize(
+    ("accepted", "filed", "public"),
+    [
+        # Friday evening, filed as of Monday: EDGAR gives it out when it opens on Monday, at six in New York.
+        ("20250131181000", "20250203", datetime(2025, 2, 3, 11, 0, tzinfo=UTC)),
+        ("20250711181000", "20250714", datetime(2025, 7, 14, 10, 0, tzinfo=UTC)),
+        ("20250131172900", "20250131", datetime(2025, 1, 31, 22, 29, tzinfo=UTC)),
+        # The forms that may come until ten in the evening keep their day, and so their time.
+        ("20250131213000", "20250131", datetime(2025, 2, 1, 2, 30, tzinfo=UTC)),
+    ],
+)
+def test_a_late_filing_is_public_on_its_filing_date(accepted, filed, public):
+    assert read(header(accepted=accepted, filed=filed))[2] == public
 
 
 def test_header_of_the_nineties():

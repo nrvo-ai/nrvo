@@ -4,11 +4,12 @@ import json
 
 import pytest
 from sec_items import accession, cik, header_body, put_headers, put_submissions, put_tickers, submissions_body
-from test_companies import DAYS, META, C, load, rename
-from test_reads_market import Desk
+from test_companies import DAYS, FB, META, C, load, rename
+from test_reads_market import Desk, evening
 
 from analysis.ingest import sec
 from analysis.reads import mask_id
+from analysis.store.decisions import confirm, undo
 
 PROFILE = {
     "companyId": C,
@@ -41,6 +42,7 @@ def desk(tmp_path, monkeypatch):
     )
     d.load()
     d.old, d.new = rename(d)
+    confirm(d.catalog, d.old, d.new, now=evening("2026-03-11"))
     put_submissions(d, "2026-03-12", (42, submissions_body(42, "Meta Platforms, Inc.", former, sic="7370")))
     put_headers(
         d,
@@ -101,10 +103,19 @@ def test_history(desk):
 
 
 def test_masked_history_has_codes_only(desk):
+    again = accession(42, 2026, 2)
+    put_headers(
+        desk, "2026-03-13", (42, again, header_body(42, again, "Meta Platforms", "7370", "20260312100000", "20260312"))
+    )
+    desk.load()
     desk.run(at="2015-01-01T00:00:00.000Z")
     rows = desk.read("company.history", {"ids": [desk.new, C]}, asOf="2026-03-12", mask="w1")
     assert rows and {(r["attr"], r["knownAt"]) for r in rows} == {("sic", None)}
     assert "backfilled" not in {r["knownBasis"] for r in rows}
+    # Two reports with two codes; another with the same code leaves no trace, and no day says when they were filed.
+    asset = mask_id("mask-key", "w1", desk.new)
+    told = [(r["value"], r["validFrom"], r["validTo"]) for r in rows if r["entityId"] == asset]
+    assert told == [("7372", None, None), ("7370", None, None)]
     assert {r["sourceId"] for r in rows} == {mask_id("mask-key", "w1", C)}
     assert desk.read("company.history", {"ids": [C], "attrs": ["name"]}, asOf="2026-03-12", mask="w1") == []
 
@@ -143,13 +154,19 @@ def test_coverage(desk):
         "companies": 1, "companiesRead": 1, "companiesFailed": 0, "oldestRead": "2026-03-12",
         "companiesWithReportedSic": 1, "firstReportedSic": "2015-01-29",
         "reportsRead": 1, "reportsWaiting": 0, "reportsFailed": 0, "pagesWaiting": 0, "pagesFailed": 0,
-        "joined": 1, "unsure": 0, "linkedSince": "2026-03-02",
+        "joined": 1, "joinsProposed": 0, "joinsUnsure": 0, "joinsSetAside": 0, "linkedSince": "2026-03-02",
     }  # fmt: skip
     (join,) = desk.read("company.coverage", {"by": "joins"})
     assert join == {
-        "oldId": desk.old, "newId": desk.new, "companyId": C, "verdict": "joined", "reason": None,
-        "since": "2026-03-04", "decidedAt": "2026-03-10T12:00:00.000Z",
+        "oldId": desk.old, "newId": desk.new, "companyId": C, "status": "joined", "reason": None,
+        "since": "2026-03-04", "decidedAt": "2026-03-11T22:00:00.000Z", "foundAt": "2026-03-10T12:00:00.000Z",
+        "oldSymbol": "FBK", "oldName": FB, "newSymbol": "META", "newName": META,
+        "leftOn": "2026-03-04", "cameOn": "2026-03-04", "oldClose": 100.0, "newClose": 103.0, "split": 1.0,
     }  # fmt: skip
+    (join,) = desk.read("company.coverage", {"by": "joins"}, asOf="2026-03-10")
+    assert (join["status"], join["since"], join["decidedAt"]) == ("proposed", None, None)
+    undo(desk.catalog, desk.old, desk.new, now=evening("2026-03-12"))
+    assert desk.read("company.coverage", {"by": "joins"}, asOf="2026-03-12")[0]["status"] == "undone"
     assert desk.read("company.coverage", {"by": "joins"}, asOf="2026-03-09") == []
     assert desk.refused("company.coverage", mask="w1", asOf="2026-03-12") == ("hindsight", True, 422)
 
@@ -164,7 +181,7 @@ def test_coverage_without_the_secs_list(tmp_path):
     desk.close()
 
 
-@pytest.mark.parametrize("table", ["companies", "company_filings", "company_pages", "company_joins"])
+@pytest.mark.parametrize("table", ["companies", "company_filings", "company_pages", "join_proposals", "sec_misses"])
 def test_the_bookkeeping_is_out_of_reach_of_a_query(desk, table):
     for name in (table, f"cat.{table}", f"main.{table}"):
         with pytest.raises(Exception, match="(?i)refused|not|only"):

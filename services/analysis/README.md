@@ -26,6 +26,10 @@ Or with Docker from the repo root: `docker compose -f compose.market.yaml --env-
 | `SEC_CONTACT`       | none     | name and contact the SEC asks for in the User-Agent; sent to sec.gov only |
 | `FRED_API_KEY`      | none     | key for FRED; sent to api.stlouisfed.org only; no source uses it yet      |
 
+In `.env.market` put a value with spaces, `$` or `#` in single quotes: compose then takes it as it is, and without them it
+replaces `$NAME` and drops what follows ` #`. `docker run --env-file` reads the same file differently: it expands and cuts nothing, and
+the quotes become part of the value. (Both tested with Compose 5.8.1.)
+
 Without `SEC_CONTACT` the `companies` source asks the SEC nothing and reports itself `unconfigured`.
 
 ## Market data
@@ -46,9 +50,28 @@ Prices need the listings of the last session, so leave `listings` in when you na
 **Companies** (`companies`, the last source) covers the same symbols as `bars`: the SEC's list of tickers, then for each
 company its submissions, their older pages and the headers of its annual reports, for the industry code on the day of
 each report. A company is asked about again after 28 days, or when its name or tickers change; a failed answer is
-tried again after 28 days. A nightly ingest stops after 900 answers and the next one goes on from there. One started by
-hand (with `--symbols` or `--all`) goes on until it has everything: for the whole market expect tens of thousands of requests, so a day or
-more at one second each. `company.coverage` says how far it is.
+tried again after 28 days, and an address that gave none is asked last in the next ingests. A nightly ingest stops after 900 requests
+or 30 minutes and the next one goes on from there. One started by
+hand (with `--symbols` or `--all`) goes on until it has everything: for the whole market expect about 120,000 requests, 41 to 50 hours
+at one second each (an estimate). Other ingests go first in the meantime. `company.coverage` says how far it is.
+
+**Joins.** When a company changes its name and ticker, the files show one asset leave and another come. The service proposes such pairs
+and joins none. Look at them now and then (`company.coverage` counts them) and decide, with the service stopped, because only one process may
+have the catalog open:
+
+```
+docker compose -f compose.market.yaml --env-file .env.market stop
+alias joins='docker compose -f compose.market.yaml --env-file .env.market run --rm analysis /app/.venv/bin/python -m analysis.ingest joins'
+joins list                         # names, symbols, days, company, the closes around the change, and what is in doubt
+joins confirm OLD NEW --note "..." # one history from today on; --anyway for a pair that is not proposed, --since DAY
+joins reject OLD NEW
+joins undo OLD NEW                 # two assets again from today on; reads as of earlier days keep their answers
+docker compose -f compose.market.yaml --env-file .env.market up -d
+```
+
+Check a proposal against the company's own announcement before you confirm it. When an old id is listed again its join is set aside by
+itself: undo it, and when the second id was a temporary symbol, join them the other way round with `--anyway --since DAY`, the day the
+old one came back. Decisions are in `catalog.duckdb` only, not in `raw/`: a rebuild keeps them, and a lost catalog loses them, so back it up.
 
 A symbol is tracked once an answer of the source for it was loaded, also while it waits for its first bars
 because another company had it before: every later ingest updates it. A run shows the data that was there when
@@ -66,7 +89,7 @@ started again (it resumes), and if the source refuses, start it again later with
 | Nasdaq Trader symbol files     | `listings`    | `ingest/nasdaq.py` | the files' creation time                                |
 | Yahoo chart endpoint           | `bars`        | `ingest/yahoo.py`  | the session's date; corrections: the download           |
 | NY Fed GSCPI (`.xls`, revised) | `drivers`     | `ingest/gscpi.py`  | the download, one vintage per change                    |
-| SEC (EDGAR)                    | `companies`   | `ingest/sec.py`    | the report's acceptance; company, tickers: the download |
+| SEC (EDGAR)                    | `companies`   | `ingest/sec.py`    | the report's acceptance or filing date, the later; company, tickers: the download |
 
 **Survivorship.** Listings are collected from the first ingest on. Companies delisted before it, or
 before their own bars were first downloaded, have no price history here, so earlier years hold survivors only;

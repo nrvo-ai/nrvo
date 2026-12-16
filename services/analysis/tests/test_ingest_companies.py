@@ -182,3 +182,111 @@ def test_the_contact_is_written_down_nowhere(desk, caplog, tmp_path):
     desk.close()
     for path in tmp_path.rglob("*"):
         assert not path.is_file() or secret not in path.read_bytes()
+
+
+# -- answers that do not come ----------------------------------------------------------------
+
+
+def header_name(y):
+    return f"{accession(ZIM, y)}.txt"
+
+
+def test_addresses_that_never_answer_do_not_hold_the_others_up(desk, monkeypatch):
+    """Three of them come first in the queue, every night."""
+    monkeypatch.setattr(companies_job, "NIGHTLY", 30)
+    years = range(2000, 2012)
+    broken = [header_name(y) for y in (2025, 2011, 2010)]
+    filings = [(accession(ZIM, y), "20-F", f"{y}-03-01") for y in (2025, *years)]
+    desk.sec.files[f"CIK{cik(ZIM)}.json"] = submissions_body(ZIM, "ZIM Integrated Shipping", filings=filings)
+    for y in years:
+        body = header_body(ZIM, accession(ZIM, y), "ZIM LTD", "4412", f"{y}0301120000", f"{y}0301")
+        desk.sec.files[header_name(y)] = body
+    desk.sec.instead |= dict.fromkeys(broken, httpx.Response(503))
+    _, source = desk.companies("one", symbols=["ZIM"])
+    assert (source.status, source.failed) == ("done", 3) and "status 503" in source.message
+    assert desk.cat("SELECT count(*) FROM company_filings WHERE state = 'loaded'") == [(10,)]
+    assert sorted(desk.cat("SELECT tries, about FROM sec_misses")) == sorted((1, f[:-4]) for f in broken)
+    # The next night they come last, and what answers again is forgotten.
+    filings.append((accession(ZIM, 1999), "20-F", "1999-03-01"))
+    desk.sec.files[f"CIK{cik(ZIM)}.json"] = submissions_body(ZIM, "ZIM Integrated Shipping", filings=filings)
+    desk.sec.files[header_name(1999)] = header_body(
+        ZIM, accession(ZIM, 1999), "ZIM LTD", "4412", "19990301120000", "19990301"
+    )
+    del desk.sec.instead[broken[1]]
+    desk.sec.asked.clear()
+    desk.now += timedelta(days=companies.AGAIN_DAYS)
+    desk.companies("two", symbols=["ZIM"])
+    headers = list(dict.fromkeys(f for f in desk.sec.asked if f.endswith(".txt")))
+    assert headers[0] == header_name(1999) and set(headers[1:]) == set(broken)
+    assert len(desk.cat("SELECT * FROM sec_misses")) == 2
+    # After three nights they wait for four weeks.
+    for n in range(3):
+        desk.sec.asked.clear()
+        desk.now += timedelta(days=1)
+        desk.companies(f"more{n}")
+    assert not any(f.endswith(".txt") for f in desk.sec.asked)
+    desk.now += timedelta(days=companies.AGAIN_DAYS)
+    desk.companies("later")
+    assert {f for f in desk.sec.asked if f.endswith(".txt")} == {broken[0], broken[2]}
+
+
+def test_a_source_that_is_down_is_given_up_soon(desk):
+    desk.companies("one", symbols=["BRK.B"])
+    desk.sec.files[f"CIK{cik(ZIM)}.json"] = submissions_body(
+        ZIM, "ZIM", filings=[(accession(ZIM, y), "20-F", f"{y}-03-01") for y in range(2000, 2020)]
+    )
+    down = lambda: httpx.Response(503) if any(a.endswith(".txt") for a in desk.sec.asked) else None  # noqa: E731
+    answer = desk.sec.answer
+    desk.sec.answer = lambda request: (answer(request), down())[1] or answer(request)
+    ingest, source = desk.companies("two", symbols=["ZIM"])
+    assert source.status == "failed" and "Gave up after 3 answers in a row" in source.message
+    assert source.failed == 3
+
+
+def test_a_night_counts_every_request_and_the_time(desk, monkeypatch):
+    desk.ingest("bars", symbols=["ZIM"], sources=["listings", "bars"])
+    with monkeypatch.context() as m:
+        m.setattr(companies_job, "NIGHTLY", 5)
+        desk.sec.instead[page_name(ZIM, 1)] = httpx.Response(503)  # sent four times
+        _, source = desk.companies("one")
+        assert source.status == "done" and len(desk.sec.asked) == 6 and "more answers are wanted" in source.message
+    del desk.sec.instead[page_name(ZIM, 1)]
+    desk.sec.asked.clear()
+    desk.now += timedelta(days=1)
+    monkeypatch.setattr(companies_job, "NIGHTLY_MINUTES", 1 / 60)  # one wait between two requests
+    _, source = desk.companies("two")
+    assert source.status == "done" and "more answers are wanted" in source.message
+    assert desk.sec.asked == ["company_tickers_exchange.json", header_name(2025)]
+
+
+def test_a_list_of_tickers_that_cannot_be_used_fails_the_source(desk):
+    desk.sec.files["company_tickers_exchange.json"] = b"<html>Something else</html>"
+    ingest, source = desk.companies("one", symbols=["ZIM"])
+    assert (ingest.status, source.status) == ("partial", "failed")
+    assert (source.requested, source.fetched, source.failed) == (1, 0, 1)
+    assert "list of tickers cannot be used" in source.message and len(desk.sec.asked) == 1
+
+
+def test_nothing_is_asked_twice_when_another_ingest_goes_first(desk, monkeypatch):
+    """A nightly waits while a first fill runs, and reads what that one was going to ask for."""
+    desk.ingest("bars", symbols=["ZIM"], sources=["listings", "bars"])
+    desk.sec.asked.clear()
+    answer, posted = desk.sec.answer, []
+
+    def during(request):
+        if request.url.path.endswith(".txt") and not posted:
+            posted.append(desk.post("night", sources=["companies"]))
+        return answer(request)
+
+    monkeypatch.setattr(sec, "PACK", 10)
+    years = range(1990, 2020)
+    filings = [(accession(ZIM, y), "20-F", f"{y}-03-01") for y in years]
+    desk.sec.files[f"CIK{cik(ZIM)}.json"] = submissions_body(ZIM, "ZIM Integrated Shipping", filings=filings)
+    for y in years:
+        body = header_body(ZIM, accession(ZIM, y), "ZIM LTD", "4412", f"{y}0301120000", f"{y}0301")
+        desk.sec.files[header_name(y)] = body
+    desk.sec.answer = during
+    _, source = desk.companies("fill", all=True)
+    assert desk.ingests.wait_idle(20) and posted and source.status == "done"
+    headers = [f for f in desk.sec.asked if f.endswith(".txt")]
+    assert len(headers) == len(set(headers)) == len(years)

@@ -41,12 +41,12 @@ def known_time_sql(table: str) -> str:
 
 
 def dated_aliases_sql(table: str) -> str:
-    """A SELECT giving the rows of an ``aliases`` from before aliases had days in today's columns. Like
+    """A SELECT giving the rows of an ``aliases`` from before aliases were decisions with days in today's columns. Like
     ``known_time_sql`` shared with the reads of runs frozen before. All that is known of them is when they were
     written: they count from then on."""
     return f"""
-    SELECT old_id, new_id, CAST("at" AS DATE) AS since, "at" AS known_at, 'observed' AS known_basis,
-        "at" AS recorded_at, CAST(NULL AS BIGINT) AS src_seq
+    SELECT row_number() OVER (ORDER BY "at", old_id) AS n, old_id, new_id, 'joined' AS decision,
+        CAST("at" AS DATE) AS since, CAST(NULL AS VARCHAR) AS note, "at" AS known_at
     FROM {table}
 """
 
@@ -208,8 +208,8 @@ def _wide_windows(con: duckdb.DuckDBPyConnection) -> None:
 
 
 def _companies(con: duckdb.DuckDBPyConnection) -> None:
-    """Attributes that say which company an asset belongs to, aliases that count from a day on, and the bookkeeping of
-    what the SEC was asked about each company."""
+    """Attributes that say which company an asset belongs to, aliases that count from a day on and can be undone, and
+    the bookkeeping of what the SEC was asked about each company."""
     con.execute("CREATE TEMP TABLE old_attrs AS SELECT * FROM main.entity_attrs; DROP TABLE main.entity_attrs")
     con.execute("CREATE TEMP TABLE old_aliases AS SELECT * FROM main.aliases; DROP TABLE main.aliases")
     con.execute(f"""
@@ -229,13 +229,14 @@ def _companies(con: duckdb.DuckDBPyConnection) -> None:
         INSERT INTO entity_attrs BY NAME SELECT * FROM old_attrs;
         DROP TABLE old_attrs;
         CREATE TABLE aliases (
-            old_id VARCHAR PRIMARY KEY,
+            n BIGINT PRIMARY KEY,
+            old_id VARCHAR NOT NULL,
             new_id VARCHAR NOT NULL,
-            since DATE NOT NULL,
+            decision VARCHAR NOT NULL CHECK (decision IN ('joined', 'undone', 'rejected')),
+            since DATE,
+            note VARCHAR,
             known_at TIMESTAMP NOT NULL,
-            known_basis VARCHAR NOT NULL CHECK (known_basis IN ('published', 'observed')),
-            recorded_at TIMESTAMP NOT NULL,
-            src_seq BIGINT
+            CHECK ((since IS NOT NULL) = (decision = 'joined'))
         );
         INSERT INTO aliases BY NAME {dated_aliases_sql("old_aliases")};
         DROP TABLE old_aliases;
@@ -269,14 +270,32 @@ def _companies(con: duckdb.DuckDBPyConnection) -> None:
             tried_on DATE,
             error VARCHAR
         );
-        CREATE TABLE company_joins (
+        CREATE TABLE sec_misses (
+            url VARCHAR PRIMARY KEY,
+            about VARCHAR NOT NULL,
+            tries INTEGER NOT NULL,
+            tried_on DATE NOT NULL,
+            error VARCHAR NOT NULL
+        );
+        CREATE TABLE join_proposals (
             old_id VARCHAR NOT NULL,
             new_id VARCHAR NOT NULL,
             company_id VARCHAR NOT NULL,
-            verdict VARCHAR NOT NULL CHECK (verdict IN ('joined', 'unsure')),
+            verdict VARCHAR NOT NULL CHECK (verdict IN ('proposed', 'unsure', 'withdrawn')),
             reason VARCHAR,
-            decided_at TIMESTAMP NOT NULL,
-            src_seq BIGINT
+            old_symbol VARCHAR,
+            old_name VARCHAR,
+            new_symbol VARCHAR,
+            new_name VARCHAR,
+            left_on DATE,
+            came_on DATE NOT NULL,
+            old_close DOUBLE,
+            old_close_on DATE,
+            new_close DOUBLE,
+            new_close_on DATE,
+            split DOUBLE,
+            found_at TIMESTAMP NOT NULL,
+            src_seq BIGINT NOT NULL
         );
     """)
 

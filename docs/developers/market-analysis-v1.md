@@ -117,9 +117,12 @@ IngestSource { source: listings|drivers|bars|companies, status: pending|running|
   (see Market reads) when that is longer. Every 28 days, spread over the assets, it covers a year.
 - **`companies`** asks for the SEC's list of tickers, then, for each company of the symbols, its submissions, their older
   pages and the headers of its annual reports. It asks again for the submissions after 28 days, or when the company's
-  name or tickers changed, and for what failed after 28 days; a report is read once. A nightly ingest stops after 900 answers
-  and the next one goes on from there. It also stops when the SEC refuses, after 3 requests in a row that got no answer and
-  after 5 useless answers in a row.
+  name or tickers changed, and for what failed after 28 days; a report is read once. A nightly ingest stops after 900 requests
+  (repeated ones count) or 30 minutes, whichever comes first, and the next one goes on from there. What got no answer is asked for last
+  in the next ingests, and after three of them only every 28 days. After 3 in a row without an answer it asks for something that
+  came before: when that does not come either (or the same happened three times in a row), the source fails, else the failures were
+  those addresses' own. It also fails when the SEC refuses, after 5 useless answers in a row, and when the list of tickers cannot be
+  used.
 - **Order:** one ingest executes at a time. A backfill (an ingest with `symbols` or `allSymbols`) lets the other
   waiting ingests go first between its batches, so it never holds up a nightly one.
 - **Restarts:** an ingest survives a restart of the service: it resumes, and does not fetch again what it
@@ -338,10 +341,15 @@ symbol. Nothing tells them apart, so they are kept and marked: `beforeListing` i
 **Ids.** `ids` are entity ids, 1 to 20. Unknown ids give no rows.
 
 **Joined assets.** When a company changes its name and its ticker, the listings files show one asset leave and another
-one come. An **alias** then says that the new id continues the old one: `since` is the new id's first listing day and
-`known_at` when that was known. An alias counts for `asOf` D only when the UTC day of its `known_at` is D or earlier. For an
-earlier D every read gives exactly what it would give without the alias: two assets, each with its own rows. A run knows the
-aliases that its frozen catalog has.
+one come. When the operator has confirmed that the new id continues the old one (see Joins under Company reads; the service joins
+nothing by itself), an **alias** says so: `since` is the first day that is the new id's, normally the day of its first listing, and
+`known_at` when it was confirmed. An alias counts for `asOf` D only when the UTC day of its `known_at` is D or earlier. For an
+earlier D every read gives exactly what it would give without the alias: two assets, each with its own rows. It can be **undone**:
+for D from the UTC day of that on, the two are apart again, and for the days in between they stay joined. A run knows the decisions
+that its frozen catalog has.
+
+When the listings files list the old id on `since` or later, the alias is **set aside** from the day that was known: both ids stand
+for themselves, each with its own rows, until the operator decides again. `company.coverage` reports it.
 
 From that day on the two are one asset with one history, and either id, or any in a chain of several, answers with all of it, in
 rows that carry the id **asked for**. The last id of a chain is the **live** one. Each day of the history is of one id only:
@@ -427,23 +435,40 @@ A company is an entity of its own (kind `company`), made from its SEC number (CI
 **What is known when.**
 
 - The **industry code** (SIC) comes from the header of each annual report (10-K, 20-F, 40-F and their variants), which keeps the code of its
-  day. It is `published`, known at the report's acceptance by the SEC; a header without that time counts from the end of its filing
-  day in New York. The code in the SEC's current submissions is `observed` on the download.
+  day. It is `published`, known from the report's acceptance by the SEC, but not before 06:00 in New York on its filing date: what is sent
+  after 17:30 gets the next business day as its filing date, and EDGAR gives it out from then on. A header without an acceptance time
+  counts from the end of its filing day in New York. The code in the SEC's current submissions is `observed` on the download.
 - The **link** from an asset to its company is `observed` when the SEC's list of tickers was first seen to have it. What it was before
   (from the company's first filing on) is `backfilled`. So a masked read has no industry for an asset before the first list was
   loaded; asked by the company's own id it has the codes of the reports.
 - **Names** come from the headers (`published`), from the SEC's record of former names (`backfilled`) and from the list of tickers (`observed`).
 
-**Joins.** A join makes the alias that Joined assets (Market reads) describes. It is made only when all of this holds, else the pair is `unsure`,
-with the reason, and stays two assets:
+**Joins.** The service never joins two assets. It **proposes** pairs, and the operator confirms, rejects or undoes them with a command of
+the service (`python -m analysis.ingest joins`); no route does. A proposal, a doubt and a rejection change no read. A confirmation makes
+the alias that Joined assets (Market reads) describes, counted from the moment it was made.
+
+A pair is `proposed` when all of this holds:
 
 - the SEC's list gave both assets the same company while they were listed;
 - the new one was first listed on the day the old one was first absent, and the old one stayed absent for 5 file days;
-- they are the same kind of security (a warrant is no common stock) with no differing class letters, and no other security of that kind
-  of the company came or left on that day;
-- the old asset's name is one of the SEC's names of the company.
+- each exchange name begins with one of the SEC's names of the company, and what follows (without legal forms and the par value) says nothing
+  but common stock, ordinary shares or American depositary shares, with the same class letter, or none, on both sides, and for ADSs the
+  same shares represented;
+- no other asset of the company came or left within 7 days, unless its name says that it is something else (a warrant, right, unit, preferred, note);
+- the last close of the old one and the first close of the new one, both within 10 days of the change, differ by at most a factor of 1.5 after the
+  splits in between.
 
-A join counts from the day it was decided, never before, and cannot be taken back. Changes from before the first list of tickers are not joined.
+A pair is `unsure`, with the reason, when one of these fails and something still connects the two: they are of one company by the SEC's
+list, with at most 30 days between leaving and coming; or the old one's exchange name agrees with a name of the new one's company (with no
+company, or another company number, of its own), or the new one's with a name of the old one's company; or the SEC's list gives
+the new symbol to the old one's company under a name that the exchange's does not agree with. A later list can change a verdict: prices, for
+example, come later.
+
+**Not reported, because nothing in the sources connects the two:** a reorganisation in which the new asset has a new company number and
+neither name is one of the other company's; a new asset whose symbol is missing from the SEC's list, or still stands there under the
+old ticker, when its exchange name agrees with no SEC name of the old one's company; two assets of which neither ever got a
+company; changes that are more than 30 days apart; and those before the first listings file. Funds (ETFs) are never looked at. So the
+absence of a pair here proves nothing.
 
 - **`company.profile`**: `params { ids }`; one row per known id `{entityId, companyId, linkBasis, cik, name, sic, sicKnownAt, sicBasis,
   division, divisionName, majorGroup, majorGroupName, industryGroup}`, as of `asOf`. `companyId` is null for an asset without a company (most funds),
@@ -453,15 +478,22 @@ A join counts from the day it was decided, never before, and cannot be taken bac
   validFrom, validTo, knownAt, knownBasis}`: every version known by `asOf` of the facts of the asset, of the ids it continues and of its company
   (`sourceId`: whose fact it is), by attribute and then `validFrom`. `validTo` is exclusive and null when open; a later row for the same attribute and
   `sourceId` replaces an earlier one, and a null `value` ends it. The same value can come from several sources.
+  Masked, it has `sic` only, in order and each code once as long as it stays the same, with `validFrom`, `validTo` and `knownAt` null: the filing
+  days of a company's annual reports, or how many there are, can say which company it is.
 - **`company.coverage`**: `params { by: "summary"|"joins" (default "summary") }`. The service's **live** state, whatever the run; never masked (`hindsight`).
   - `summary`: one row `{listed, listedEtfs, withCompany, etfsWithCompany, companies, companiesRead, companiesFailed, oldestRead,
-    companiesWithReportedSic, firstReportedSic, reportsRead, reportsWaiting, reportsFailed, pagesWaiting, pagesFailed, joined, unsure, linkedSince,
-    note}`. `listed` counts the assets in the last listings file and `withCompany` those with a company; `companies` are all those linked,
+    companiesWithReportedSic, firstReportedSic, reportsRead, reportsWaiting, reportsFailed, pagesWaiting, pagesFailed, joined, joinsProposed, joinsUnsure,
+    joinsSetAside, linkedSince, note}`. `listed` counts the assets in the last listings file and `withCompany` those with a company; `companies` are all those linked,
     `companiesRead` those whose submissions were read. `note` says in words what is missing.
-  - `joins`: the last verdict on each pair `{oldId, newId, companyId, verdict: "joined"|"unsure", reason, since, decidedAt}`, the unsure ones first.
+    The four counts of joins are those of the rows of `joins` with that `status`.
+  - `joins`: one row per pair `{oldId, newId, companyId, status, reason, since, decidedAt, foundAt, oldSymbol, oldName, newSymbol, newName,
+    leftOn, cameOn, oldClose, newClose, split}`, what waits for a decision first. `status` is `proposed` or `unsure` (with `reason`) while the operator
+    has not decided; then `joined`, `rejected` or `undone`; `set_aside` for an alias that does not count because the old id is listed again;
+    `replaced` when the old id was joined to another one afterwards. `oldClose` and `newClose` are the closes next to the change as traded, and
+    `split` the new shares for one old that splits in between gave. A pair that the operator joined without a proposal has null in the
+    fields of the evidence. With `asOf` D: the verdicts and decisions made by D.
 
-In a masked read `cik`, `name` and `sicKnownAt` (`knownAt`) are null, `companyId` and `sourceId` are masked like `entityId`, and
-`company.history` has `sic` only.
+In a masked read `cik`, `name` and `sicKnownAt` (`knownAt`) are null, and `companyId` and `sourceId` are masked like `entityId`.
 
 ### GET /entities
 
@@ -515,8 +547,11 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
   applied: the SQL filters `data_through` and dates itself. `cat.entity_attrs` holds every fact, with `known_at`
   (a UTC `TIMESTAMP`), `known_basis`, `recorded_at` (when the row was written) and `src_seq` (the raw archive item
   it came from, null for a seed): SQL that wants a day's answer applies the rules of Known time. `cat.aliases` has one row
-  for each id that another one continues: `new_id` continues `old_id` from `since` on, known at `known_at` (UTC; `known_basis`
-  `observed` or `published`), with `recorded_at` and `src_seq` (null for an operator's). `new_id` can be an `old_id` itself.
+  for each decision of the operator about two ids, in the order of `n`: `decision` `joined` (`new_id` continues `old_id` from `since` on),
+  `undone` or `rejected` (both with `since` null), known at `known_at` (UTC), with the operator's `note`. `new_id` can be an `old_id` itself.
+  For day D the aliases in force are `SELECT * FROM (SELECT * FROM cat.aliases WHERE decision <> 'rejected' AND known_at::date <= D QUALIFY
+  row_number() OVER (PARTITION BY old_id ORDER BY n DESC) = 1) WHERE decision = 'joined'`, without those that are set aside (Joined assets):
+  an old id with a `ticker` fact from a file (`src_seq` not null) that is its latest, or begins on `since` or later.
   A run frozen before those columns existed shows them too: its aliases count from the day they were written.
 - **Market tables:** `mkt.*` are views of the market data up to the run's `market_seq`, all empty for a run without
   market data. Prices and amounts are as traded, not adjusted, and **not joined**: each id has its own rows, as the source
@@ -539,9 +574,9 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
   - bars and actions from before a listing (see Market reads) are not marked here: compare `date` with the least `valid_from`
     of the entity's `listed` facts in `cat.entity_attrs` with a `src_seq` and `known_basis = 'published'`;
   - joined assets: give the old id's rows from before `since` to the new one, and leave out the new one's from before it:
-    `SELECT coalesce(a.new_id, b.entity_id) AS entity_id, b.* EXCLUDE (entity_id) FROM mkt.bars b LEFT JOIN cat.aliases a
-    ON a.old_id = b.entity_id WHERE (a.since IS NULL OR b.date < a.since) AND NOT EXISTS (SELECT 1 FROM cat.aliases n
-    WHERE n.new_id = b.entity_id AND b.date < n.since)`. For day D use only the aliases with `known_at::date <= D`; a
+    with the aliases in force for D (above) as a CTE `a`: `SELECT coalesce(a.new_id, b.entity_id) AS entity_id, b.* EXCLUDE (entity_id) FROM mkt.bars b LEFT JOIN a
+    ON a.old_id = b.entity_id WHERE (a.since IS NULL OR b.date < a.since) AND NOT EXISTS (SELECT 1 FROM a n
+    WHERE n.new_id = b.entity_id AND b.date < n.since)`. A
     chain needs the step once more for each further id. `bars.series` also gives the new id's marked bars on days that the old
     one does not cover.
 - **Guards:**

@@ -65,21 +65,42 @@ def visible_attrs_sql(day: date, masked: bool = False, table: str = "entity_attr
 
 
 def live_ids_sql(day: date, table: str = "aliases") -> str:
-    """``(old_id, live_id)``: the ids that others continue as known by ``day``, each with the last one of its chain.
+    """``(old_id, new_id, since, live_id)``: the ids that others continue as known by ``day``; ``live_id`` is the last
+    one of the chain.
 
-    The one rule for the live catalog and the frozen ones (``table`` ``cat.aliases``). An alias counts from the end of
-    the UTC day of its ``known_at``: before that both ids are what they would be without it. ``live_id`` is NULL for
-    aliases that go in a circle, or lead into one: such an id is nobody's.
+    The one rule for the live catalog and the frozen ones (``table`` ``cat.aliases``). An alias is an operator's
+    decision, and the last one about an old id by the end of ``day`` (UTC, by ``known_at``) holds: after ``undone``, and
+    before ``joined`` was known, both ids are what they would be without it. ``rejected`` only answers a proposal.
+
+    An id that the exchange's files list, or listed again on ``since`` or later, is not continued by another one: the
+    alias is set aside from the day that was known, until somebody decides again. Otherwise the rows that came for it
+    since would be nobody's. ``live_id`` is NULL for aliases that go in a circle, or lead into one.
     """
+    d = f"DATE '{day.isoformat()}'"
+    attrs = table.rpartition(".")[0]
+    attrs = f"{attrs}.entity_attrs" if attrs else "entity_attrs"
     return f"""
-        WITH RECURSIVE counted AS (
-            SELECT old_id, new_id FROM {table} WHERE CAST(known_at AS DATE) <= DATE '{day.isoformat()}'
+        WITH RECURSIVE decided AS (
+            SELECT * FROM {table} WHERE decision <> 'rejected' AND CAST(known_at AS DATE) <= {d}
+            QUALIFY row_number() OVER (PARTITION BY old_id ORDER BY n DESC) = 1
+        ), symbols AS (
+            SELECT entity_id, valid_from, value IS NOT NULL AND src_seq IS NOT NULL AS listed, row_number() OVER (
+                PARTITION BY entity_id ORDER BY valid_from DESC, known_at DESC NULLS LAST, recorded_at DESC,
+                    src_seq DESC NULLS LAST) AS place
+            FROM {attrs} WHERE attr = 'ticker' AND entity_id IN (SELECT old_id FROM decided)
+                AND valid_from <= {d} AND (known_basis = 'backfilled' OR CAST(known_at AS DATE) <= {d})
+        ), counted AS (
+            SELECT old_id, new_id, since FROM decided d WHERE decision = 'joined' AND NOT EXISTS (
+                SELECT 1 FROM symbols s WHERE s.entity_id = d.old_id AND s.listed
+                    AND (s.place = 1 OR s.valid_from >= d.since))
         ), steps AS (
             SELECT old_id, new_id AS id FROM counted
             UNION SELECT s.old_id, c.new_id FROM steps s JOIN counted c ON c.old_id = s.id
+        ), ends AS (
+            SELECT s.old_id, max(s.id) FILTER (c.old_id IS NULL) AS live_id
+            FROM steps s LEFT JOIN counted c ON c.old_id = s.id GROUP BY s.old_id
         )
-        SELECT s.old_id, max(s.id) FILTER (c.old_id IS NULL) AS live_id
-        FROM steps s LEFT JOIN counted c ON c.old_id = s.id GROUP BY s.old_id
+        SELECT old_id, new_id, since, live_id FROM counted JOIN ends USING (old_id)
     """
 
 
@@ -275,20 +296,34 @@ class Catalog:
                 raise
         return eid
 
-    def add_alias(self, old_id: str, new_id: str, since: date | None = None, known_at: datetime | None = None) -> None:
-        """``new_id`` continues ``old_id`` from ``since`` on (today if None); reads count that from the UTC day of
-        ``known_at`` on (now if None). It cannot be taken back."""
-        now = _now()
+    def decide(
+        self,
+        decision: str,
+        old_id: str,
+        new_id: str,
+        since: date | None = None,
+        known_at: datetime | None = None,
+        note: str | None = None,
+    ) -> None:
+        """Write an operator's decision about two ids down: ``joined`` (``new_id`` continues ``old_id`` from ``since``
+        on), ``undone`` or ``rejected``. Only ever added, and the last one holds (``live_ids_sql``), from the UTC day of
+        ``known_at`` on (now if None). Whether it makes sense is for the caller to check."""
+        at = _naive_utc(known_at) if known_at else _now()
         with self._lock:
             self._con.execute(
-                "INSERT INTO aliases (old_id, new_id, since, known_at, known_basis, recorded_at) "
-                "VALUES (?, ?, ?, ?, 'observed', ?)",
-                [old_id, new_id, since or now.date(), _naive_utc(known_at) if known_at else now, now],
+                # A clock set back must not put a decision before the one it follows.
+                "INSERT INTO aliases (n, old_id, new_id, decision, since, note, known_at) SELECT "
+                "coalesce(max(n), 0) + 1, $1, $2, $3, $4, $5, "
+                "greatest($6::TIMESTAMP, max(known_at) FILTER (old_id = $1)) FROM aliases",
+                [old_id, new_id, decision, since, note, at],
             )
+
+    def add_alias(self, old_id: str, new_id: str, since: date | None = None, known_at: datetime | None = None) -> None:
+        self.decide("joined", old_id, new_id, since or (known_at or datetime.now(UTC)).date(), known_at)
 
     def live_ids(self, day: date) -> dict[str, str | None]:
         """``live_ids_sql`` as a dictionary: an id that is not in it is its own live id."""
-        return dict(self.cursor().execute(live_ids_sql(day)).fetchall())
+        return dict(self.cursor().execute(f"SELECT old_id, live_id FROM ({live_ids_sql(day)})").fetchall())
 
     def resolve(self, id: str, as_of: date | None = None) -> str | None:
         """The live id as known by ``as_of`` (today if None); None when the id was never issued."""

@@ -1,6 +1,7 @@
-"""What the SEC's answers say about companies, as facts in the catalog, and which assets are one under two ids.
+"""What the SEC's answers say about companies, as facts in the catalog.
 
-Four kinds of item (``sec.py``): the list of tickers (whose company each listed asset is, and the joins), a company's
+Four kinds of item (``sec.py``): the list of tickers (whose company each listed asset is, and the proposals of
+``proposals.py``), a company's
 submissions (former names, its annual reports), the older pages of those, and the headers of the reports (its name and
 industry code on the day it filed). As every load, each decides only from the item and what earlier items gave.
 
@@ -10,7 +11,7 @@ A fact is ``published`` only where the SEC says when it was: a header by its acc
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -21,8 +22,7 @@ from ..store.archive import Item
 from ..store.catalog import AttrFact, insert_attrs, visible_attrs_sql
 from . import BadAnswer, sec, storable
 from .outcome import Outcome, Rejected, add_entities, naive, pack_outcome, stable_id, utc_day
-
-NEAR_DAYS = 30  # further apart than this, a security that left and one that came are not worth a doubt
+from .proposals import propose
 
 
 def company_id(cik: str) -> str:
@@ -78,7 +78,7 @@ def read_pack(bodies: list[tuple[bytes, dict]], item: Item) -> Pack:
 
 
 def tickers_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, rows: list[sec.TickerRow]) -> Outcome:
-    """Link the listed assets to their companies, then decide on joins.
+    """Link the listed assets to their companies, then look for assets that another one may continue.
 
     The SEC's list can go on naming the former holder of a symbol for days. So an asset is linked only when the name in
     the exchange's file agrees with the SEC's; until then it has no company, or keeps the one it had.
@@ -135,7 +135,7 @@ def tickers_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, rows: list[se
             ],
         )
     back = _link_back(con, item, list(companies))
-    return Outcome("loaded", rows=len(facts) + back + _decide_joins(con, item))
+    return Outcome("loaded", rows=len(facts) + back + propose(con, item, rows, company_id))
 
 
 def _visible(con: duckdb.DuckDBPyConnection, ids: Sequence[str], day: date) -> dict[tuple[str, str], str]:
@@ -170,138 +170,6 @@ def _link_back(con: duckdb.DuckDBPyConnection, item: Item, companies: Sequence[s
     ).fetchall()
     _insert(con, [AttrFact(id, "company", c, first, src_seq=item.seq) for id, c, first in rows], item)
     return len(rows)
-
-
-# -- joins -----------------------------------------------------------------------------------
-
-# The first of these words in a listed name says what kind of security it is.
-_KINDS = re.compile(
-    r"\b(common|ordinary|preferred|preference|warrant|right|note|debenture|bond|depositary|unit)s?\b", re.IGNORECASE
-)
-_CLASS = re.compile(r"\b(?:class|series) ([a-z0-9]{1,2})\b", re.IGNORECASE)
-_SAME_KIND = {"ordinary": "common", "preference": "preferred", "debenture": "note", "bond": "note"}
-
-
-def security_kind(listed_name: str) -> tuple[str, str | None]:
-    """The kind of security, and its class or series when the name has one."""
-    kind, letter = _KINDS.search(listed_name), _CLASS.search(listed_name)
-    word = kind[1].lower() if kind else "common"
-    return _SAME_KIND.get(word, word), letter and letter[1].lower()
-
-
-@dataclass(frozen=True)
-class _Asset:
-    id: str
-    name: str
-    etf: bool
-    first_day: date
-    left: date | None  # the first file day without it, once it is gone
-    company: str | None
-
-
-def _decide_joins(con: duckdb.DuckDBPyConnection, item: Item) -> int:
-    """Join an asset that left the files to the one that continues it, when the SEC's numbers prove it.
-
-    A wrong join cannot be taken back, so all of it must hold: both were linked to one company while listed, the new
-    one came on the first day without the old one, and no other security of that company left or came on that day. What
-    only looks like it is written down as ``unsure``, with the reason. A name alone never joins.
-    """
-    assets = [
-        _Asset(*row)
-        for row in con.execute("""
-            SELECT l.entity_id, l.name, l.etf, l.first_day, CASE WHEN l.gone THEN l.first_absent_day END, c.value
-            FROM listing_state l LEFT JOIN (
-                SELECT entity_id, value FROM entity_attrs WHERE attr = 'company' AND known_basis = 'observed'
-                QUALIFY row_number() OVER (PARTITION BY entity_id ORDER BY valid_from DESC, src_seq DESC) = 1
-            ) c ON c.entity_id = l.entity_id
-            WHERE NOT l.etf ORDER BY l.entity_id
-        """).fetchall()
-    ]
-    joined = {id for (id,) in con.execute("SELECT old_id FROM aliases").fetchall()}
-    names = defaultdict(list)
-    for id, name in con.execute("""
-        SELECT DISTINCT a.entity_id, a.value FROM entity_attrs a JOIN companies c ON c.company_id = a.entity_id
-        WHERE a.attr = 'name' AND a.value IS NOT NULL ORDER BY ALL
-    """).fetchall():
-        names[id].append(name)
-    came: dict[date, list[_Asset]] = defaultdict(list)
-    left: dict[date, list[_Asset]] = defaultdict(list)
-    for a in assets:
-        came[a.first_day].append(a)
-        if a.left:
-            left[a.left].append(a)
-
-    found = []
-    for old in assets:
-        if old.left is None or old.id in joined:
-            continue
-        for new in _near(came, old.left):
-            if new.company is None or new.id == old.id or new.first_day <= old.first_day:
-                continue
-            same = names[new.company]
-            if old.company != new.company and not any(sec.same_name(n, old.name) for n in same):
-                continue
-            # Also those not linked (yet), by their name: here it only ever stands in the way of a join.
-            rivals = [a for a in (*left[old.left], *came[old.left]) if a.id not in (old.id, new.id)]
-            rivals = [a for a in rivals if a.company == new.company or any(sec.same_name(n, a.name) for n in same)]
-            why = _doubt(old, new, rivals, same)
-            found.append((old.id, new.id, new.company, why, new.first_day))
-    return _record_joins(con, item, found)
-
-
-def _near(came: dict[date, list[_Asset]], day: date) -> Iterable[_Asset]:
-    for days in range(-NEAR_DAYS, NEAR_DAYS + 1):
-        yield from came.get(day + timedelta(days=days), ())
-
-
-def _doubt(old: _Asset, new: _Asset, rivals: list[_Asset], names: list[str]) -> str | None:
-    """Why the two may not be one security; None when nothing is left to doubt."""
-    if old.company is None:
-        return "only the name connects them: the old one had left before the SEC's list was first read, or never agreed"
-    if old.company != new.company:
-        return "the SEC has them under two company numbers"
-    if new.first_day != old.left:
-        return f"the new one came on {new.first_day} and the old one left on {old.left}"
-    (kind, letter), (new_kind, new_letter) = security_kind(old.name), security_kind(new.name)
-    if kind != new_kind:
-        return f"two kinds of security: {kind} and {new_kind}"
-    if letter and new_letter and letter != new_letter:
-        return f"two classes of shares: {letter.upper()} and {new_letter.upper()}"
-    if any(security_kind(a.name)[0] == kind for a in rivals):
-        return "other securities of the company left or came on the same day"
-    if not any(sec.same_name(n, old.name) for n in names):
-        return "none of the SEC's names of the company is the old one's"
-    return None
-
-
-def _record_joins(con: duckdb.DuckDBPyConnection, item: Item, found: list[tuple]) -> int:
-    """The verdicts that are new or have changed, and an alias for each join."""
-    last = {
-        (old, new): (verdict, reason)
-        for old, new, verdict, reason in con.execute("""
-            SELECT old_id, new_id, verdict, reason FROM company_joins
-            QUALIFY row_number() OVER (PARTITION BY old_id, new_id ORDER BY src_seq DESC) = 1
-        """).fetchall()
-    }
-    at = naive(item.fetched_at)
-    rows = 0
-    for old, new, company, why, since in found:
-        verdict = "unsure" if why else "joined"
-        if last.get((old, new)) == (verdict, why):
-            continue
-        con.execute(
-            "INSERT INTO company_joins (old_id, new_id, company_id, verdict, reason, decided_at, src_seq) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [old, new, company, verdict, why, at, item.seq],
-        )
-        rows += 1
-        if not why:
-            con.execute(
-                "INSERT INTO aliases (old_id, new_id, since, known_at, known_basis, recorded_at, src_seq) "
-                "VALUES (?, ?, ?, ?, 'observed', ?, ?)",
-                [old, new, since, at, at, item.seq],
-            )
-    return rows
 
 
 # -- submissions, their older pages, headers -------------------------------------------------
@@ -438,8 +306,8 @@ class Wanted:
 
 
 def wanted(con: duckdb.DuckDBPyConnection, kind: str, companies: Sequence[str] | None, today: date) -> list[Wanted]:
-    """What is missing of one kind (``submissions``, ``pages`` or ``headers``), the newest first; ``companies`` None:
-    of every company whose submissions were read before."""
+    """What is missing of one kind (``submissions``, ``pages`` or ``headers``), the newest first and what
+    could not be read before last; ``companies`` None: of every company whose submissions were read before."""
     mine = "submissions_on IS NOT NULL" if companies is None else "company_id IN (SELECT unnest($ids::VARCHAR[]))"
     params: dict[str, Any] = {"today": today} | ({} if companies is None else {"ids": list(companies)})
     retry = f"(error IS NULL OR tried_on + {AGAIN_DAYS} <= $today)"
@@ -447,7 +315,7 @@ def wanted(con: duckdb.DuckDBPyConnection, kind: str, companies: Sequence[str] |
         rows = con.execute(
             f"SELECT company_id, cik FROM companies WHERE {mine} AND {retry} AND "
             f"(submissions_on IS NULL OR stale OR submissions_on + {AGAIN_DAYS} <= $today) "
-            "ORDER BY submissions_on NULLS FIRST, company_id",
+            "ORDER BY error IS NOT NULL, submissions_on NULLS FIRST, company_id",
             params,
         ).fetchall()
         return [Wanted(kind, id, cik, sec.submissions_url(cik)) for id, cik in rows]
@@ -455,14 +323,15 @@ def wanted(con: duckdb.DuckDBPyConnection, kind: str, companies: Sequence[str] |
     of_mine = f"company_id IN (SELECT company_id FROM companies WHERE {mine})"
     if kind == "pages":
         rows = con.execute(
-            f"SELECT company_id, name FROM company_pages WHERE {todo} AND {of_mine} ORDER BY filing_to DESC, name",
+            f"SELECT company_id, name FROM company_pages WHERE {todo} AND {of_mine} "
+            "ORDER BY state IS NOT NULL, filing_to DESC, name",
             params,
         ).fetchall()
         return [Wanted(kind, id, name, sec.page_url(name)) for id, name in rows]
     rows = con.execute(
         "SELECT f.company_id, f.accession, c.cik FROM company_filings f JOIN companies c USING (company_id) "
         f"WHERE {todo.replace('state', 'f.state').replace('tried_on', 'f.tried_on')} AND f.{of_mine} "
-        "ORDER BY f.filed_on DESC, f.accession, f.company_id",
+        "ORDER BY f.state IS NOT NULL, f.filed_on DESC, f.accession, f.company_id",
         params,
     ).fetchall()
     return [Wanted(kind, id, a, sec.filing_url(cik, a)) for id, a, cik in rows]

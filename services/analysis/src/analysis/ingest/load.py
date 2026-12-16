@@ -42,10 +42,11 @@ COMMON = 20  # a word in more names of a file than this says nothing about which
 SETTLED = 7  # days after which the source is taken to mean what it says: a symbol's new holder, a missing action
 ABSENT_DAYS = 5  # file days running without a symbol before it counts as delisted
 
-# What a rebuild makes of the catalog: tables that hold what operators and seeds said too (no ``src_seq``), which stays,
+# What a rebuild makes of the catalog. It does not touch any other table: ``aliases`` are decisions of operators, and no
+# load may depend on them. Tables that hold what operators and seeds said too (no ``src_seq``), which stays,
 # and tables that only the loader writes.
-_SHARED = ("entity_attrs", "aliases")
-_LOADED = ("listing_state", "catalog_loads", "companies", "company_filings", "company_pages", "company_joins")
+_SHARED = ("entity_attrs",)
+_LOADED = ("listing_state", "catalog_loads", "companies", "company_filings", "company_pages", "join_proposals")
 
 # What applying a bad item can raise. Any other database error is about us or the machine, not about the item.
 _BAD = (BadAnswer, duckdb.DataError, duckdb.IntegrityError)

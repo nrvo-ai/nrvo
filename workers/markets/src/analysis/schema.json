@@ -48,6 +48,10 @@
       "kind": "catalog",
       "columns": [
         {
+          "name": "n",
+          "type": "BIGINT"
+        },
+        {
           "name": "old_id",
           "type": "VARCHAR"
         },
@@ -56,24 +60,20 @@
           "type": "VARCHAR"
         },
         {
+          "name": "decision",
+          "type": "VARCHAR"
+        },
+        {
           "name": "since",
           "type": "DATE"
         },
         {
-          "name": "known_at",
-          "type": "TIMESTAMP"
-        },
-        {
-          "name": "known_basis",
+          "name": "note",
           "type": "VARCHAR"
         },
         {
-          "name": "recorded_at",
+          "name": "known_at",
           "type": "TIMESTAMP"
-        },
-        {
-          "name": "src_seq",
-          "type": "BIGINT"
         }
       ]
     },

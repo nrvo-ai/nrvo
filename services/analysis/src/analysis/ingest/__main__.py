@@ -1,7 +1,8 @@
 """``python -m analysis.ingest``: the operator's commands.
 
 ``start`` and ``status`` ask the running service over signed HTTP, because it alone may open the catalog. ``rebuild``
-works on the data folder itself, so it needs the service stopped. The ``stooq-*`` commands are in ``analysis.stooq``.
+and ``joins`` work on the data folder itself, so they need the service stopped. The ``stooq-*`` commands are in
+``analysis.stooq``.
 """
 
 import argparse
@@ -11,7 +12,8 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from pathlib import Path
 
 import duckdb
 import httpx
@@ -19,6 +21,7 @@ import httpx
 from .. import stooq
 from ..config import Settings
 from ..sign import sign_request
+from ..store import decisions
 from ..store.archive import Archive
 from ..store.catalog import Catalog
 from ..store.market import MarketStore
@@ -102,13 +105,10 @@ def _status(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _rebuild(args: argparse.Namespace, settings: Settings) -> int:
-    root = settings.data_dir
-    archive = Archive(root)
-    if not archive.items():
-        raise _Refused(f"there is no archived item in {root}/raw, so there is nothing to rebuild from")
+def _open(root: Path) -> Catalog:
+    """The catalog itself, which only one process may have open."""
     try:
-        catalog = Catalog(root / "catalog.duckdb")
+        return Catalog(root / "catalog.duckdb")
     except duckdb.IOException as e:
         if "lock" not in str(e).lower():
             raise
@@ -117,6 +117,67 @@ def _rebuild(args: argparse.Namespace, settings: Settings) -> int:
             "Stop the service, run this again and start it. Nothing was changed.\n"
             "(To rebuild the market store alone: stop the service, delete market/ and start it.)"
         ) from e
+
+
+def _joins(args: argparse.Namespace, settings: Settings) -> int:
+    if not (settings.data_dir / "catalog.duckdb").exists():
+        raise _Refused(f"there is no catalog in {settings.data_dir}")
+    catalog = _open(settings.data_dir)
+    try:
+        if args.decide == "list":
+            _show_joins(decisions.joins(catalog), args.all)
+            return 0
+        old, new = args.old, args.new
+        try:
+            if args.decide == "confirm":
+                since = decisions.confirm(catalog, old, new, since=args.since, anyway=args.anyway, note=args.note)
+                print(f"joined: {new} continues {old} from {since} on. Runs from now on and reads as of today see it.")
+            elif args.decide == "reject":
+                decisions.reject(catalog, old, new, note=args.note)
+                print(f"rejected: {new} does not continue {old}.")
+            else:
+                decisions.undo(catalog, old, new, note=args.note)
+                print(f"undone: {old} and {new} stand for themselves again, as of today.")
+        except decisions.NotDecided as e:
+            raise _Refused(f"nothing was written: {e}") from e
+        return 0
+    finally:
+        catalog.close()
+
+
+def _show_joins(joins: list[dict], all_of_them: bool) -> None:
+    open_ones = ("set_aside", "proposed", "unsure")
+    shown = [j for j in joins if all_of_them or j["status"] in open_ones]
+    for j in shown:
+        print(
+            f"{j['status']}  {j['old_id']} -> {j['new_id']}"
+            + (f"  company {j['company_id']}" if j["company_id"] else "")
+        )
+        if j["reason"]:
+            print(f"  why: {j['reason']}")
+        if j["came_on"]:
+            print(f"  old: {j['old_symbol']}  {j['old_name']}  left on {j['left_on']}, last close {_close(j, 'old')}")
+            print(f"  new: {j['new_symbol']}  {j['new_name']}  came on {j['came_on']}, first close {_close(j, 'new')}")
+            if j["split"] and j["split"] != 1:
+                print(f"  split over the change: {j['split']:g} new shares for one")
+        if j["decided_at"]:
+            since = f", from {j['since']} on" if j["since"] else ""
+            print(f"  decided at {j['decided_at']:%Y-%m-%d %H:%M} UTC{since}" + (f": {j['note']}" if j["note"] else ""))
+    print(
+        f"{len(shown)} shown, {len(joins) - len(shown)} decided ones left out" + ("" if all_of_them else " (see --all)")
+    )
+
+
+def _close(j: dict, which: str) -> str:
+    return f"{j[f'{which}_close']:g} on {j[f'{which}_close_on']}" if j[f"{which}_close"] else "unknown"
+
+
+def _rebuild(args: argparse.Namespace, settings: Settings) -> int:
+    root = settings.data_dir
+    archive = Archive(root)
+    if not archive.items():
+        raise _Refused(f"there is no archived item in {root}/raw, so there is nothing to rebuild from")
+    catalog = _open(root)
     try:
         results = Loader(archive, catalog, MarketStore(root)).rebuild()
     finally:
@@ -159,6 +220,26 @@ def _parser() -> argparse.ArgumentParser:
         "rebuild", help="with the service stopped: drop what was loaded and load the raw archive again"
     )
     p.set_defaults(run=_rebuild)
+
+    p = commands.add_parser(
+        "joins", help="with the service stopped: list, confirm, reject or undo that one id continues another"
+    )
+    p.set_defaults(run=_joins)
+    joins = p.add_subparsers(required=True, metavar="what", dest="decide")
+    p = joins.add_parser("list", help="the pairs that wait for a decision, with what is needed to judge them")
+    p.add_argument("--all", action="store_true", help="also those that were decided")
+    for name, text in (
+        ("confirm", "the new id continues the old one: one history from now on"),
+        ("reject", "the two are different securities"),
+        ("undo", "take a confirmation back, from now on"),
+    ):
+        p = joins.add_parser(name, help=text)
+        p.add_argument("old", help="the id that left the files")
+        p.add_argument("new", help="the id that came")
+        p.add_argument("--note", help="why, for whoever reads the decisions later")
+        if name == "confirm":
+            p.add_argument("--since", type=date.fromisoformat, metavar="DAY", help="default: the day the new one came")
+            p.add_argument("--anyway", action="store_true", help="although the pair is not proposed")
     stooq.add_commands(commands)
     return parser
 

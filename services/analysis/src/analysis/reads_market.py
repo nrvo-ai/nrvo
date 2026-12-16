@@ -74,13 +74,12 @@ def _known(ctx: ReadCtx, sql: str, mine: str, column: str, listed: str | None = 
 def _want(ctx: ReadCtx, ids: list[str] | None) -> str:
     """Prepare a read of ``ids`` (None: of everything) and return a condition on the ``entity_id`` of its rows.
 
-    It makes the tables ``live_ids(old_id, live_id)``, ``parts(live_id, entity_id, first_day, last_day)`` with the days
-    of each id of the joined assets, and with ``ids`` ``wanted(asked, live_id, n)``, ``n`` their place in the answer.
-    The condition lists the ids, so that DuckDB skips the parts of the bars that hold none of them.
+    It makes the tables ``live_ids`` (``live_ids_sql``), ``parts(live_id, entity_id, first_day, last_day)`` with the
+    days of each id of the joined assets, and with ``ids`` ``wanted(asked, live_id, n)``, ``n`` their place in the
+    answer. The condition lists the ids, so that DuckDB skips the parts of the bars that hold none of them.
     """
     ctx.con.execute(f"CREATE TEMP TABLE live_ids AS {live_ids_sql(ctx.day, 'cat.aliases')}")
-    rows = ctx.con.execute("SELECT old_id, new_id, since, live_id FROM live_ids JOIN cat.aliases USING (old_id)")
-    aliases = [Alias(*r) for r in rows.fetchall()]
+    aliases = [Alias(*r) for r in ctx.con.execute("FROM live_ids").fetchall()]
     mine = "TRUE"
     if ids is not None:
         live = {a.old_id: a.live_id for a in aliases}

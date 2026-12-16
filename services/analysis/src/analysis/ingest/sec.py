@@ -317,7 +317,7 @@ def parse_header(body: bytes, cik: str, accession: str) -> Header:
             return Header(
                 name=_text(_value(block, "COMPANY CONFORMED NAME")),
                 sic=code[1] if code and code[1] != "0000" else None,
-                known_at=_accepted(opening),
+                known_at=_public(opening),
             )
     raise BadAnswer(
         f"no company {cik} in the header" if end else f"the header is cut short before all of company {cik}"
@@ -329,13 +329,19 @@ def _value(text: str, label: str) -> str | None:
     return " ".join(match[1].split()) if match else None
 
 
-def _accepted(opening: str) -> datetime:
+def _public(opening: str) -> datetime:
+    """When the filing was public: at its acceptance, but not before EDGAR opens on its filing date.
+
+    What is sent after 17:30 gets the next business day as its filing date, "6:00 a.m. ET", and is not disseminated
+    before (sec.gov, "Determine the status of my filing"). The few forms for which that is not so are none of ours.
+    """
+    filed = _value(opening, "FILED AS OF DATE") or ""
     match = re.search(r"^<ACCEPTANCE-DATETIME>(.*)$", opening, re.M)
-    time = match[1].strip() if match else f"{_value(opening, 'FILED AS OF DATE')}235959"
-    if not re.fullmatch("[0-9]{14}", time):
-        raise BadAnswer(f"accepted at {time[:40]!r}")
+    times = [f"{filed}060000", match[1].strip()] if match else [f"{filed}235959"]
+    if bad := [t for t in times if not re.fullmatch("[0-9]{14}", t)]:
+        raise BadAnswer(f"accepted or filed at {bad[0][:40]!r}")
     # fold: of an hour that the end of summer time repeats, the later one.
-    return datetime.strptime(time, "%Y%m%d%H%M%S").replace(tzinfo=_NEW_YORK, fold=1).astimezone(UTC)
+    return max(datetime.strptime(t, "%Y%m%d%H%M%S").replace(tzinfo=_NEW_YORK, fold=1).astimezone(UTC) for t in times)
 
 
 # -- names -----------------------------------------------------------------------------------
@@ -352,17 +358,27 @@ _MARK = re.compile(r"[/\\][A-Z]{2,3}[/\\]?\s*$")
 def same_name(sec_name: str, listed_name: str) -> bool:
     """Whether a listing's name can be that of the SEC's company: it begins with the whole of it, legal form aside and
     however it is spaced, or has more than half of its telling words."""
-    words, listed = _words(_MARK.sub("", sec_name)), _words(listed_name)
-    telling = set(words) - _FORMS
+    telling = set(words(_MARK.sub("", sec_name))) - _FORMS
     if not telling:
         return False
-    while words[-1] in _FORMS:
-        words.pop()
-    name = "".join(words)
+    return after_name(sec_name, listed_name) is not None or 2 * len(telling & set(words(listed_name))) > len(telling)
+
+
+def after_name(sec_name: str, listed_name: str) -> list[str] | None:
+    """The words of a listing's name after the company's, whose legal forms can differ; None when it does not begin with
+    the SEC's name."""
+    ours, listed = words(_MARK.sub("", sec_name)), words(listed_name)
+    while ours and ours[-1] in _FORMS:
+        ours.pop()
+    name = "".join(ours)
     # Only whole words of the listing: "Ally" does not begin "Allyance".
-    begins = any("".join(listed[:n]) == name for n in range(1, len(listed) + 1))
-    return begins or 2 * len(telling & set(listed)) > len(telling)
+    for n in range(1, len(listed) + 1) if name else ():
+        if "".join(listed[:n]) == name:
+            while n < len(listed) and listed[n] in _FORMS:
+                n += 1
+            return listed[n:]
+    return None
 
 
-def _words(name: str) -> list[str]:
+def words(name: str) -> list[str]:
     return re.findall("[a-z0-9]+", name.casefold())

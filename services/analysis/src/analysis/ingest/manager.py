@@ -29,6 +29,7 @@ from . import BadAnswer, gscpi, nasdaq, sec, yahoo
 from .companies_job import CompaniesJob, Counts, GaveUp
 from .fetch import Answer, Fetcher, FetchFailed, NotConfigured, SourceRefused, Stopped
 from .load import Loaded, Loader, adoptions, handovers
+from .proposals import closes
 
 log = logging.getLogger("analysis.ingest")
 
@@ -511,13 +512,28 @@ class IngestManager:
             text = ((message or "") + unknown).strip() or None
             self._report(job, "companies", _Progress(c.requested, c.fetched, c.failed, rows, text))
 
-        def between_packs() -> None:
+        def between_packs() -> bool:
             self._check_stop()
-            if job.backfill:
-                self._let_others_go()
+            with self._changed:
+                if not job.backfill or not self._waiting:
+                    return False
+            self._load()  # what we have, they need not ask for again
+            self._let_others_go()
+            return True
+
+        def around_changes() -> dict:
+            return closes(self._catalog, self._market, self._clock().astimezone(UTC).date())
 
         CompaniesJob(
-            self._archive, self._catalog, self._fetcher, self._clock, job.id, self._load, between_packs, report
+            self._archive,
+            self._catalog,
+            self._fetcher,
+            self._clock,
+            job.id,
+            self._load,
+            between_packs,
+            around_changes,
+            report,
         ).run(list(b.targets), self._archived(job, sec.SOURCE), nightly=not job.backfill)
 
     # -- bars: one answer per symbol ---------------------------------------------------------

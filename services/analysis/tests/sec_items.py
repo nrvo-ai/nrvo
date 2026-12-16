@@ -7,6 +7,7 @@ from market_items import noon
 from analysis.ingest import sec
 from analysis.ingest.companies import company_id
 from analysis.ingest.fetch import Answer
+from analysis.ingest.proposals import closes
 
 
 def cik(n):
@@ -78,7 +79,10 @@ def _answer(body, at, url, status=200):
 
 
 def put_tickers(world, at, *rows):
-    return sec.archive_tickers(world.archive, _answer(tickers_body(*rows), at, sec.TICKERS_URL))
+    """As the source does it: with the closes around each change that the market store has by then."""
+    answer = _answer(tickers_body(*rows), at, sec.TICKERS_URL)
+    found = closes(world.catalog, world.market, answer.fetched_at.date())
+    return sec.archive_tickers(world.archive, answer, {"closes": found})
 
 
 def put_submissions(world, at, *bodies):

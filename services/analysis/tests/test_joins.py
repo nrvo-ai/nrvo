@@ -10,10 +10,10 @@ from market_items import D, chart
 from test_reads_market import Desk, evening, every_read
 
 from analysis.ingest import load
-from analysis.ingest.outcome import Outcome
 from analysis.joins import windows
 from analysis.reads import mask_id
 from analysis.store.catalog import Catalog, live_ids_sql
+from analysis.store.decisions import confirm, undo
 from analysis.store.tables import cat_file
 
 SINCE, KNOWN = "2026-03-06", "2026-03-12"
@@ -80,10 +80,10 @@ def test_an_alias_says_when_it_was_known(tmp_path):
     a, b, c = (cat.add_entity("asset", []) for _ in range(3))
     cat.add_alias(a, b)
     cat.add_alias(b, c, D("2026-03-06"), datetime.fromisoformat("2026-03-12T23:30:00-04:00"))
-    first, second = cat.cursor().execute("SELECT * FROM aliases ORDER BY since DESC").fetchall()
-    old, new, since, known_at, basis, recorded_at, src_seq = first
-    assert (old, new, since, known_at, basis, src_seq) == (a, b, recorded_at.date(), recorded_at, "observed", None)
-    assert second[2:5] == (D("2026-03-06"), datetime(2026, 3, 13, 3, 30), "observed")
+    first, second = cat.cursor().execute("SELECT * FROM aliases ORDER BY n").fetchall()
+    n, old, new, decision, since, note, known_at = first
+    assert (n, old, new, decision, since, note) == (1, a, b, "joined", known_at.date(), None)
+    assert second == (2, b, c, "joined", D("2026-03-06"), None, datetime(2026, 3, 13, 3, 30))
     cat.close()
 
 
@@ -161,8 +161,9 @@ def test_weeks_and_months_go_over_the_join(desk, interval, period, expected):
 
 def test_a_chain_of_three(desk):
     """The asset is renamed once more: each change of id leaves the days before it as they were."""
-    desk.put_listings("2026-03-17", [("NEXT", "Next Platforms Corp")], at="12:00")
-    desk.load()
+    for day in ("2026-03-17", "2026-03-18", "2026-03-19", "2026-03-20", "2026-03-23"):
+        desk.put_listings(day, [("NEXT", "Next Platforms Corp")], at="12:00")
+        desk.load()
     last = desk.ids()["NEXT"]
     bars = [("2025-12-01", 900.0, 9), ("2026-03-05", 901.0, 9), ("2026-03-17", 80.0, 9), ("2026-03-18", 81.0, 9)]
     desk.put_bars(evening("2026-03-18"), ("NEXT", last, chart("NEXT", bars)))
@@ -170,7 +171,7 @@ def test_a_chain_of_three(desk):
     alias(desk, desk.old, desk.new)
     desk.run()
     two = series(desk, desk.new)
-    alias(desk, desk.new, last, "2026-03-17", "2026-03-18")
+    alias(desk, desk.new, last, "2026-03-17", "2026-03-23")
     desk.run()
     rows = series(desk, desk.old)
     assert rows == [{**r, "entityId": desk.old} for r in series(desk, desk.new)]
@@ -252,7 +253,7 @@ def test_a_run_frozen_before_aliases_had_days(desk):
     assert rows and rows == [{**r, "entityId": desk.old} for r in series(desk, desk.new)]
     assert series(desk, desk.old, asOf="2026-03-11") != series(desk, desk.new, asOf="2026-03-11")
     assert desk.query("SELECT * FROM cat.aliases") == [
-        [desk.old, desk.new, KNOWN, "2026-03-12T10:00:00", "observed", "2026-03-12T10:00:00", None]
+        [1, desk.old, desk.new, "joined", KNOWN, None, "2026-03-12T10:00:00"]
     ]
     assert desk.query("SELECT count(*) > 0 FROM cat.entity_attrs WHERE known_basis = 'published'") == [[True]]
 
@@ -262,11 +263,14 @@ def test_sql_can_join_what_mkt_does_not(desk):
     alias(desk, desk.old, desk.new)
     desk.run()
     assert desk.query(f"SELECT count(*) FROM mkt.bars WHERE entity_id = '{desk.old}'") == [[len(OLD_DAYS)]]
-    joined = """
+    joined = f"""
+        WITH a AS (SELECT * FROM (
+            SELECT * FROM cat.aliases WHERE decision <> 'rejected' AND known_at::date <= DATE '{KNOWN}'
+            QUALIFY row_number() OVER (PARTITION BY old_id ORDER BY n DESC) = 1) WHERE decision = 'joined')
         SELECT coalesce(a.new_id, b.entity_id) AS entity_id, b.* EXCLUDE (entity_id)
-        FROM mkt.bars b LEFT JOIN cat.aliases a ON a.old_id = b.entity_id
+        FROM mkt.bars b LEFT JOIN a ON a.old_id = b.entity_id
         WHERE (a.since IS NULL OR b.date < a.since)
-            AND NOT EXISTS (SELECT 1 FROM cat.aliases n WHERE n.new_id = b.entity_id AND b.date < n.since)
+            AND NOT EXISTS (SELECT 1 FROM a n WHERE n.new_id = b.entity_id AND b.date < n.since)
         ORDER BY b.date"""
     assert [r[:2] for r in desk.query(joined)] == [[desk.new, d] for d in [*OLD_DAYS, *NEW_DAYS[5:]]]
 
@@ -393,7 +397,11 @@ def test_the_nightly_goes_on_with_the_live_id(tmp_path):
     s.ingest("n1")
     assert s.asked()[-1] == "FACE"  # nothing says yet that META is the same company
     ids = {symbol: id for id, symbol in s.cat("SELECT entity_id, symbol FROM listing_state")}
-    s.app.state.catalog.add_alias(ids["FACE"], ids["META"], s.now.date(), s.now)
+    since = s.now.date()
+    for day in (since + timedelta(days=d) for d in (1, 2, 5, 6)):
+        s.now = s.now.replace(day=day.day)
+        s.ingest(f"gone{day.day}")  # the last is the fifth file day without FACE
+    s.app.state.catalog.add_alias(ids["FACE"], ids["META"], since, s.now)
     s.instead["META"] = httpx.Response(500)
     s.now += timedelta(days=1)
     s.ingest("n2")
@@ -414,45 +422,84 @@ def test_a_merged_seed_is_not_adopted(desk):
     assert item.meta["adopt"] == {}
 
 
-def test_a_rebuild_gives_the_ingested_aliases_again(desk, monkeypatch):
-    """No source writes them yet, so one is made up here. An operator's alias stays as it is."""
-    tables = {
-        "companies": {"company_id": "c", "cik": "0001326801", "submissions_on": D(KNOWN)},
-        "company_filings": {"accession": "0001-26-1", "company_id": "c", "form": "10-K", "filed_on": D("2026-01-29")},
-        "company_pages": {"name": "CIK0001326801-submissions-001.json", "company_id": "c", "filing_count": 1000},
-        "company_joins": {
-            "old_id": desk.old,
-            "new_id": desk.new,
-            "company_id": "c",
-            "verdict": "joined",
-            "decided_at": datetime(2026, 3, 12),
-            "src_seq": 99,
-        },
-    }
-
-    def to_catalog(con, item, _):
-        con.execute(
-            "INSERT INTO aliases VALUES (?, ?, ?, ?, 'observed', ?, ?)",
-            [desk.old, desk.new, D(SINCE), item.fetched_at.replace(tzinfo=None), datetime(2026, 1, 1), item.seq],
-        )
-        for table, row in tables.items():
-            marks = ", ".join("?" * len(row))
-            con.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({marks})", list(row.values()))
-        return Outcome("loaded", rows=1)
-
-    monkeypatch.setitem(load._SOURCES, ("nyfed", "gscpi"), (lambda bodies, item: True, to_catalog, None))
-    desk.put_gscpi(KNOWN, [("31-Jan-2026", 1.0)])
-    (result,) = desk.load()
-    assert result.status == "loaded", result.error
+def test_a_rebuild_leaves_the_decisions_alone(desk):
+    alias(desk, desk.old, desk.new)
+    undo(desk.catalog, desk.old, desk.new, now=evening("2026-03-13"))
+    confirm(
+        desk.catalog, desk.old, desk.new, since=D(SINCE), anyway=True, now=evening("2026-03-16"), note="press release"
+    )
     mine, yours = desk.catalog.add_entity("asset", []), desk.catalog.add_entity("asset", [])
     desk.catalog.add_alias(mine, yours)
     desk.run()
-    before, history = desk.dump(), series(desk, desk.old)
-    assert len(before[0]["aliases"]) == 2 and all(len(before[0][t]) == 1 for t in tables)
+    before, rows, history = desk.dump(), desk.cat("SELECT * FROM aliases ORDER BY n"), series(desk, desk.old)
+    assert [r[3] for r in rows] == ["joined", "undone", "joined", "joined"]
     desk.loader.rebuild()
-    assert desk.dump() == before
+    assert desk.dump() == before and desk.cat("SELECT * FROM aliases ORDER BY n") == rows
     desk.run()
     assert series(desk, desk.old) == history
+
+
+# -- undone, and listed again ----------------------------------------------------------------
+
+
+def test_an_undone_join_counts_until_it_was_undone(desk):
+    """Also one that an operator added without a proposal; and the pair can be joined again."""
+    desk.run()
+    apart = {d: every(desk, d) for d in ("2026-03-11", "2026-03-13")}
+    alias(desk, desk.old, desk.new)
+    desk.run()
+    joined = every(desk, "2026-03-12")
+    assert joined != every(desk, "2026-03-11") == apart["2026-03-11"]
+    undo(desk.catalog, desk.old, desk.new, now=evening("2026-03-13"))
+    desk.run()
+    assert every(desk, "2026-03-12") == joined
+    assert {d: every(desk, d) for d in apart} == apart
+    confirm(desk.catalog, desk.old, desk.new, since=D(SINCE), anyway=True, now=evening("2026-03-16"))
+    desk.run()
+    assert every(desk, "2026-03-12") == joined and every(desk, "2026-03-13") == apart["2026-03-13"]
+    both = [{r["date"]: r["close"] for r in series(desk, id, asOf="2026-03-16")} for id in (desk.old, desk.new)]
+    assert both[0] == both[1]
+
+
+def every(desk, day):
+    ids = {"ids": [desk.old, desk.new]}
+    return [desk.read(n, ids, asOf=day) for n in ("bars.series", "actions.list", "entity.attrs")]
+
+
+def test_an_old_id_that_is_listed_again_stands_for_itself(desk):
+    """FACE -> META -> FACE: the old id has the new bars, so the alias must not hide them."""
+    alias(desk, desk.old, desk.new)
+    desk.run()
+    joined = every(desk, "2026-03-16")
+    again = ["2026-03-17", "2026-03-18", "2026-03-19", "2026-03-20", "2026-03-23", "2026-03-24"]
+    for day in again:
+        desk.put_listings(day, [FB], at="12:00")
+        desk.load()
+    assert desk.ids()["FACE"] == desk.old
+    bars = [(day, 100.0 + i, 1000) for i, day in enumerate(OLD_DAYS)] + [(day, 70.0, 5) for day in again]
+    desk.put_bars(evening("2026-03-24"), ("FACE", desk.old, chart("FACE", bars, dividends=[(OLD_DAYS[-1], 1.0)])))
+    desk.load()
+    desk.run()
+    assert every(desk, "2026-03-16") == joined
+    live = series(desk, desk.old, asOf="2026-03-24")
+    assert [r["date"] for r in live][-6:] == again
+    attrs = {r["attr"]: r["value"] for r in desk.read("entity.attrs", {"ids": [desk.old]}, asOf="2026-03-24")}
+    assert attrs["ticker"] == "FACE" and "delisted" not in attrs
+    cat, today = desk.catalog, D("2026-03-24")
+    assert [(h.id, h.ticker) for h in cat.search("face", today) if h.id == desk.old] == [(desk.old, "FACE")]
+    assert desk.old in cat.listed_as_of(today) and desk.new not in cat.listed_as_of(today)
+    (row,) = desk.read("ingest.coverage", {"by": "asset", "ids": [desk.old]})
+    assert (row["status"], row["lastBar"]) == ("listed", again[-1])
+    ((join),) = desk.read("company.coverage", {"by": "joins"})
+    assert join["status"] == "set_aside" and "listed the old one since" in join["reason"]
+    assert desk.read("company.coverage")[0]["joinsSetAside"] == 1
+    # Now the other way round: what META had in between belongs to FACE.
+    undo(desk.catalog, desk.old, desk.new, now=evening("2026-03-24"))
+    confirm(desk.catalog, desk.new, desk.old, since=D(again[0]), anyway=True, now=evening("2026-03-24"))
+    desk.run()
+    closes = {r["date"]: r["close"] for r in series(desk, desk.old, asOf="2026-03-24")}
+    own = {r["date"]: r["close"] for r in joined[0] if r["date"] >= SINCE}
+    assert own and {d: closes[d] for d in own} == own and {closes[d] for d in again} == {70.0}
 
 
 def test_the_one_rule_is_plain_sql(desk):

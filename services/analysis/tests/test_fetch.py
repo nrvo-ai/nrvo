@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from analysis.ingest import fetch
-from analysis.ingest.fetch import Fetcher, FetchFailed, NotConfigured, SourceRefused, Stopped
+from analysis.ingest.fetch import Fetcher, FetchFailed, NotConfigured, SourceRefused, Stopped, _redact
 
 URL = "https://one.test/a"
 SEC, SEC_DATA = "https://www.sec.gov/a", "https://data.sec.gov/b"
@@ -308,3 +308,31 @@ def test_an_unexpected_error_does_not_tell_secrets_either(url, error):
     with pytest.raises(FetchFailed, match="cannot send") as e:
         Fetcher(httpx.MockTransport(answer), sec_contact=CONTACT, fred_api_key=KEY).get(url)
     assert clean("".join(traceback.format_exception(e.value)))
+
+
+ADDRESS = "Test Desk <desk+sec@mail.test>"
+
+
+@pytest.mark.parametrize(
+    "echo",
+    [
+        "you are desk+sec@mail.test",
+        "you are Desk+SEC@Mail.Test",
+        "<p>Test Desk &lt;desk+sec@mail.test&gt;</p>",
+        "<p>desk&#43;sec&#64;mail.test</p>",
+        "/blocked?who=desk%2Bsec%40mail.test",
+        '{"agent": "desk\\u002bsec\\u0040mail.test"}',
+        "Test Desk\n  <desk+sec@mail.test>",
+    ],
+)
+def test_a_part_of_the_contact_is_found_however_it_is_written(echo):
+    w = secretive(httpx.Response(200, content=echo.encode()), contact=ADDRESS)
+    with pytest.raises(FetchFailed, match="repeats our contact") as e:
+        w.fetcher.get(SEC)
+    assert "mail.test" not in str(e.value).lower()
+    assert "mail" not in _redact(f"ConnectError: {echo}", ADDRESS).lower()
+
+
+def test_a_word_of_the_contact_alone_is_no_echo():
+    w = secretive(httpx.Response(200, content=b"Test Desk Inc, sec@mail.test"), contact=ADDRESS)
+    assert w.fetcher.get(SEC).status == 200
