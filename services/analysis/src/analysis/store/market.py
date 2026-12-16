@@ -104,6 +104,17 @@ class MarketStore:
     def current(self) -> Generation | None:
         return max(self._generations(), key=lambda g: g.seq, default=None)
 
+    def bar_days(self, id: str) -> list[date]:
+        """The days on which an id has a bar, in order."""
+        current = self.current()
+        if current is None:
+            return []
+        with duckdb.connect(":memory:") as con:
+            quoted = str(current.path).replace("'", "''")
+            con.execute(f"ATTACH '{quoted}' AS {ATTACHED} (READ_ONLY)")
+            rows = con.execute(f"SELECT date FROM {ATTACHED}.bars WHERE entity_id = ? ORDER BY date", [id]).fetchall()
+        return [day for (day,) in rows]
+
     @contextlib.contextmanager
     def writer(self, seq: int, fresh: bool = False) -> Iterator[duckdb.DuckDBPyConnection]:
         """A connection to a copy of the latest generation, published as generation ``seq`` when the block ends.

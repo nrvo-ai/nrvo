@@ -13,7 +13,7 @@ from analysis.ingest import load
 from analysis.joins import windows
 from analysis.reads import mask_id
 from analysis.store.catalog import Catalog, live_ids_sql
-from analysis.store.decisions import confirm, undo
+from analysis.store.decisions import NotDecided, undo
 from analysis.store.tables import cat_file
 
 SINCE, KNOWN = "2026-03-06", "2026-03-12"
@@ -425,9 +425,7 @@ def test_a_merged_seed_is_not_adopted(desk):
 def test_a_rebuild_leaves_the_decisions_alone(desk):
     alias(desk, desk.old, desk.new)
     undo(desk.catalog, desk.old, desk.new, now=evening("2026-03-13"))
-    confirm(
-        desk.catalog, desk.old, desk.new, since=D(SINCE), anyway=True, now=evening("2026-03-16"), note="press release"
-    )
+    desk.confirm(desk.old, desk.new, since=D(SINCE), anyway=True, now=evening("2026-03-16"), note="press release")
     mine, yours = desk.catalog.add_entity("asset", []), desk.catalog.add_entity("asset", [])
     desk.catalog.add_alias(mine, yours)
     desk.run()
@@ -454,7 +452,7 @@ def test_an_undone_join_counts_until_it_was_undone(desk):
     desk.run()
     assert every(desk, "2026-03-12") == joined
     assert {d: every(desk, d) for d in apart} == apart
-    confirm(desk.catalog, desk.old, desk.new, since=D(SINCE), anyway=True, now=evening("2026-03-16"))
+    desk.confirm(desk.old, desk.new, since=D(SINCE), anyway=True, now=evening("2026-03-16"))
     desk.run()
     assert every(desk, "2026-03-12") == joined and every(desk, "2026-03-13") == apart["2026-03-13"]
     both = [{r["date"]: r["close"] for r in series(desk, id, asOf="2026-03-16")} for id in (desk.old, desk.new)]
@@ -495,7 +493,10 @@ def test_an_old_id_that_is_listed_again_stands_for_itself(desk):
     assert desk.read("company.coverage")[0]["joinsSetAside"] == 1
     # Now the other way round: what META had in between belongs to FACE.
     undo(desk.catalog, desk.old, desk.new, now=evening("2026-03-24"))
-    confirm(desk.catalog, desk.new, desk.old, since=D(again[0]), anyway=True, now=evening("2026-03-24"))
+    back = {"since": D(again[0]), "anyway": True, "now": evening("2026-03-24")}
+    with pytest.raises(NotDecided, match=f"{desk.old} was listed itself before.*--hide-bars"):
+        desk.confirm(desk.new, desk.old, **back)
+    desk.confirm(desk.new, desk.old, **back, hide_bars=True)
     desk.run()
     closes = {r["date"]: r["close"] for r in series(desk, desk.old, asOf="2026-03-24")}
     own = {r["date"]: r["close"] for r in joined[0] if r["date"] >= SINCE}

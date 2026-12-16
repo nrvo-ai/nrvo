@@ -62,16 +62,17 @@ have the catalog open:
 ```
 docker compose -f compose.market.yaml --env-file .env.market stop
 alias joins='docker compose -f compose.market.yaml --env-file .env.market run --rm analysis /app/.venv/bin/python -m analysis.ingest joins'
-joins list                         # names, symbols, days, company, the closes around the change, and what is in doubt
+joins list                         # names, symbols, days, closes around the change, every doubt, the SEC's number and names of the company
 joins confirm OLD NEW --note "..." # one history from today on; --anyway for a pair that is not proposed, --since DAY
+                                   # --hide-bars when it refuses because real prices would be left out: it names them
 joins reject OLD NEW
 joins undo OLD NEW                 # two assets again from today on; reads as of earlier days keep their answers
 docker compose -f compose.market.yaml --env-file .env.market up -d
 ```
 
 Check a proposal against the company's own announcement before you confirm it. When an old id is listed again its join is set aside by
-itself: undo it, and when the second id was a temporary symbol, join them the other way round with `--anyway --since DAY`, the day the
-old one came back. Decisions are in `catalog.duckdb` only, not in `raw/`: a rebuild keeps them, and a lost catalog loses them, so back it up.
+itself: undo it, and when the second id was a temporary symbol, join them the other way round with
+`--anyway --hide-bars --since DAY`, the day the old one came back: the temporary one's prices then stand for the days in between. Decisions are in `catalog.duckdb` only, not in `raw/`: a rebuild keeps them, and a lost catalog loses them, so back it up.
 
 A symbol is tracked once an answer of the source for it was loaded, also while it waits for its first bars
 because another company had it before: every later ingest updates it. A run shows the data that was there when

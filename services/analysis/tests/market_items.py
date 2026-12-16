@@ -10,6 +10,7 @@ from test_gscpi import workbook
 from analysis.ingest import gscpi, load, nasdaq, yahoo
 from analysis.ingest.fetch import Answer
 from analysis.ingest.load import Loader, adoptions, handovers
+from analysis.store import decisions
 from analysis.store.archive import Archive
 from analysis.store.catalog import Catalog
 from analysis.store.market import MarketStore
@@ -74,6 +75,9 @@ class World:
         return gscpi.archive_gscpi(self.archive, Answer(200, workbook(rows), "g", noon(at)))
 
     # -- what the stores hold --------------------------------------------------------------------
+
+    def confirm(self, old, new, **more):
+        return decisions.confirm(self.catalog, old, new, bar_days=self.market.bar_days, **more)
 
     def ids(self):
         """{symbol: entity id} as the files last had it."""

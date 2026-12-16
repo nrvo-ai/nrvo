@@ -130,7 +130,23 @@ def _joins(args: argparse.Namespace, settings: Settings) -> int:
         old, new = args.old, args.new
         try:
             if args.decide == "confirm":
-                since = decisions.confirm(catalog, old, new, since=args.since, anyway=args.anyway, note=args.note)
+                market = MarketStore(settings.data_dir)
+                if market.current() is None and Archive(settings.data_dir).items():
+                    raise _Refused(
+                        "the market store is not built yet: start the service, let it load and stop it again"
+                    )
+                since = decisions.confirm(
+                    catalog,
+                    old,
+                    new,
+                    bar_days=market.bar_days,
+                    since=args.since,
+                    anyway=args.anyway,
+                    hide_bars=args.hide_bars,
+                    note=args.note,
+                )
+                if hidden := decisions.hidden_days(catalog, old, new, since, market.bar_days):
+                    print(f"a joined history leaves out {decisions.told(hidden)}")
                 print(f"joined: {new} continues {old} from {since} on. New runs and reads as of today (UTC) see it.")
             elif args.decide == "reject":
                 decisions.reject(catalog, old, new, note=args.note)
@@ -155,6 +171,11 @@ def _show_joins(joins: list[dict], all_of_them: bool) -> None:
         )
         if j["reason"]:
             print(f"  why: {j['reason']}")
+        for cik, names in j["companies"]:
+            told = "; ".join(
+                f"{n} ({since} to {until})" if until else f"{n} (from {since})" for n, since, until in names
+            )
+            print(f"  SEC number {cik}: {told or 'no name known'}")
         if j["came_on"]:
             print(f"  old: {j['old_symbol']}  {j['old_name']}  left on {j['left_on']}, last close {_close(j, 'old')}")
             print(f"  new: {j['new_symbol']}  {j['new_name']}  came on {j['came_on']}, first close {_close(j, 'new')}")
@@ -240,6 +261,12 @@ def _parser() -> argparse.ArgumentParser:
         if name == "confirm":
             p.add_argument("--since", type=date.fromisoformat, metavar="DAY", help="default: the day the new one came")
             p.add_argument("--anyway", action="store_true", help="although the pair is not proposed")
+            p.add_argument(
+                "--hide-bars",
+                action="store_true",
+                help="although the joined history will leave out prices: the new id's from before --since, or the old "
+                "one's from then on (without this the command refuses and names them)",
+            )
     stooq.add_commands(commands)
     return parser
 

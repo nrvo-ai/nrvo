@@ -173,26 +173,27 @@ def propose(con: duckdb.DuckDBPyConnection, item: Item, rows: list[sec.TickerRow
             company = new.company or old.company
             if company is None:
                 continue
-            doubt = None
+            doubts = []
             if old.company is None or new.company is None or old.company != new.company:
-                doubt = _unproven(old, new, names, listed_by_sec)
-                if doubt is None or is_other(old.name) or is_other(new.name):
+                unproven = _unproven(old, new, names, listed_by_sec)
+                if unproven is None or is_other(old.name) or is_other(new.name):
                     continue  # nothing connects them
+                doubts.append(unproven)
             key = old.id + new.id
-            before = last.get(key)
-            closes = archived.get(key) or _known_closes(before)
-            if doubt is None:
-                rivals = [
-                    a
-                    for a in (*_near(left, old.left, RIVAL_DAYS), *_near(came, old.left, RIVAL_DAYS))
-                    if a.id not in (old.id, new.id)
-                    and not is_other(a.name)
-                    and (a.company == company or any(sec.same_name(n, a.name) for n in names[company]))
-                ]
-                doubt = _doubt(old, new, rivals, names[company], closes)
+            closes = archived.get(key) or _known_closes(last.get(key))
+            companies = {old.company, new.company} - {None}
+            theirs = [n for c in sorted(companies) for n in names[c]]
+            rivals = {
+                a.id: a
+                for a in (*_near(left, old.left, RIVAL_DAYS), *_near(came, old.left, RIVAL_DAYS))
+                if a.id not in (old.id, new.id)
+                and not is_other(a.name)
+                and (a.company in companies or any(sec.same_name(n, a.name) for n in theirs))
+            }
+            doubts += _doubts(old, new, list(rivals.values()), theirs, closes)
             found[key] = Proposal(
-                old.id, new.id, company, "unsure" if doubt else "proposed", doubt, old.symbol, old.name,
-                new.symbol, new.name, old.left, new.first_day, *(astuple(closes) if closes else ()),
+                old.id, new.id, company, "unsure" if doubts else "proposed", "; ".join(doubts) or None, old.symbol,
+                old.name, new.symbol, new.name, old.left, new.first_day, *(astuple(closes) if closes else ()),
             )  # fmt: skip
     for key, p in last.items():
         if key not in found and p.verdict != "withdrawn":
@@ -236,31 +237,37 @@ def _unproven(
     return None
 
 
-def _doubt(old: _Asset, new: _Asset, rivals: list[_Asset], names: list[str], closes: Closes | None) -> str | None:
-    """Why two assets of one company may not be one security; None when nothing is left to doubt."""
+def _doubts(old: _Asset, new: _Asset, rivals: list[_Asset], names: list[str], closes: Closes | None) -> list[str]:
+    """Every reason why the two may not be one security. ``names``: the SEC's of their companies."""
+    doubts = []
     if new.first_day != old.left:
-        return f"the new one came on {new.first_day} and the old one left on {old.left}"
+        doubts.append(f"the new one came on {new.first_day} and the old one left on {old.left}")
     shares = []
     for a in (old, new):
         described = description(a.name, names)
         if described is None:
-            return f"none of the SEC's names of the company begins the exchange's name {a.name!r}"
-        if (share := plain_share(described)) is None:
-            return f"not plainly common stock, ordinary shares or ADSs: {described or a.name!r}"
-        shares.append((described, share))
-    if shares[0][1] != shares[1][1]:
-        return f"the exchange describes them differently: {shares[0][0]!r} and {shares[1][0]!r}"
+            doubts.append(f"none of the SEC's names of the company begins the exchange's name {a.name!r}")
+        elif (share := plain_share(described)) is None:
+            doubts.append(f"not plainly common stock, ordinary shares or ADSs: {described or a.name!r}")
+        else:
+            shares.append((described, share))
+    if len(shares) == 2 and shares[0][1] != shares[1][1]:
+        doubts.append(f"the exchange describes them differently: {shares[0][0]!r} and {shares[1][0]!r}")
     if rivals:
-        return f"another share of the company came or left within {RIVAL_DAYS} days: {rivals[0].symbol}"
+        symbols = ", ".join(sorted(a.symbol or a.name for a in rivals))
+        doubts.append(f"another share of the company came or left within {RIVAL_DAYS} days: {symbols}")
     if closes is None:
-        return f"no closes within {PRICE_DAYS} days on both sides of the change to compare"
+        # For other pairs nobody looks (``closes``).
+        if new.first_day == old.left and old.company == new.company:
+            doubts.append(f"no closes within {PRICE_DAYS} days on both sides of the change to compare")
+        return doubts
     ratio = closes.new_close * closes.split / closes.old_close
     if not 1 / PRICE_RATIO <= ratio <= PRICE_RATIO:
-        return (
+        doubts.append(
             f"the price went from {closes.old_close:g} to {closes.new_close:g} over the change"
             + (f", with a split of {closes.split:g}:1" if closes.split != 1 else "")
         )  # fmt: skip
-    return None
+    return doubts
 
 
 # -- closes ----------------------------------------------------------------------------------

@@ -460,11 +460,15 @@ A pair is `proposed` when all of this holds:
 - the last close of the old one and the first close of the new one, both within 10 days of the change, differ by at most a factor of 1.5 after the
   splits in between.
 
-A pair is `unsure`, with the reason, when one of these fails and something still connects the two: they are of one company by the SEC's
+A pair is `unsure`, with every reason, when one of these fails and something still connects the two: they are of one company by the SEC's
 list, with at most 30 days between leaving and coming; or the old one's exchange name agrees with a name of the new one's company (with no
 company, or another company number, of its own), or the new one's with a name of the old one's company; or the SEC's list gives
 the new symbol to the old one's company under a name that the exchange's does not agree with. A later list can change a verdict: prices, for
 example, come later.
+
+**What an operator cannot confirm,** because the joined history would hide real prices: a second old id for a new id that already continues
+another one (a chain is fine), a day `since` on or before the old id's last day in the files, and a fund on either side. A new id that was listed, or
+has bars of its own, before `since`, and an old id with bars on `since` or later, need a flag of their own (`--hide-bars`); the refusal names the bars.
 
 **Not reported,** because nothing in the sources connects the two, or too little:
 
@@ -485,7 +489,7 @@ So the absence of a pair proves nothing.
   that have none, such as the SEC's own.
 - **`company.history`**: `params { ids, attrs: ["ticker"|"name"|"sic"|"company"] (default all) }`; rows `{entityId, sourceId, attr, value,
   validFrom, validTo, knownAt, knownBasis}`: every version known by `asOf` of the facts of the asset, of the ids it continues and of its company
-  (`sourceId`: whose fact it is), by attribute and then `validFrom`. `validTo` is exclusive and null when open; a later row for the same attribute and
+  (`sourceId`: whose fact it is), by attribute and then `validFrom`. `validTo` is exclusive, and null when open or after `asOf`: that it would end was not known then; a later row for the same attribute and
   `sourceId` replaces an earlier one, and a null `value` ends it. The same value can come from several sources.
   Masked, it has `sic` only, in order and each code once as long as it stays the same, with `validFrom`, `validTo` and `knownAt` null: the filing
   days of a company's annual reports, or how many there are, can say which company it is.

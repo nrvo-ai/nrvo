@@ -60,7 +60,7 @@ store/   archive.py                       the raw archive: bytes, then a commit 
   User-Agent, no personal details. The one exception is `SEC_CONTACT`, which the SEC requires: the fetcher adds it, as it
   adds `FRED_API_KEY`, when it sends, only to that source's hosts (redirects included) and only over https. Neither may reach the
   archive, its metadata, an error, a log or a test; without its setting a source is `unconfigured` and sends nothing. A refusal (401, 403, 451, 999, repeated 429) stops the source; never
-  work round it. Yahoo's endpoint is unofficial and may go away: it is one adapter behind `bars`.
+  work round it, not even by asking for another address of it in the same ingest. Yahoo's endpoint is unofficial and may go away: it is one adapter behind `bars`.
 - **Identity.** When the files do not prove that two listings are one company, they are two entities (an
   alias can join them later). An alias counts from the UTC day of its `known_at` until that of its undoing: for any other day
   every answer is the one without it. `live_ids_sql` in `store/catalog.py` is the one rule for which aliases count and where
@@ -70,12 +70,13 @@ store/   archive.py                       the raw archive: bytes, then a commit 
   source: `handovers` is decided at fetch time and archived, and only bars that continue the asset's own stored ones
   are loaded from before. That they differ from the former holder's proves nothing. Absence from a file is not a reason for a delisting.
   Bars are fetched only with the listings of the last session at hand, and never loaded past that day.
-- **Nothing is joined automatically.** `propose` in `ingest/proposals.py` only writes `join_proposals` down, and any doubt makes a pair `unsure` with
-  its reason. Only the operator's command (`store/decisions.py`) writes `aliases`, and only adds to it: a decision is not ingested data, so no
+- **Nothing is joined automatically.** `propose` in `ingest/proposals.py` only writes `join_proposals` down, and any doubt makes a pair `unsure`; its
+  reason names them all. Only the operator's command (`store/decisions.py`) writes `aliases`, and only adds to it: a decision is not ingested data, so no
   load may read or write that table, and a rebuild leaves it alone. The closes a proposal rests on are archived with the list of tickers.
+  `confirm` refuses a join that would hide real prices; the caller gives it the days of the bars (`MarketStore.bar_days`), the catalog has none.
 - **What cannot be settled is marked, not deleted:** an action missing from one answer is in doubt (`action_doubts`)
   until a later one settles it, whatever else that answer lists; bars from before an asset's listing stay and say so (`beforeListing`).
-- **A read must not tell of a later split:** the source's old values are adjusted and rounded. `ingest/yahoo.py` gives them
+- **A read must not tell what came later,** nor that a fact valid on `asOf` ended afterwards (`validTo`). Of a later split: the source's old values are adjusted and rounded. `ingest/yahoo.py` gives them
   by one rule whatever came later, and volumes leave the store only rounded (`_LOTS`); what is lost at the source cannot be
   hidden (the contract says how much). A new read takes bars through the SQL in `store/market.py`.
 - **One bad item never stops the others.** Whatever parsing it raises fails that item; only running out of memory or an

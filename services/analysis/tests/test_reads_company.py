@@ -9,7 +9,7 @@ from test_reads_market import Desk, evening
 
 from analysis.ingest import sec
 from analysis.reads import mask_id
-from analysis.store.decisions import confirm, undo
+from analysis.store.decisions import undo
 
 PROFILE = {
     "companyId": C,
@@ -42,7 +42,7 @@ def desk(tmp_path, monkeypatch):
     )
     d.load()
     d.old, d.new = rename(d)
-    confirm(d.catalog, d.old, d.new, now=evening("2026-03-11"))
+    d.confirm(d.old, d.new, now=evening("2026-03-11"))
     put_submissions(d, "2026-03-12", (42, submissions_body(42, "Meta Platforms, Inc.", former, sic="7370")))
     put_headers(
         d,
@@ -100,6 +100,16 @@ def test_history(desk):
     # Nothing of what came later.
     early = desk.read("company.history", {"ids": [desk.old]}, asOf="2026-03-03")
     assert "META" not in json.dumps(early) and "2026-03-04" not in json.dumps([r["validFrom"] for r in early])
+
+
+def test_an_end_that_was_still_to_come_is_not_told(desk):
+    """On the last day of a name nobody knew that it was the last one."""
+
+    def names(day):
+        rows = desk.read("company.history", {"ids": [C], "attrs": ["name"]}, asOf=day)
+        return [r["validTo"] for r in rows if r["value"] == "Facebook Inc" and r["validFrom"] == "2012-02-01"]
+
+    assert (names("2026-03-03"), names("2026-03-04")) == ([None], ["2026-03-04"])
 
 
 def test_masked_history_has_codes_only(desk):

@@ -158,7 +158,7 @@ def company_history(ctx: ReadCtx, params: dict) -> list[dict]:
             "attr": attr,
             "value": value,
             "validFrom": since,
-            "validTo": until,
+            "validTo": until if until and until <= ctx.day else None,  # a later end was not known yet
             "knownAt": utc_iso(known_at) if known_at else None,
             "knownBasis": basis,
         }
