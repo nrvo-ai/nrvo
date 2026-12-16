@@ -353,6 +353,21 @@ def test_failed_symbols_do_not_fail_the_source(s):
     assert counts(by["bars"]) == (4, 4, 0) and s.asked()[-3:] == ["AAPL", "ZIM", "BRK-B"]
 
 
+def test_a_symbol_whose_window_was_refused_is_asked_for_again_by_the_next_backfill(s):
+    s.ingest("l", ["listings"])
+    error = {"code": "Unprocessable Entity", "description": "Only 100 years worth of day granularity data are allowed"}
+    s.instead["ZIM"] = httpx.Response(422, json={"chart": {"result": None, "error": error}})
+    _, by = s.ingest("a", ["bars"], all=True)
+    assert by["bars"].status == "done" and by["bars"].failed == 1 and "ZIM (status 422: " in by["bars"].message
+    del s.instead["ZIM"]
+    before = len(s.asked())
+    s.ingest("nightly", ["bars"])
+    assert s.asked()[before:] == []  # without bars it is not tracked
+    _, by = s.ingest("b", ["bars"], all=True)
+    assert s.asked()[before:] == ["ZIM"] and s.ranges()["ZIM"] == "full" and by["bars"].failed == 0
+    assert s.stored()["ZIM"] == 30
+
+
 def test_many_failures_are_named_in_part(s):
     s.ingest("k", ["listings"])
     _, by = s.ingest("b", ["bars"], symbols=[f"NO{c}" for c in "ABCDEFG"])

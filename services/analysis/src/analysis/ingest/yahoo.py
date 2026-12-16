@@ -17,7 +17,7 @@ import re
 import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -31,7 +31,8 @@ PACK = 50  # answers per archive item
 
 Window = Literal["1mo", "3mo", "1y", "full"]
 
-_FULL_FROM = -2208988800  # 1900-01-01; Yahoo has nothing older
+# For some symbols Yahoo refuses daily bars of more than 100 years in one request. The oldest we know of are of 1962.
+_FULL = timedelta(days=99 * 365)
 # Splits at least this large move a close more than a normal day does, so the closes show whether they were applied.
 _CHECK_UP, _CHECK_DOWN = 1.5, 0.67
 
@@ -109,7 +110,7 @@ def yahoo_symbol(symbol: str) -> str | None:
 def chart_url(symbol: str, now: datetime, window: Window) -> str:
     """``symbol`` is Yahoo's. ``full`` names its period: ``range=max`` may answer in weeks or months."""
     if window == "full":
-        period = f"period1={_FULL_FROM}&period2={int(now.timestamp())}"
+        period = f"period1={int((now - _FULL).timestamp())}&period2={int(now.timestamp())}"
     else:
         period = f"range={window}"
     path = quote(symbol, safe="")

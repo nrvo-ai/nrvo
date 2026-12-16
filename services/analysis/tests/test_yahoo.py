@@ -7,7 +7,7 @@ import pytest
 
 from analysis.ingest import BadAnswer
 from analysis.ingest.fetch import Answer
-from analysis.ingest.yahoo import Dividend, NoData, Split, chart_url, judge, parse_chart
+from analysis.ingest.yahoo import Dividend, NoData, Split, chart_url, is_wide, judge, parse_chart
 
 NEW_YORK = ZoneInfo("America/New_York")
 LATER = datetime(2026, 1, 5, 23, tzinfo=UTC)
@@ -160,6 +160,13 @@ def error(status, code, description, kind="chart"):
                   .encode(), "u", LATER)  # fmt: skip
 
 
+# Yahoo's own words, of December 2026.
+TOO_LONG = (
+    "1d data not available for startTime=-2208988800 and endTime=1797385736. Only 100 years worth of day granularity "
+    "data are allowed to be fetched per request."
+)
+
+
 @pytest.mark.parametrize(
     ("given", "kind"),
     [
@@ -168,7 +175,7 @@ def error(status, code, description, kind="chart"):
         (Answer(200, b'{"chart":{"result":null,"error":null}}', "u", LATER), "nothing"),
         (error(404, "Not Found", "No data found, symbol may be delisted"), "nothing"),
         (error(400, "Bad Request", "Data doesn't exist for startDate = 1, endDate = 2"), "nothing"),
-        (error(422, "Unprocessable Entity", "no data for these days"), "nothing"),
+        (error(422, "Unprocessable Entity", TOO_LONG), "nothing"),
         (error(400, "Bad Request", 'Missing value for the "interval" argument'), "other"),
         (error(500, "Internal Server Error", "data store"), "other"),
         (error(200, "Unauthorized", "Invalid Crumb", "finance"), "refused"),
@@ -310,5 +317,14 @@ def test_chart_url():
     now = datetime(2026, 1, 5, tzinfo=UTC)
     base = "https://query1.finance.yahoo.com/v8/finance/chart/"
     tail = "&interval=1d&events=div,splits"
-    assert chart_url("BRK-B", now, "full") == f"{base}BRK-B?period1=-2208988800&period2=1767571200{tail}"
+    assert chart_url("BRK-B", now, "full") == f"{base}BRK-B?period1=-1354492800&period2=1767571200{tail}"
     assert chart_url("A/B", now, "3mo") == f"{base}A%2FB?range=3mo{tail}"
+
+
+@pytest.mark.parametrize("year", [2026, 2027, 2040, 2055])
+def test_the_full_window_is_shorter_than_100_years_and_has_all_there_is(year):
+    now = datetime(year, 12, 31, 23, 59, tzinfo=UTC)
+    url = chart_url("KO", now, "full")
+    start = datetime.fromtimestamp(int(url.partition("period1=")[2].partition("&")[0]), UTC)
+    assert now.replace(year=year - 100) + timedelta(days=300) < start < datetime(1962, 1, 1, tzinfo=UTC)
+    assert is_wide(url)
