@@ -62,9 +62,12 @@ export async function runLoop({
   let replaced = false;
   const withHeartbeat = async (fn) => {
     const timer = setInterval(() => {
-      ctx.call('orchestrator.heartbeat', {}).catch((e) => {
-        if (e?.code === 'not_found') replaced = true;
-      });
+      // Through a promise, so a call that throws at once can't crash the program.
+      Promise.resolve()
+        .then(() => ctx.call('orchestrator.heartbeat', {}))
+        .catch((e) => {
+          if (e?.code === 'not_found') replaced = true;
+        });
     }, heartbeatMs);
     try {
       return await fn();
@@ -117,6 +120,7 @@ export async function runLoop({
         } catch (e) {
           const end = fatal(e, { replacedOnNotFound: false });
           if (end) throw end;
+          if (replaced) throw new Exit(3);
           unacked = true;
           print(`message ${msg.id} (${msg.kind}) failed, will retry: ${say(e)}`);
         }

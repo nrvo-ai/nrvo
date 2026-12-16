@@ -69,6 +69,9 @@ const PERSON_AUTH_VARS = [
   'GIT_CONFIG_COUNT',
   'GIT_SSH',
   'GIT_SSH_COMMAND',
+  // The person's Factory token, which the factory program reads from its environment.
+  'FACTORY_TOKEN',
+  'FACTORY_URL',
 ];
 const GIT_LOCATION_VARS = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'];
 // git's tracing, which can write request headers (a token) to a terminal or a file.

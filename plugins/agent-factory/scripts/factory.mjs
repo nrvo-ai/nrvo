@@ -86,8 +86,9 @@ const yes = (answer) => /^y(es)?$/i.test(String(answer ?? '').trim());
 function readState(orc) {
   try {
     return readSettings(join(orc, STATE_FILE));
-  } catch (e) {
-    throw new SetupError(`Cannot read ${join(orc, STATE_FILE)}: ${e?.message ?? e}`);
+  } catch {
+    // Never echo the parse error: it quotes the offending line, which may be the key.
+    throw new SetupError(`${join(orc, STATE_FILE)} is malformed; fix or remove it.`);
   }
 }
 
@@ -173,11 +174,29 @@ async function excludeFromGit(orc, exec) {
 // The context the loop and the message handling run with (see lib/orchestrator-work.mjs).
 function makeContext({ orc, dataDir, creds, rpcImpl, exec, print, home, env }) {
   const file = join(orc, STATE_FILE);
-  const full = () => readSettings(file)?.data ?? {};
-  return {
+  let lastKey;
+  const full = () => {
+    let data;
+    try {
+      data = readSettings(file)?.data ?? {};
+    } catch {
+      // Never echo the parse error: it quotes the offending line, which may be the key.
+      throw new Error(`${file} is malformed; fix or remove it`);
+    }
+    if (data.key) lastKey = data.key;
+    return data;
+  };
+  const ctx = {
     orc: () => publicView(full()),
-    secrets: () => [full().key, creds.token].filter(Boolean),
-    call: (op, input = {}, opts = {}) => {
+    secrets: () => {
+      try {
+        full();
+      } catch {
+        // Keep masking the last key read.
+      }
+      return [lastKey, creds.token].filter(Boolean);
+    },
+    call: async (op, input = {}, opts = {}) => {
       const { orchestrator_id: orchestratorId, key } = full();
       const withKey = DIRECT_KEY.has(op)
         ? { ...input, orchestratorId, key }
@@ -213,9 +232,11 @@ function makeContext({ orc, dataDir, creds, rpcImpl, exec, print, home, env }) {
     print,
     now: () => Date.now(),
   };
+  full();
+  return ctx;
 }
 
-async function start({ flags, orc, dataDir, deps, print }) {
+async function start({ flags, orc, dataDir, deps, print, secrets }) {
   const { exec, rpcImpl, ask, isTTY, env, home } = deps;
   if (flags['trust-clones'] && !['yes', 'no'].includes(flags['trust-clones']))
     throw new SetupError('--trust-clones takes yes or no');
@@ -225,6 +246,9 @@ async function start({ flags, orc, dataDir, deps, print }) {
     throw new SetupError(`${orc} is a lead's folder: start the factory in another folder.`);
 
   const creds = await ensureCredentials({ dataDir, env, ask, rpcImpl });
+  secrets.push(creds.token);
+  // Not passed on to tmux and the leads: they never get the person's token from the environment.
+  delete env.FACTORY_TOKEN;
   const teamId = await pickTeam({
     teamFlag: flags.team,
     saved: before?.team_id,
@@ -234,8 +258,10 @@ async function start({ flags, orc, dataDir, deps, print }) {
     isTTY,
   });
 
-  if (!before?.orchestrator_id) {
-    const warning = `No factory is registered in ${orc}. Starting one here retires the team's running orchestrator, if any (to keep it, run this in its folder instead).`;
+  if (!before?.orchestrator_id || before.team_id !== teamId) {
+    const warning = before?.orchestrator_id
+      ? `${orc} is registered for team ${before.team_id}. Registering it for ${teamId} retires that team's running orchestrator, if any.`
+      : `No factory is registered in ${orc}. Starting one here retires the team's running orchestrator, if any (to keep it, run this in its folder instead).`;
     if (isTTY) {
       if (!yes(await ask(`${warning}\nContinue? [y/N] `))) throw new SetupError('Not started.');
     } else print(warning);
@@ -247,7 +273,7 @@ async function start({ flags, orc, dataDir, deps, print }) {
     host: hostname(),
     rpcImpl,
   });
-  if (!reg.reused && before?.orchestrator_id)
+  if (!reg.reused && before?.orchestrator_id && before.team_id === teamId)
     print(
       "The saved registration no longer answered: registered again, which retires the team's other orchestrator, if any.",
     );
@@ -278,16 +304,16 @@ async function start({ flags, orc, dataDir, deps, print }) {
   const needsReconcile = async () => {
     if (Date.now() - lastCheck < ONE_MINUTE_MS) return null;
     lastCheck = Date.now();
-    const data = readSettings(join(orc, STATE_FILE))?.data ?? {};
     return reconcileNeeded({
       orchestratorDir: orc,
-      orc: data,
+      orc: ctx.orc(),
       creds,
       rpcImpl,
       exec,
       now: Date.now(),
       home,
       claudeConfigDir: env.CLAUDE_CONFIG_DIR,
+      skip: (dir) => ctx.held?.(dir) ?? false,
     });
   };
   return deps.loop(ctx, { needsReconcile });
@@ -348,7 +374,14 @@ export async function main(argv, deps) {
       for (const f of failed) print(`  could not stop: ${f}`);
       return failed.length ? 1 : 0;
     }
-    return await start({ flags, orc, dataDir, deps, print: (l) => print(mask(l, secrets)) });
+    return await start({
+      flags,
+      orc,
+      dataDir,
+      deps,
+      secrets,
+      print: (l) => print(mask(l, secrets)),
+    });
   } catch (e) {
     try {
       secrets.push(readSettings(join(orc, STATE_FILE))?.data?.key);
@@ -392,7 +425,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     exec: defaultExec,
     platform: process.platform,
     nodeVersion: process.versions.node,
-    isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    // The answers come from stdin: a piped stdout (`| tee`) still asks.
+    isTTY: Boolean(process.stdin.isTTY),
     ask: terminalAsk,
     print: (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`),
     loop: (ctx, { needsReconcile }) =>

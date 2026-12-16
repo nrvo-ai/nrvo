@@ -257,3 +257,37 @@ test('a relative --dir is taken from where npm was run', async () => {
   assert.equal(await w.run(['start', '--dir', 'fac', '--trust-clones', 'no']), 0);
   assert.ok(existsSync(join(typedIn, 'fac', STATE_FILE)));
 });
+
+test('a malformed state file never prints the key', async () => {
+  const w = world();
+  mkdirSync(join(w.orc, '.claude'));
+  writeFileSync(
+    join(w.orc, STATE_FILE),
+    '---\nrole: orchestrator\n  key: fak_SECRETKEY999\n---\n',
+    { mode: 0o600 },
+  );
+  assert.equal(await w.run(['start', '--trust-clones', 'no']), 2);
+  assert.match(text(w), /malformed/);
+  assert.ok(!text(w).includes('fak_SECRETKEY999'), text(w));
+});
+
+test('a state file broken while running: calls fail without the key, secrets still mask it', async () => {
+  const w = world();
+  assert.equal(await w.run(['start', '--trust-clones', 'no']), 0);
+  const ctx = w.loops[0];
+  assert.ok(ctx.secrets().includes(KEY));
+  writeFileSync(join(w.orc, STATE_FILE), `---\nrole: orchestrator\n  key: ${KEY}\n---\n`);
+  assert.ok(ctx.secrets().includes(KEY));
+  await assert.rejects(ctx.call('inbox.wait', {}), (e) => !String(e.message).includes(KEY));
+});
+
+test('switching the folder to another team warns and, on a terminal, asks first', async () => {
+  const teams = [
+    { id: 't1', name: 'One', role: 'owner', personal: false },
+    { id: 't2', name: 'Two', role: 'member', personal: false },
+  ];
+  const w = world({ teams, state: saved, tty: true, answers: ['n'] });
+  assert.equal(await w.run(['start', '--team', 't2']), 2);
+  assert.match(w.asked.join('\n'), /retire/);
+  assert.ok(!w.calls.some((c) => c.op === 'orchestrator.register'));
+});

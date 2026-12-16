@@ -340,3 +340,67 @@ test('a launcher error ending "; the card is now blocked)" is only printed too',
   await handleMessage(f.ctx, msg('new_request'));
   assert.ok(!ops(f.calls).includes('cards.move'));
 });
+
+test('a crashed-twice lead is not retried or reported again within the hour', async () => {
+  let clock = NOW;
+  const f = fakeCtx({
+    statusLines: [line('a', 'building', 'active', 'gone', '/c/o/r/af-a')],
+    relaunch: () => ({ relaunched: false, crashedTwice: true, cardId: 'ca', lane: 'building' }),
+  });
+  f.ctx.now = () => clock;
+  await reconcile(f.ctx);
+  clock += 5 * 60_000;
+  await reconcile(f.ctx);
+  assert.equal(f.relaunched.length, 1);
+  assert.equal(f.printed.filter((l) => l.includes('crashed twice')).length, 1);
+  assert.equal(f.ctx.held('/c/o/r/af-a'), true);
+  clock += 61 * 60_000;
+  assert.equal(f.ctx.held('/c/o/r/af-a'), false);
+  await reconcile(f.ctx);
+  assert.equal(f.relaunched.length, 2);
+});
+
+test('a relaunch that keeps failing is reported once per half hour', async () => {
+  let clock = NOW;
+  const f = fakeCtx({
+    statusLines: [line('a', 'building', 'active', 'gone', '/c/o/r/af-a')],
+    relaunch: () => {
+      throw new Error('refusing a symlink');
+    },
+  });
+  f.ctx.now = () => clock;
+  await reconcile(f.ctx);
+  clock += 60_000;
+  await reconcile(f.ctx);
+  assert.equal(f.printed.filter((l) => l.includes('could not restart')).length, 1);
+});
+
+test('one failing card move does not stop the rest of the reconcile', async () => {
+  const f = fakeCtx({
+    statusLines: [line('a', 'building', 'active', 'gone', '/c/o/r/af-a')],
+    relaunch: () => ({ relaunched: false, crashedTwice: true, cardId: 'ca', lane: 'building' }),
+    lists: { requested: [{ id: 'r1', title: 'Waiting', createdAt: ago(5) }] },
+  });
+  const call = f.ctx.call;
+  f.ctx.call = async (op, input) => {
+    if (op === 'cards.move') {
+      f.calls.push({ op, input });
+      throw new FactoryError('bad_request', 'no');
+    }
+    return call(op, input);
+  };
+  await reconcile(f.ctx);
+  assert.deepEqual(
+    f.launched.map((l) => l.cardId),
+    ['r1'],
+  );
+  assert.ok(f.printed.some((l) => l.includes('bad_request')));
+});
+
+test('unauthenticated during the reconcile still ends it', async () => {
+  const f = fakeCtx({ lists: { requested: [{ id: 'r1', title: 'Waiting', createdAt: ago(5) }] } });
+  f.ctx.call = async () => {
+    throw new FactoryError('unauthenticated', 'bad token');
+  };
+  await assert.rejects(reconcile(f.ctx), (e) => e.code === 'unauthenticated');
+});

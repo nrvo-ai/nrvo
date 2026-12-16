@@ -57,8 +57,9 @@ async function setup({ leads = [], cards = {}, lists = {}, alive = [], orc = {} 
   };
   const home = join(root, 'home');
   mkdirSync(home);
-  const check = () =>
+  const check = (extra = {}) =>
     reconcileNeeded({
+      ...extra,
       orchestratorDir,
       orc: orcData,
       creds: { factoryUrl: f.url, token: 'tok' },
@@ -97,6 +98,18 @@ test('reconcile when a lead whose card still has it active lost its tmux session
   });
   try {
     assert.match(await s.check(), /lead/);
+  } finally {
+    await s.f.close();
+  }
+});
+
+test('a lead the caller holds back (crashed twice, relaunch failing) is not a reason', async () => {
+  const s = await setup({
+    leads: [lead('a', 1)],
+    cards: { card_1: { id: 'card_1', lane: 'building', lead: { id: 'lead_1', state: 'active' } } },
+  });
+  try {
+    assert.equal(await s.check({ skip: (dir) => dir === s.dirs[0] }), null);
   } finally {
     await s.f.close();
   }

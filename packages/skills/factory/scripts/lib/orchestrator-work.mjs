@@ -15,6 +15,10 @@
 import { clean, featureName } from './orchestrator-text.mjs';
 
 const STRANDED_MS = 10 * 60_000;
+// How long a lead is left alone after it crashed twice (the launcher's own window), or after a
+// relaunch failed, before the next try and the next printed line.
+const CRASHED_HOLD_MS = 60 * 60_000;
+const FAILED_HOLD_MS = 30 * 60_000;
 const DEFAULT_MAX_LEADS = 3;
 // The launcher ends its message with `(the card is now blocked)` or `(<reason>; the card is now blocked)`.
 const BLOCKED_SUFFIX = 'the card is now blocked)';
@@ -118,8 +122,28 @@ export async function handleMessage(ctx, msg) {
   }
 }
 
+// ctx.held(leadDir): whether a lead is held back for now (factory.mjs passes it to the
+// reconcile check too, so a held lead doesn't trigger a reconcile every minute).
+function ensureHolds(ctx) {
+  ctx.holds ??= new Map(); // leadDir -> until (ms)
+  ctx.held ??= (dir) => (ctx.holds.get(dir) ?? 0) > ctx.now();
+}
+
+// One step of the reconcile: its failure is printed and the reconcile goes on, except a refused
+// token, which ends the program.
+async function step(ctx, what, fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e?.code === 'unauthenticated') throw e;
+    ctx.print(`${what} failed: ${e?.code ? `${e.code}: ` : ''}${clean(e?.message ?? e)}`);
+    return undefined;
+  }
+}
+
 // The orchestrate skill's reconcile, in order.
 export async function reconcile(ctx) {
+  ensureHolds(ctx);
   const { lines } = await ctx.status({ prune: true });
   ctx.kept ??= new Set();
   for (const l of lines) {
@@ -134,22 +158,28 @@ export async function reconcile(ctx) {
 
   // Relaunch crashed leads: only those Factory says are still active.
   for (const s of lines.map(parseStatusLine)) {
-    if (s?.lead !== 'active' || s.tmux !== 'gone') continue;
+    if (s?.lead !== 'active' || s.tmux !== 'gone' || ctx.held(s.dir)) continue;
     let out;
     try {
       out = await ctx.relaunch(s.dir);
     } catch (e) {
-      ctx.print(`could not restart ${s.feature}: ${clean(e?.message ?? e)}`);
+      ctx.holds.set(s.dir, ctx.now() + FAILED_HOLD_MS);
+      ctx.print(
+        `could not restart ${s.feature} (trying again in 30 minutes): ${clean(e?.message ?? e)}`,
+      );
       continue;
     }
     if (out?.relaunched) ctx.print(`restarted ${s.feature}${out.fresh ? ' (from the start)' : ''}`);
     else if (out?.crashedTwice) {
+      ctx.holds.set(s.dir, ctx.now() + CRASHED_HOLD_MS);
       if (out.lane !== 'blocked')
-        await ctx.call('cards.move', {
-          cardId: out.cardId,
-          lane: 'blocked',
-          reason: `lead crashed twice; see ${orc.host}:${s.dir}`,
-        });
+        await step(ctx, `blocking card ${out.cardId}`, () =>
+          ctx.call('cards.move', {
+            cardId: out.cardId,
+            lane: 'blocked',
+            reason: `lead crashed twice; see ${orc.host}:${s.dir}`,
+          }),
+        );
       ctx.print(`${s.feature} crashed twice within an hour; its card is blocked`);
     }
   }
@@ -159,7 +189,9 @@ export async function reconcile(ctx) {
   for (const card of starting ?? []) {
     if (card.leadId || ctx.now() - Date.parse(card.updatedAt) <= STRANDED_MS) continue;
     if (!(await hasSlot(ctx))) break;
-    await startCard(ctx, card, { claim: card.orchestratorId !== orc.orchestrator_id });
+    await step(ctx, `starting card ${card.id}`, () =>
+      startCard(ctx, card, { claim: card.orchestratorId !== orc.orchestrator_id }),
+    );
   }
 
   // Waiting requests, oldest first, while there is a free slot.
@@ -172,6 +204,6 @@ export async function reconcile(ctx) {
   );
   for (const card of waiting) {
     if (!(await hasSlot(ctx))) break;
-    await startCard(ctx, card);
+    await step(ctx, `starting card ${card.id}`, () => startCard(ctx, card));
   }
 }

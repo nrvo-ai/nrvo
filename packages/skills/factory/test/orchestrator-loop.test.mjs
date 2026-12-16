@@ -177,3 +177,32 @@ test('no printed line contains the key or the token', async () => {
   assert.ok(h.printed.length > 0);
   for (const l of h.printed) assert.ok(!l.includes(KEY) && !l.includes(TOKEN), l);
 });
+
+test('a heartbeat answering not_found during a long turn exits 3 after the message', async () => {
+  const h = harness({
+    waits: [[m('a'), m('b')]],
+    handle: () => new Promise((r) => setTimeout(r, 40)),
+    onCall: async (op) => {
+      if (op === 'orchestrator.heartbeat')
+        throw new FactoryError('not_found', 'Orchestrator not found');
+    },
+  });
+  assert.equal(await runLoop(h.deps), 3);
+  assert.deepEqual(h.handled, ['a']);
+  assert.ok(h.printed.some((l) => /replaced or retired/.test(l)));
+  assert.ok(!h.printed.some((l) => /will retry/.test(l)));
+});
+
+test('a heartbeat call that throws synchronously does not crash the program', async () => {
+  const h = harness({
+    waits: [[m('a')]],
+    handle: () => new Promise((r) => setTimeout(r, 40)),
+  });
+  const call = h.deps.ctx.call;
+  h.deps.ctx.call = (op, input, opts) => {
+    if (op === 'orchestrator.heartbeat') throw new Error('state file malformed');
+    return call(op, input, opts);
+  };
+  assert.equal(await runLoop(h.deps), 0);
+  assert.deepEqual(acks(h.calls), ['a']);
+});
