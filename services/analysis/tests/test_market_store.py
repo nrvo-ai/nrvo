@@ -7,7 +7,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from analysis.store.market import MARKET_DDL, MarketStore
+from analysis.store.market import MARKET_DDL, VERSION, MarketStore
 
 SRC = Path(__file__).parent.parent / "src"
 
@@ -25,6 +25,10 @@ def files(store):
     return sorted(p.name for p in store.directory.iterdir())
 
 
+def name(seq):
+    return f"g{seq:010d}-v{VERSION}.duckdb"
+
+
 @pytest.fixture
 def store(tmp_path):
     return MarketStore(tmp_path)
@@ -36,8 +40,8 @@ def test_publishes_sealed_generations_and_keeps_two(store):
         with store.writer(seq) as con:
             add(con, seq)
     current = store.current()
-    assert (current.seq, current.path.name) == (10, "g0000000010.duckdb")
-    assert files(store) == ["g0000000004.duckdb", "g0000000010.duckdb"]
+    assert (current.seq, current.path.name) == (10, name(10))
+    assert files(store) == [name(4), name(10)]
     assert stat.S_IMODE(current.path.stat().st_mode) == 0o444
     assert seqs(current.path) == [3, 4, 10]
     with duckdb.connect(str(current.path), read_only=True) as con:
@@ -52,7 +56,7 @@ def test_a_failure_publishes_nothing(store):
         with store.writer(2) as con:
             add(con, 2)
             raise RuntimeError("stop")
-    assert files(store) == ["g0000000001.duckdb"]
+    assert files(store) == [name(1)]
     assert store.current().path.read_bytes() == before
     with pytest.raises(ValueError, match="not after"):
         with store.writer(1):
@@ -77,7 +81,7 @@ with MarketStore({str(store.directory.parent)!r}).writer(2) as con:
     assert store.current().path.read_bytes() == before
     with store.writer(2) as con:
         add(con, 2)
-    assert files(store) == ["g0000000001.duckdb", "g0000000002.duckdb"]
+    assert files(store) == [name(1), name(2)]
     assert seqs(store.current().path) == [1, 2]
 
 
@@ -105,7 +109,7 @@ def test_readers_keep_their_generation(store):
     for seq in (2, 3, 4):  # the one they hold is removed on the way
         with store.writer(seq) as con:
             add(con, seq)
-    assert not (store.directory / "g0000000001.duckdb").exists()
+    assert not (store.directory / name(1)).exists()
     assert direct.execute("SELECT count(*) FROM loads").fetchone() == (1,)
     assert attached.execute("SELECT count(*) FROM mkt.loads").fetchone() == (1,)
     attached.execute(f"ATTACH '{store.current().path}' AS newer (READ_ONLY)")
@@ -128,3 +132,15 @@ def test_a_fresh_generation_replaces_every_other_once_it_is_whole(store):
     with store.writer(2, fresh=True) as con:
         add(con, 2)
     assert store.current().seq == 2
+
+
+def test_a_crashed_cut_does_not_block_the_next_one(store):
+    for seq in (1, 2, 3):
+        with store.writer(seq) as con:
+            add(con, seq)
+    left = store.directory / "cut" / ".build.tmp"
+    left.mkdir(parents=True)
+    (left / "duckdb_temp_storage-0.tmp").write_bytes(b"x")
+    (store.directory / "cut" / ".build.wal").write_bytes(b"x")
+    assert seqs(store.exact(1)) == [1]
+    assert not left.exists()

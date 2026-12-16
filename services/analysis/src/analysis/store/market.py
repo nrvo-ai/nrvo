@@ -1,10 +1,13 @@
 """Market store: bars, corporate actions and driver values, as sealed DuckDB files built from the raw archive.
 
-``market/g<seq:010d>.duckdb`` is a **generation**: everything up to archive item ``seq``, never written again. DuckDB
-refuses to open a file for writing while the same process has it attached for reading, so the writer never opens a
-generation: it copies the latest one to ``.build.duckdb``, changes that, and renames it into place once it is whole
-and on disk. A crash leaves at worst a build file, which the next writer removes. Readers keep the file they opened;
-the newest two generations stay, so a reader that has just looked one up can still open it.
+``market/g<seq:010d>-v<VERSION>.duckdb`` is a **generation**: everything up to archive item ``seq``, never written
+again. DuckDB refuses to open a file for writing while the same process has it attached for reading, so the writer never
+opens a generation: it copies the latest one to ``.build.duckdb``, changes that, and renames it into place once it is
+whole and on disk. A crash leaves at worst a build file, which the next writer removes. Readers keep the file they
+opened; the newest two generations stay, so a reader that has just looked one up can still open it.
+
+A file of another ``VERSION``, or with none in its name, counts as none: the loader then builds the store again from
+the archive, which the service does at its start, and the first file of this version replaces the others.
 
 All tables are append-only and every row names the archive item it came from (``src_seq``): a reader that keeps to
 ``src_seq <= n`` gets the same rows from every later generation. The SQL at the end of this file does that, and says
@@ -23,7 +26,9 @@ from pathlib import Path
 
 import duckdb
 
-_GENERATION = re.compile(r"g(\d{10})\.duckdb")
+# Raise it with every change of the tables below, or of what the loader makes of the same archive.
+VERSION = 1
+_GENERATION = re.compile(rf"g(\d{{10}})-v{VERSION}\.duckdb")
 _KEPT = 2
 _CUTTING = threading.Lock()  # one cut at a time, whoever asks
 
@@ -93,6 +98,9 @@ class MarketStore:
             return []
         return sorted((Generation(p, int(m[1])) for m, p in found), key=lambda g: g.seq)
 
+    def _file(self, seq: int) -> Path:
+        return self.directory / f"g{seq:010d}-v{VERSION}.duckdb"
+
     def current(self) -> Generation | None:
         return max(self._generations(), key=lambda g: g.seq, default=None)
 
@@ -128,21 +136,21 @@ class MarketStore:
         """A file that holds the items up to ``seq`` and nothing later, to let foreign SQL near it: the generation
         ``seq`` itself, else a copy of the current one cut there, made when it is first asked for. None when the store
         does not reach ``seq``. Like a generation it can be replaced at any time."""
-        own = self.directory / f"g{seq:010d}.duckdb"
+        own = self._file(seq)
         if own.exists():
             return own
         with _CUTTING:
             current = self.current()
             if current is None or current.seq < seq:
                 return None
-            cut = self._cuts / f"{seq}.duckdb"
+            cut = self._cuts / f"{seq}-v{VERSION}.duckdb"
             if cut.exists():
                 os.utime(cut)
                 return cut
             self._cuts.mkdir(exist_ok=True)
             others = sorted(self._cuts.glob("*.duckdb"), key=lambda p: p.stat().st_mtime)
             for old in [*self._cuts.glob(".*"), *others[: len(others) + 1 - _KEPT]]:
-                old.unlink()
+                _remove(old)
             build = self._cuts / ".build"
             with duckdb.connect(str(build)) as con:
                 con.execute("SET memory_limit = '1GB'")
@@ -162,21 +170,28 @@ class MarketStore:
             raise RuntimeError(f"{wal} is not empty after the checkpoint: the build file is not whole")
         os.chmod(self._build, 0o444)
         _fsync(self._build)
-        os.rename(self._build, self.directory / f"g{seq:010d}.duckdb")
+        os.rename(self._build, self._file(seq))
         _fsync(self.directory)
         others = [g for g in self._generations() if g.seq != seq]
         for old in others if fresh else others[: 1 - _KEPT]:
             old.path.unlink()
+        kept = {g.path for g in self._generations()}
+        for old in set(self.directory.glob("g*.duckdb")) - kept:  # of another version
+            old.unlink()
         if fresh:
             shutil.rmtree(self._cuts, ignore_errors=True)
 
     def _remove_build(self) -> None:
         """The build file with its log: DuckDB would replay a log left by a crash into the next copy."""
         for path in self.directory.glob(self._build.name + "*"):
-            if path.is_dir():
-                shutil.rmtree(path)  # what DuckDB spilled to disk
-            else:
-                path.unlink()
+            _remove(path)
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path)  # what DuckDB spilled to disk
+    else:
+        path.unlink()
 
 
 def _fsync(path: Path) -> None:
@@ -190,7 +205,7 @@ def _fsync(path: Path) -> None:
 # -- reading a generation --------------------------------------------------------------------
 
 # Volumes are read in round lots and to three significant digits. A later reverse split leaves the source with less
-# exact old volumes; that the same few digits are given for everyone hides whose they are.
+# exact old volumes; with the same few digits for everyone they do not stand out.
 _LOTS = """CASE WHEN volume > 0 THEN greatest(100, round(volume, -greatest(2, floor(log10(volume)) - 2)::INTEGER))
     ELSE volume END::BIGINT AS volume"""
 

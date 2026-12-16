@@ -386,8 +386,10 @@ def test_what_the_days_say(full):
     first, second = ("03-27", 0.3, "03-27"), ("04-01", 0.5, "04-01")
     assert dividends("2026-03-26") == []
     assert dividends("2026-04-07") == [first, second]
-    assert dividends("2026-04-08") == [second]
-    assert dividends("2026-04-10") == [("04-01", 0.55, "04-10")]
+    # Missing from the answer of the 8th, and from that of a week later too.
+    assert dividends("2026-04-08") == [first, second]
+    assert dividends("2026-04-10") == [first, ("04-01", 0.55, "04-10")]
+    assert dividends("2026-04-15") == [("04-01", 0.55, "04-10")]
 
     def index(as_of):
         rows = full.read("drivers.series", {"ids": [GSCPI_ID]}, asOf=as_of)
@@ -555,6 +557,11 @@ def test_bars_from_before_a_listing_say_so(desk):
     assert (rows[new]["listedSince"], rows[new]["barsBeforeListing"]) == ("2026-03-10", 3)
     assert (rows[other]["listedSince"], rows[other]["barsBeforeListing"]) == (None, 0)
     assert desk.read("ingest.coverage")[0]["barsBeforeListing"] == 1
+    # Before its listing nobody knew of that, nor were there any downloads.
+    (early,) = desk.read("ingest.coverage", {"by": "asset", "ids": [new]}, asOf="2026-03-09")
+    assert (early["sessions"], early["listedSince"], early["barsBeforeListing"]) == (3, None, 0)
+    (early,) = desk.read("ingest.coverage", asOf="2026-03-09")
+    assert (early["barsSince"], early["barsBeforeListing"]) == (None, 0)
     sql = "SELECT count(*) FROM mkt.bars b JOIN ({}) l ON l.entity_id = b.entity_id AND b.date < l.day"
     listed = "SELECT entity_id, valid_from AS day FROM cat.entity_attrs WHERE attr = 'listed' AND src_seq IS NOT NULL "
     assert desk.query(sql.format(listed + "AND known_basis = 'published'")) == [[3]]
@@ -819,7 +826,7 @@ def test_query_sees_every_version(full):
     assert full.query("SELECT DISTINCT date FROM mkt.bar_revisions") == [["2026-03-20"]]
     assert full.query("SELECT known_on, voided FROM mkt.corporate_actions WHERE ex_date = '2026-03-27' ORDER BY 1") == [
         ["2026-03-27", False],
-        ["2026-04-08", True],
+        ["2026-04-15", True],
     ]
     assert full.query("SELECT DISTINCT known_on FROM mkt.driver_values ORDER BY 1") == [["2026-03-24"], ["2026-04-08"]]
 

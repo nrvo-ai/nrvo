@@ -43,8 +43,8 @@ A symbol is tracked once an answer of the source for it was loaded, also while i
 because another company had it before: every later ingest updates it. A run shows the data that was there when
 it started, so start a run after an ingest to see its data.
 
-**The whole market** (`--all`) is about 13,300 symbols at one request a second (`INGEST_INTERVAL_S`): some 4
-hours, about 0.8 GB more in `raw/` and 1.2 GB per generation in `market/`. Two generations stay and a third
+**The whole market** (`--all`) is about 13,300 symbols with a pause of one second (`INGEST_INTERVAL_S`) after each
+answer: some 5 hours (4.7 when the source answers in 0.25 s, 5.5 at 0.5 s), about 0.8 GB more in `raw/` and 1.2 GB per generation in `market/`. Two generations stay and a third
 exists while one is written, and SQL over older runs (`/query`) can keep two copies more, so keep 8 GB free. These figures are estimates from a run of 8 symbols. After that
 each night takes about as long (one request per symbol; every 28 days a symbol's answer covers a year instead of a
 month, to find what the source changed since), and nightly runs wait for it. It can be stopped and
@@ -63,8 +63,9 @@ before their own bars were first downloaded, have no price history here, so earl
 ### The data folder
 
 `raw/` (every download, unchanged) and `catalog.duckdb` (ids, facts, runs) are what to back up. `market/` is
-built from `raw/`: delete it with the service stopped, and the next ingest builds it again. The service upgrades an
-older catalog at start and leaves a copy in `backups/`.
+built from `raw/`: delete it with the service stopped, start the service, and it is built again. So is one
+made by a version of the service with other tables or rules; until it is done, market reads answer "being rebuilt". The
+service upgrades an older catalog at start and leaves a copy in `backups/`.
 
 **Rebuild** also the ingested facts in the catalog, with the service stopped. It builds beside the old stores and
 replaces them only when it is complete, so it needs their size again in free space:
@@ -76,7 +77,7 @@ docker compose -f compose.market.yaml --env-file .env.market up -d
 ```
 
 **Restore** `raw/` and `catalog.duckdb` from the same backup, with the service stopped. An older `raw/` beside a newer
-catalog is refused. A newer `market/` may stay: the next ingest replaces it.
+catalog is refused. A newer `market/` may stay: the service replaces it at its start.
 
 ### Stooq cross-check
 

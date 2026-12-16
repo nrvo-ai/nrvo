@@ -104,8 +104,11 @@ IngestSource { source: listings|drivers|bars, status: pending|running|done|faile
   it. When the newest listings file is older than the last closed session (its download failed, or `bars` was asked for
   alone), `bars` fails without a request and the next ingest catches up. Bars from after the day of the listings an
   answer was fetched with wait for the next ingest.
-- **An unusable source fails:** `bars` stops after a few answers in a row that are neither a chart nor the source's own
-  "unknown symbol", and is `failed` when almost none of the symbols gave a usable answer. One bad answer fails its symbol only.
+- **An unusable source fails:** `bars` stops at once when the source says that it does not want the requests (401, 403, 451,
+  999, repeated 429, or an error in its own form that says so). After 3 symbols in a row that cannot be reached, or 5
+  answers in a row that are neither a chart nor about the symbol, it asks for one that it gave before: when that does
+  not come either, `bars` stops, else the failures were those symbols' own. It is also `failed` when almost none of the
+  symbols gave a usable answer. One bad answer fails its symbol only. Symbols that failed last time are asked for last.
 - **How much is asked for:** one request per asset and night, for the last month, or from the last bar or an action in doubt
   (see Market reads) when that is longer. Every 28 days, spread over the assets, it covers a year.
 - **Order:** one ingest executes at a time. A backfill (an ingest with `symbols` or `allSymbols`) lets the other
@@ -274,8 +277,11 @@ data answers `422 no_market_data` (`permanent: false`).
 - a correction (another price or amount, an action that was taken back, moved or added late) is known on the day the
   service downloaded it: before that the earlier version is returned;
 - a split or dividend that is missing from an answer covering its day is **in doubt**: it stays valid, and the next
-  downloads reach back to it, until the answer has it on another day, or a second one at least 7 days after the first
-  still lacks it. Then it is taken back, known on that download's day. `ingest.coverage` by asset counts them
+  downloads reach back to it, until a second answer at least 7 days after the first still lacks it, or at once when the
+  answer has it on another day: the same split on a day without one, or a dividend of the same amount on a new day that is
+  nearer than half the usual distance between the asset's dividends (3 days for an asset with only one). Any other
+  dividend in the answer says nothing about the missing one. A dividend that was postponed by more can so be counted on
+  both days for some days. Then it is taken back, known on that download's day. `ingest.coverage` by asset counts them
   (`actionsInDoubt`);
 - an answer of the source that does not continue the stored history is not loaded: its closes differ by one
   ratio over all the common days or over the first of them, it has no day in common, or it lists a split that its
@@ -293,11 +299,17 @@ data answers `422 no_market_data` (`permanent: false`).
   download there are no rows: the index is revised, and what was published then is not known;
 - prices are adjusted only for splits and dividends with an ex-date on or before D.
 
-**Precision.** The source adjusts old values for later splits and rounds them, which would show on day D that a split was
-still to come. So `volume` is given to three significant digits and in hundreds of shares for every asset (a traded volume
-is at least 100; 0 stays 0), in all reads and in `mkt.*`: sums of it are as exact as that. Prices and dividends from before a later split
-are the simplest numbers (cents, fractions of a dollar, then up to 4 decimals; 6 for dividends and prices under 1 USD) that the source's value
-stands for. After a large reverse split a very small old volume can be 0 at the source and stays so.
+**Precision.** The source adjusts old values for later splits and rounds them, which could show on day D that a split was
+still to come. One rule for all assets hides that as far as the source's precision goes. `volume` is given to three significant digits and in hundreds of shares for every asset (a traded volume
+is at least 100; 0 stays 0), in all reads and in `mkt.*`: sums of it are as exact as that. For an asset that trades under about 1,000 shares a day it
+is too coarse for a liquidity screen. A price is the simplest number that the source's value stands for: in cents, then in
+64ths of a dollar, then in more decimals, 4 at most from 1 USD up and 6 below; a dividend the one with the fewest
+decimals, 6 at most.
+
+What the source has rounded away is lost. It gives 6 decimals after adjusting, so with F new shares since for one old, an
+old price or dividend is known to F millionths of a dollar: from F = 100 on, prices below 1 USD lose their 4th decimal,
+and from about 1,000 on others can lose fractions of a cent. After a very large reverse split (about 1:1000) small old
+volumes are 0 at the source and stay so. Whoever looks for such signs can still guess that an extreme split came later.
 
 **Before the listing.** When the listings files showed an asset's listing begin (a symbol that was not in the files
 before), the source can still have bars from before that day: the company's own from another market, or those of an earlier company with that

@@ -192,7 +192,7 @@ def ingest_coverage(ctx: ReadCtx, params: dict) -> list[dict]:
         f"SELECT min(valid_from) FROM cat.entity_attrs WHERE {_FROM_FILES} AND CAST(known_at AS DATE) <= ?", [ctx.day]
     ).fetchone()[0]
     # Whoever was delisted before we had both is not here, except the few whose bars came first.
-    bars_since = ctx.con.execute("SELECT min(known_on) FROM mkt.series").fetchone()[0]
+    bars_since = ctx.con.execute("SELECT min(known_on) FROM mkt.series WHERE known_on <= ?", [ctx.day]).fetchone()[0]
     if p.by == "summary":
         return [_coverage_summary(ctx, since, bars_since)]
     if p.by == "year":
@@ -307,7 +307,7 @@ def _coverage_by_asset(ctx: ReadCtx, ids: list[str]) -> list[dict]:
             CASE WHEN source.first_trade_date <= ? THEN source.first_trade_date END AS first_trade_date,
             coalesce(s.status, 'unknown') AS status, CASE WHEN l.day <= ? THEN l.day END AS listed_since,
             (SELECT count(*) FROM ({first_bars_sql(ctx.market_seq, ctx.day)}) o
-                WHERE o.{mine} AND o.entity_id = w.entity_id AND o.date < l.day) AS bars_before_listing,
+                WHERE o.{mine} AND o.entity_id = w.entity_id AND o.date < l.day AND l.day <= ?) AS bars_before_listing,
             (SELECT count(*) FROM ({doubted_actions_sql(ctx.market_seq, ctx.day)}) o WHERE o.entity_id = w.entity_id)
                 AS actions_in_doubt, h.since AS symbol_since, h.former_id AS former_holder,
             (SELECT arg_min(n.entity_id, (n.former.since, n.entity_id))
@@ -322,7 +322,7 @@ def _coverage_by_asset(ctx: ReadCtx, ids: list[str]) -> list[dict]:
         WHERE b.entity_id IS NOT NULL OR w.entity_id IN (SELECT entity_id FROM ({visible}))
         ORDER BY w.n
         """,
-        [ctx.day, ctx.day],
+        [ctx.day, ctx.day, ctx.day],
     )
     # Only the last attempt is kept, and only in the live catalog: one after the day says nothing about the day.
     fetches = ctx.live(

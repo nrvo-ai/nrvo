@@ -61,14 +61,17 @@ store/   archive.py                       the raw archive: bytes, then a commit 
   are loaded from before. That they differ from the former holder's proves nothing. Absence from a file is not a reason for a delisting.
   Bars are fetched only with the listings of the last session at hand, and never loaded past that day.
 - **What cannot be settled is marked, not deleted:** an action missing from one answer is in doubt (`action_doubts`)
-  until a later one settles it; bars from before an asset's listing stay and say so (`beforeListing`).
-- **Nothing may tell of a later split:** the source's old values are adjusted and rounded. `ingest/yahoo.py` takes the traces
-  out, and volumes leave the store only rounded (`_LOTS`). A new read takes bars through the SQL in `store/market.py`.
+  until a later one settles it, whatever else that answer lists; bars from before an asset's listing stay and say so (`beforeListing`).
+- **A read must not tell of a later split:** the source's old values are adjusted and rounded. `ingest/yahoo.py` gives them
+  by one rule whatever came later, and volumes leave the store only rounded (`_LOTS`); what is lost at the source cannot be
+  hidden (the contract says how much). A new read takes bars through the SQL in `store/market.py`.
 - **One bad item never stops the others.** Whatever parsing it raises fails that item; only running out of memory or an
   unreadable disk stops the load, which then goes on later.
 - **Foreign SQL gets a file without later rows** (`MarketStore.exact`) and an allowlist of tables (`query.py`), never a blocklist.
 - **The market store is written as a copy:** DuckDB will not open a file for writing while this process
   has it attached, so never open a generation for writing. A run keeps `market_seq`; reads stop there.
+  Raise `VERSION` in `store/market.py` with a change of its tables, or of what the loader makes of the same archive:
+  the store is then built again from `raw/`.
 - `GET /schema` is built from the DDL (`src/analysis/schema.py`). The Worker commits its answer as
   `workers/markets/src/analysis/schema.json`; after a table change regenerate it with `uv run python -m
   analysis.schema > ../../workers/markets/src/analysis/schema.json` (a test fails when it is stale).
