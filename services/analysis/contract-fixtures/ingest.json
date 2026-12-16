@@ -1,0 +1,43 @@
+{
+  "ingestId": "i_7k2m9q4x1c0zabcd",
+  "key": "nightly_20261215",
+  "status": "partial",
+  "requestedAt": "2026-12-15T22:30:01.000Z",
+  "startedAt": "2026-12-15T22:30:02.000Z",
+  "finishedAt": "2026-12-15T22:34:40.000Z",
+  "sources": [
+    {
+      "source": "listings",
+      "status": "done",
+      "startedAt": "2026-12-15T22:30:02.000Z",
+      "finishedAt": "2026-12-15T22:30:09.000Z",
+      "message": null,
+      "requested": 2,
+      "fetched": 2,
+      "failed": 0,
+      "rows": 14
+    },
+    {
+      "source": "drivers",
+      "status": "failed",
+      "startedAt": "2026-12-15T22:30:09.000Z",
+      "finishedAt": "2026-12-15T22:31:20.000Z",
+      "message": "The source did not answer (timeout, 3 tries).",
+      "requested": 1,
+      "fetched": 0,
+      "failed": 1,
+      "rows": 0
+    },
+    {
+      "source": "bars",
+      "status": "done",
+      "startedAt": "2026-12-15T22:31:20.000Z",
+      "finishedAt": "2026-12-15T22:34:40.000Z",
+      "message": "1 symbol failed: ABR$D (unknown symbol).",
+      "requested": 120,
+      "fetched": 119,
+      "failed": 1,
+      "rows": 119
+    }
+  ]
+}

@@ -19,7 +19,6 @@ export const personalTeams = sqliteTable(
 
 /**
  * The desks in use: a desk object reports itself once, on its first op (outbox `desk.indexed`).
- * The nightly cron starts a full run on each.
  */
 export const deskIndex = sqliteTable('desk_index', {
   deskId: text('desk_id').primaryKey(),

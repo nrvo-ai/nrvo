@@ -2,16 +2,16 @@
 
 ```
 agent (MCP) ──► Worker (router: auth, OAuth, MCP, /api/rpc; no assets)
-cron 22:30 UTC ─► scheduled()      │ routeOp
- weekdays         │ desks()        │
-        ┌─────────┴────────────────┴─┐
+                                   │ routeOp
+        ┌──────────────────────────┴─┐
  AccountObject (singleton)  ◄──────── DeskObject (desk:<teamId>, one per team)
  users, teams, tokens, OAuth  outbox  exposures, labels, memberships, notes, runs,
- personal_teams, desk_index   desk.   changes (the change log), outbox
-                              indexed  │ prepare, and the outbox's run.start:
+ personal_teams, desk_index   desk.   changes (the change log), outbox;
+                              indexed  its own alarm: the nightly, 22:30 UTC on weekdays
+                                       │ prepare, and the outbox's run.start:
                                        │ signed HTTP (src/analysis/client.ts)
                                        ▼
-                              services/analysis (Python): entities, runs, reads
+                              services/analysis (Python): ingests, entities, runs, reads
 ```
 
 Design: `docs/superpowers/specs/2026-12-15-market-graph-design.md` (build order item 1).
@@ -26,7 +26,8 @@ Contract: `docs/developers/market-analysis-v1.md`.
 - **Desks start lazily.** A desk has no row of its own: its object starts on the first op that
   names it. On that first op it reports itself once (a flag in its storage) to the account
   object's `desk_index` through its outbox (`desk.indexed`, as Study's spaces report to their
-  index); `AccountObject.desks()` lists the indexed desks whose team still exists.
+  index); `AccountObject.desks()` lists the indexed desks whose team still exists (nothing calls it today: the
+  nightly no longer needs a list).
 - **Authored data** is the source data of the analysis: exposures (directed links between the
   service's reference entities, with kind, effect, strength, citation date and citations), labels
   and their memberships (a hierarchy with valid time), notes and write-ups. Every write records
@@ -37,7 +38,7 @@ Contract: `docs/developers/market-analysis-v1.md`.
   service in `prepare` (one id per call, so an alias's live id is known to be its own); an
   unknown id is refused with the closest matches, an alias is stored as its live id, and an
   unreachable service refuses the write. The op's transaction then only writes.
-- **The service.** The Worker is its only caller and signs every request (HMAC over method, path,
+- **The service.** The Worker signs every request (HMAC over method, path,
   timestamp and body hash; `@nrvo/kernel/sign`). `src/analysis/contract.ts` mirrors the wire
   models; answers are checked against it, and every failure says whether a retry can help
   (`AnalysisServiceError.permanent`).
@@ -58,12 +59,25 @@ Contract: `docs/developers/market-analysis-v1.md`.
   reached; for a queued run it shows the outbox's attempts and next try. Runs are bookkeeping,
   not authored data: they are not in the change log and cannot be undone. Each change publishes
   `invalidate` (entity `run`) on the desk's topic.
-- **Nightly full runs.** The cron `30 22 * * 1-5` (22:30 UTC on weekdays, after the US close)
-  calls `scheduled()`, which reads `AccountObject.desks()` and runs the internal op
-  `runs.nightly` on each desk as the system (`runSystemOp`, attributed `system:nightly`): the
-  same as `runs.start` with scope `full`, except that while a system-requested full run is still
-  `queued` it returns that run instead of queuing another (no backlog after an outage, or when
-  the cron fires twice). The kernel keeps internal ops apart from client ones, hence the second op.
+- **Nightly full runs.** Each desk object starts its own, from its alarm (`ownAlarmAt` / `onAlarm`, as
+  Study's feeds): 22:30 UTC on weekdays, after the US close (src/nightly.ts). The time it is next
+  due is kept in the object's storage, set on the desk's first op and after each night, so it does
+  not move with the clock. When due, the object runs the internal op `runs.nightly` on itself as the
+  system (`system:nightly`) with the night's date: one run for the latest night due, however many
+  were missed while it slept. The retry (10 minutes later) is stored before the op is tried, so no
+  failure can make the alarm loop. The op is `runs.start` with scope `full`, except that it returns
+  the run that exists when that night already has one or an earlier system run is still `queued`
+  (no backlog after an outage). The kernel keeps internal ops apart from client ones, hence the
+  second op.
+- **The night's ingest.** The nightly's `run.start` message also carries the key of the service's
+  ingest for that night, `nightly_<yyyymmdd>`. Its delivery calls `POST /ingests` with that key and
+  then `POST /runs` with `afterIngest` set to it, so the run waits on the service for fresh data.
+  Both are idempotent by key and the outbox retries them together; every desk names the same key, so
+  they share one ingest. `runs.start` never starts an ingest. A message without a key (queued before
+  ingests existed) is sent as a plain run.
+- **Why no cron trigger.** On open-compute a Worker with one gets a second deployment on every deploy
+  (`workers/study/README.md`), and nobody has confirmed that they fire there. The price of the alarm:
+  a desk nobody has used since it was deployed gets its first nightly only after its next op.
 - **Reads for agents** (`src/ops/market.ts`, `src/ops/list.ts`). `market.entities` (search by
   ticker or name, or lookup by id: the source of entity ids), `market.read` (named reads with
   `asOf`) and `market.query` (guarded SQL over `run.*` and `cat.*`) are read ops: `prepare` checks

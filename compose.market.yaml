@@ -6,12 +6,14 @@ services:
   analysis:
     build: services/analysis
     image: nrvo-analysis
+    restart: unless-stopped
     environment:
       ANALYSIS_SECRET: ${ANALYSIS_SECRET:?set ANALYSIS_SECRET in .env.market}
       ANALYSIS_MASK_KEY: ${ANALYSIS_MASK_KEY:?set ANALYSIS_MASK_KEY in .env.market}
       RUN_RETENTION: ${RUN_RETENTION:-30}
+      PORT: 8791 # inside the container; PORT in .env.market is the host's
     env_file: [.env.market]
-    ports: ["127.0.0.1:8791:8791"]
+    ports: ["127.0.0.1:${PORT:-8791}:8791"]
     volumes: [marketdata:/data]
 
 volumes:

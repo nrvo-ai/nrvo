@@ -1,8 +1,12 @@
 """Named reads: the only way the Worker reads a run.
 
 Each read opens a fresh in-memory DuckDB connection with the run's two sealed files attached READ_ONLY
-(``run`` is the run file, ``cat`` the catalog frozen when the run executed), calls the read, and closes the
-connection. The live catalog is never attached here (DuckDB cannot attach a file twice in-process).
+(``run`` is the run file, ``cat`` the catalog frozen when the run executed) and the market store cut at the run's
+``market_seq`` (schema ``mkt``), calls the read, and closes the connection. The live catalog is never attached here
+(DuckDB cannot attach a file twice in-process); a read that describes the service itself is registered ``live`` and
+gets a function to query it.
+
+The market reads are in ``reads_market.py``.
 
 ``mask`` (a replay window id) replaces every value of a read's ``entity_columns`` by ``mask_id`` and drops
 every attribute but those in ``MASKED_ATTRS``, so a replaying agent cannot recognise what it reads. Request
@@ -33,11 +37,15 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from .config import Settings
 from .contract import Id, ReadRequest, ReadResult, Run
 from .runs import RunManager
-from .store.catalog import valid_attrs_sql
-from .store.tables import REGISTRY, as_of_clause, cat_file, run_file
+from .store.catalog import Catalog, visible_attrs_sql
+from .store.market import ATTACHED, MarketStore, attach_empty, create_views
+from .store.migrations import known_time_sql
+from .store.tables import REGISTRY, as_of_clause, cat_file, market_seq_of, run_file
 
 log = logging.getLogger("analysis.reads")
 MAX_BYTES = 256 * 1024
+# The writer removes a generation only after two newer ones, so one more look nearly always finds a file that stays.
+ATTACH_TRIES = 3
 # The only attributes a masked read returns; everything else can identify the entity, and a new one is
 # hidden until it is added here.
 MASKED_ATTRS = frozenset({"sic"})
@@ -56,12 +64,26 @@ class ReadError(Exception):
 
 @dataclass
 class ReadCtx:
-    """What a read sees: a connection with ``run`` and ``cat`` attached, the ``asOf`` day, the run and the mask."""
+    """What a read sees: a connection with ``run``, ``cat`` and ``mkt``, the ``asOf`` day, the run and the mask."""
 
     con: duckdb.DuckDBPyConnection
     as_of: date | None
     run: Run | None
     mask: str | None
+    # The last archive item the run sees; None: it has no market data.
+    market_seq: int | None = None
+    # How many rows the caller takes. A read may stop at one more, which tells that there are more.
+    limit: int = 2000
+    # An entity id as the caller gets it. Order ids by this: in the order of the real ones, the masked ids of two
+    # windows could be matched up.
+    shown: Callable[[str], str] = str
+    # Rows of a query on the live catalog; None unless the read is registered as ``live``.
+    live: Callable[[str, list], list[tuple]] | None = None
+
+    @property
+    def day(self) -> date:
+        """``asOf``, or today when absent: a read without it sees everything known."""
+        return self.as_of or datetime.now(UTC).date()
 
     def scan(self, table: str) -> tuple[str, str, list]:
         """``(source, where, params)`` for a registered table: ``SELECT ... FROM {source} WHERE {where}``."""
@@ -76,12 +98,18 @@ class NamedRead:
     tables: tuple[str, ...]
     entity_columns: tuple[str, ...]
     fn: Callable[[ReadCtx, dict], list[dict]]
+    # Refused with ``no_market_data`` on a run without market data.
+    market: bool = False
+    # It describes the service as it is now, so it may query the live catalog and is never masked.
+    live: bool = False
 
 
 READS: dict[str, NamedRead] = {}
 
 
-def named_read(name: str, tables: tuple[str, ...], entity_columns: tuple[str, ...]):
+def named_read(
+    name: str, tables: tuple[str, ...], entity_columns: tuple[str, ...], *, market: bool = False, live: bool = False
+):
     """Register ``fn(ctx, params) -> list[dict]``; ``tables`` must be registered computed tables."""
 
     def register(fn: Callable[[ReadCtx, dict], list[dict]]):
@@ -90,7 +118,7 @@ def named_read(name: str, tables: tuple[str, ...], entity_columns: tuple[str, ..
         for t in tables:
             if t not in REGISTRY:
                 raise ValueError(f"read {name}: table {t!r} is not registered")
-        READS[name] = NamedRead(name, tables, entity_columns, fn)
+        READS[name] = NamedRead(name, tables, entity_columns, fn, market, live)
         return fn
 
     return register
@@ -128,20 +156,38 @@ class _AttrsParams(BaseModel):
 
 @named_read("entity.attrs", (), ("entityId",))
 def entity_attrs(ctx: ReadCtx, params: dict) -> list[dict]:
-    """Attributes valid on ``asOf`` (today when absent) of ``params.ids``, from the run's frozen catalog."""
+    """Attributes of ``params.ids`` visible as of ``asOf`` (today when absent), from the run's frozen catalog.
+
+    A masked read never returns a backfilled fact: nothing says it was public by ``asOf``. Nor does it say when a fact
+    was known: the exact time of a publication can identify the entity.
+    """
     ids = _AttrsParams.model_validate(params).ids
-    day = ctx.as_of or datetime.now(UTC).date()
+    visible = visible_attrs_sql(ctx.day, masked=ctx.mask is not None, table="cat.entity_attrs")
     rows = ctx.con.execute(
-        f"SELECT entity_id, attr, value FROM ({valid_attrs_sql('cat')}) "
-        "WHERE entity_id IN (SELECT unnest($2)) ORDER BY entity_id, attr",
-        [day, ids],
+        f"SELECT entity_id, attr, value, known_at, known_basis FROM ({visible}) "
+        "WHERE entity_id IN (SELECT unnest(?)) ORDER BY entity_id, attr",
+        [ids],
     ).fetchall()
     if ctx.mask:
         rows = [r for r in rows if r[1] in MASKED_ATTRS]
-    return [{"entityId": e, "attr": a, "value": v} for e, a, v in rows]
+    return [
+        {
+            "entityId": e,
+            "attr": a,
+            "value": v,
+            "knownAt": utc_iso(known_at) if known_at and not ctx.mask else None,
+            "knownBasis": basis,
+        }
+        for e, a, v, known_at, basis in rows
+    ]
 
 
 # -- execution ---------------------------------------------------------------------------------
+
+
+def utc_iso(t: datetime) -> str:
+    """A catalog TIMESTAMP (UTC, naive) as a time on the wire."""
+    return t.isoformat(timespec="milliseconds") + "Z"
 
 
 def json_safe(v: Any) -> Any:
@@ -200,43 +246,110 @@ def attach(con: duckdb.DuckDBPyConnection, alias: str, path) -> None:
         raise ReadError("read_failed", "The run could not be read.", permanent=False, status=503) from None
 
 
+def attach_catalog(con: duckdb.DuckDBPyConnection, path) -> None:
+    """Attach a run's frozen catalog as ``cat``, always with today's columns.
+
+    One frozen before known time stays as it is on disk: it is attached as ``cat_file`` and ``cat`` is views
+    over it, so reads and ad-hoc SQL see every run the same way.
+    """
+    attach(con, "cat", path)
+    columns = con.execute(
+        "SELECT column_name FROM duckdb_columns() WHERE database_name = 'cat' AND table_name = 'entity_attrs'"
+    ).fetchall()
+    if ("known_basis",) in columns:
+        return
+    con.execute("DETACH cat")
+    attach(con, "cat_file", path)
+    con.execute("ATTACH ':memory:' AS cat")
+    con.execute("CREATE VIEW cat.entities AS SELECT * FROM cat_file.entities")
+    con.execute("CREATE VIEW cat.aliases AS SELECT * FROM cat_file.aliases")
+    con.execute(f"CREATE VIEW cat.entity_attrs AS {known_time_sql('cat_file.entity_attrs')}")
+
+
+def attach_market(con: duckdb.DuckDBPyConnection, market: MarketStore, seq: int | None, exact: bool) -> None:
+    """The views ``mkt.*`` over the current generation, cut at ``seq``; empty ones when the run has no market data.
+
+    Any generation from ``seq`` on gives the same rows. An older one, or none, means the store is being rebuilt.
+    ``exact``: over a file without anything later, for SQL that is not ours.
+    """
+    if seq is None:
+        attach_empty(con)
+        create_views(con, None)
+        return
+    for _ in range(ATTACH_TRIES):
+        current = market.current()
+        if current is None or current.seq < seq:
+            raise ReadError(
+                "read_failed", "The market data is being rebuilt; retry later.", permanent=False, status=503
+            )
+        path = current.path
+        try:
+            if exact and (path := market.exact(seq)) is None:
+                continue
+            quoted = str(path).replace("'", "''")
+            con.execute(f"ATTACH '{quoted}' AS {ATTACHED} (READ_ONLY)")
+        except duckdb.IOException:
+            if not path.exists():
+                continue  # newer generations have replaced it since we looked
+            log.exception("attaching %s failed", path)
+            break
+        create_views(con, seq)
+        return
+    raise ReadError("read_failed", "The market data could not be read.", permanent=False, status=503)
+
+
 @contextlib.contextmanager
 def open_run_view(
-    settings: Settings, runs: RunManager, owner: str, run_id: str | None
-) -> Iterator[tuple[Run, duckdb.DuckDBPyConnection]]:
-    """The chosen run and a fresh connection with ``run`` and ``cat`` attached READ_ONLY; closed on exit."""
+    settings: Settings, runs: RunManager, owner: str, run_id: str | None, *, exact: bool = False
+) -> Iterator[tuple[Run, duckdb.DuckDBPyConnection, int | None]]:
+    """The chosen run, a fresh connection with ``run`` and ``cat`` attached READ_ONLY and the views ``mkt.*``, and the
+    run's ``market_seq``; closed on exit. ``exact`` as in ``attach_market``."""
     run = choose_run(runs, owner, run_id)
     con = duckdb.connect(":memory:")
     try:
         attach(con, "run", run_file(settings.data_dir, run.run_id))
-        attach(con, "cat", cat_file(settings.data_dir, run.run_id))
-        yield run, con
+        attach_catalog(con, cat_file(settings.data_dir, run.run_id))
+        market_seq = market_seq_of(con, "run.run_info")
+        attach_market(con, MarketStore(settings.data_dir), market_seq, exact)
+        yield run, con, market_seq
     finally:
         con.close()
 
 
-def execute_read(settings: Settings, runs: RunManager, req: ReadRequest) -> ReadResult:
+def execute_read(settings: Settings, runs: RunManager, catalog: Catalog, req: ReadRequest) -> ReadResult:
+    """``catalog`` is the live one; only a ``live`` read gets to query it."""
     read = READS.get(req.name)
     if read is None:
         raise ReadError("unknown_read", f"No read named {req.name!r}; known: {', '.join(sorted(READS))}.")
     as_of = date.fromisoformat(req.as_of) if req.as_of else None
+    if req.mask and read.live:
+        raise ReadError("hindsight", f"{req.name} describes the service as it is today; a masked read refuses it.")
     if req.mask and as_of is None:
         raise ReadError("hindsight", "A masked read needs asOf.")
-    with open_run_view(settings, runs, req.owner, req.run_id) as (run, con):
+    with open_run_view(settings, runs, req.owner, req.run_id) as (run, con, market_seq):
         if req.mask and date.fromisoformat(run.snapshot_at[:10]) > as_of:
             raise ReadError("hindsight", "The run's authored snapshot was taken after asOf; a masked read refuses it.")
+        if read.market and market_seq is None:
+            raise ReadError(
+                "no_market_data",
+                "This run was made without market data. Start a new full run and read that one once it is done.",
+                permanent=False,
+            )
+        ctx = ReadCtx(con=con, as_of=as_of, run=run, mask=req.mask, market_seq=market_seq, limit=req.limit)
+        if req.mask:
+            ctx.shown = lambda id: mask_id(settings.mask_key, req.mask, id)
+        if read.live:
+            ctx.live = lambda sql, params: catalog.cursor().execute(sql, params).fetchall()
         try:
-            rows = read.fn(ReadCtx(con=con, as_of=as_of, run=run, mask=req.mask), req.params)
+            rows = read.fn(ctx, req.params)
         except ValidationError as e:
             first = e.errors()[0]
             where = ".".join(["params", *(str(p) for p in first["loc"])])
             raise ReadError("invalid_request", f"{where}: {first['msg']}") from None
     if req.mask:
-        key = settings.mask_key
-        rows = [
-            {k: mask_id(key, req.mask, v) if k in read.entity_columns and v is not None else v for k, v in r.items()}
-            for r in rows
-        ]
+        masked = read.entity_columns
+        rows = [{k: ctx.shown(v) if k in masked and v is not None else v for k, v in r.items()} for r in rows]
+        rows.sort(key=lambda r: [r[c] or "" for c in masked if c in r])
     kept, truncated = cap([json_safe(r) for r in rows], req.limit)
     if req.mask and _REAL_ID.search(json.dumps(kept)):
         log.error("read %s: a real entity id reached a masked result; refused", req.name)

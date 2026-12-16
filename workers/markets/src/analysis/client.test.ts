@@ -7,7 +7,15 @@ import { SIG_HEADER, TS_HEADER, verifyRequest } from '@nrvo/kernel/sign';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { AnalysisServiceError, analysisService } from './client.ts';
-import { AuthoredId, AuthoredSnapshot, Id, ReadRequest, RunRequest } from './contract.ts';
+import {
+  AuthoredId,
+  AuthoredSnapshot,
+  Id,
+  Ingest,
+  IngestRequest,
+  ReadRequest,
+  RunRequest,
+} from './contract.ts';
 
 const env = { ANALYSIS_URL: 'http://analysis.test/', ANALYSIS_SECRET: 's3cret' };
 
@@ -18,6 +26,8 @@ const SeedEntities = z.array(
 
 const SCHEMAS: Record<string, z.ZodType> = {
   'entities.json': SeedEntities,
+  'ingest-request.json': IngestRequest,
+  'ingest.json': Ingest,
   'read-request.json': ReadRequest,
   'run-request.json': RunRequest,
   'snapshot.json': AuthoredSnapshot,
@@ -66,6 +76,19 @@ describe('analysis contract', () => {
   });
 });
 
+describe('IngestRequest', () => {
+  it('never takes an empty source list, or symbols with allSymbols', () => {
+    expect(IngestRequest.parse({ key: 'k_1' })).toEqual({
+      key: 'k_1',
+      sources: null,
+      symbols: null,
+      allSymbols: false,
+    });
+    for (const bad of [{ sources: [] }, { symbols: [] }, { symbols: ['AAPL'], allSymbols: true }])
+      expect(IngestRequest.safeParse({ key: 'k_1', ...bad }).success).toBe(false);
+  });
+});
+
 describe('AuthoredId', () => {
   it("takes any [a-z0-9_.] id of 1 to 128 characters, not only newScopedId's layout", () => {
     for (const ok of ['exp_desk.team_7k2m9q4x1c0zab.0000000000000a', 'x_zim_wmt', 'a'.repeat(128)])
@@ -95,6 +118,7 @@ describe('analysisService', () => {
       key: 'k_1',
       owner: 'team_7k2m9q4x1c0zab',
       baseRunId: null,
+      afterIngest: null,
     });
     expect(await verifyRequest('s3cret', 'POST', '/runs', body, post!.headers)).toBe(true);
     expect(await verifyRequest('other', 'POST', '/runs', body, post!.headers)).toBe(false);
@@ -110,6 +134,21 @@ describe('analysisService', () => {
     expect(await verifyRequest('s3cret', 'GET', '/entities', new Uint8Array(), get!.headers)).toBe(
       true,
     );
+  });
+
+  it('startIngest posts the request with its defaults', async () => {
+    const ingest = (fixtures as Record<string, unknown>)[
+      '../../../../services/analysis/contract-fixtures/ingest.json'
+    ];
+    const seen = stub(() => Response.json(ingest));
+    expect(await analysisService(env).startIngest({ key: 'nightly_20261215' })).toEqual(ingest);
+    expect(seen[0]!.url).toBe('http://analysis.test/ingests');
+    expect(await seen[0]!.json()).toEqual({
+      key: 'nightly_20261215',
+      sources: null,
+      symbols: null,
+      allSymbols: false,
+    });
   });
 
   it('the signature mismatch message names ANALYSIS_SECRET', async () => {

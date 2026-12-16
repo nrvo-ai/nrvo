@@ -131,7 +131,7 @@ export const runs = sqliteTable(
     serviceRunId: text('service_run_id'),
     status: text('status', { enum: RUN_STATUSES }).notNull().default('queued'),
     error: text('error'),
-    /** The user id of whoever asked, or `system:<name>` for the system (the nightly cron). */
+    /** The user id of whoever asked, or `system:<name>` for the system (`system:nightly`: the desk's alarm). */
     requestedBy: text('requested_by').notNull(),
     createdAt: now('created_at'),
   },
