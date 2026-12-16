@@ -744,6 +744,11 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> dict[str, s
         def factor(day: date, splits: list[yahoo.Split] = chart.splits) -> float:
             return math.prod(x.ratio for x in splits if x.ex_date > day)
 
+        def amount_slack(day: date) -> float:
+            # With a split since, what the source has rounded can also tip our own last decimal.
+            f = factor(day)
+            return 1e-6 * f + (1.01e-4 if f != 1 else 0)
+
         first, last = (bars.date[0], bars.date[-1]) if bars.date else (None, None)
         con.execute(
             "INSERT INTO new_series VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -767,7 +772,7 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> dict[str, s
                 ],
             )
         actions = [(x.ex_date, "split", x.ratio, None, 0.0) for x in chart.splits]
-        actions += [(x.ex_date, "dividend", None, x.amount, 1e-6 * factor(x.ex_date)) for x in chart.dividends]
+        actions += [(x.ex_date, "dividend", None, x.amount, amount_slack(x.ex_date)) for x in chart.dividends]
         for x in chart.splits:
             if x.ex_date > s.until:
                 con.execute("INSERT INTO next_splits VALUES (?, ?, ?)", [s.entity_id, x.ex_date, x.ratio])

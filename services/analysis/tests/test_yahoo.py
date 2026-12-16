@@ -136,6 +136,25 @@ def test_a_price_is_only_as_exact_as_the_source():
     assert bars.close[:2] == [10.124, 0.731]
 
 
+@pytest.mark.parametrize("factor", [2, 3, 4, 7, 8, 28])
+def test_old_dividends_do_not_show_whether_a_split_came_later(factor):
+    """Amounts with 2 to 6 decimals, halves and 32nds: the same stored ones, all in 4 decimals at most."""
+    paid = [0.0425, 0.12, 0.15625, 0.21875, 0.16875, 0.171875, 0.3333, 1.993107, 0.083333, 0.416667, 0.123456, 0.00003]
+    days = [str(date(1998, 1, 1) + timedelta(days=i)) for i in range(len(paid))]
+    bars = [*((d, 10.0, 1) for d in days), ("2020-08-31", 10.0, 1)]
+
+    def amounts(f, splits):
+        given = [(d, round(a / f, 6)) for d, a in zip(days, paid, strict=True) if round(a / f, 6)]
+        return [d.amount for d in parse_chart(answer(bars, splits, given), LATER).dividends]
+
+    plain = amounts(1, [])
+    assert plain == [0.0425, 0.12, 0.1562, 0.2188, 0.1688, 0.1719, 0.3333, 1.9931, 0.0833, 0.4167, 0.1235, 0.0001]
+    split = amounts(factor, [("2020-08-31", factor, 1)])
+    assert len(split) >= len(paid) - 1  # the smallest can be 0 at the source
+    off = 0 if factor < 10 else 1.01e-4  # from there on the source's rounding can tip the last decimal
+    assert all(abs(a - b) <= off and round(a, 4) == a for a, b in zip(split, plain, strict=False))
+
+
 def error(status, code, description, kind="chart"):
     return Answer(status, json.dumps({kind: {"result": None, "error": {"code": code, "description": description}}})
                   .encode(), "u", LATER)  # fmt: skip

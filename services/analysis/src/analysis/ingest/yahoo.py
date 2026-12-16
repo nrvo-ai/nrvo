@@ -360,14 +360,15 @@ def _price(value: float | None, factor: float) -> float | None:
 
 
 def _amount(value: float, factor: float) -> float:
-    """A dividend as paid: the number with the fewest decimals that the source's 6 can stand for."""
+    """A dividend as paid, in 4 decimals: the number with the fewest that the source's 6 can stand for. More would be
+    there only when no split came later. One too small for them is 0.0001, not nothing."""
     raw = value * factor
     if not math.isfinite(raw):
         raise BadAnswer(f"a dividend of {raw}")
-    return next(
-        (near for n in range(6) if (near := round(raw, n)) > 0 and abs(near - raw) <= _SOURCE_STEP * factor),
-        round(raw, 6),
-    )
+    # The 5th decimal is only there to round a half like 0.15625 the same way whatever the factor.
+    near = (round(raw, n) for n in range(6))
+    simple = next((x for x in near if x > 0 and abs(x - raw) <= _SOURCE_STEP * factor), raw)
+    return max(round(simple, 4), 0.0001)
 
 
 def _in_order(open_: float | None, high: float | None, low: float | None, close: float) -> tuple:

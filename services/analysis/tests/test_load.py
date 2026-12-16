@@ -603,6 +603,27 @@ def test_a_dividend_on_a_day_nearby_has_moved(w, known):
     assert [a[-1] for a in actions(w)[-2:]] == ["2026-12-11"] * 2
 
 
+def test_a_later_split_changes_no_dividend(w):
+    """Its rounding at the source can tip the last decimal that we keep. A real change still shows."""
+    before, paid = [b for b in YEAR if b[0] < "2026-12-09"], [("2026-11-09", 0.123449), ("2026-12-01", 0.5)]
+    put(w, "2026-12-09", before, dividends=paid)
+    split = {"splits": [("2026-12-09", 7, 1)]}
+    after = [*before, ("2026-12-09", 100.0, 1000)]
+    answer = json.loads(chart("AAA", after, dividends=paid, **split))
+    dividends = answer["chart"]["result"][0]["events"]["dividends"]
+    dividends["2026-11-09"]["amount"] = 0.017636  # times 7: 0.123452
+    w.put_bars("2026-12-10", ("AAA", E1, json.dumps(answer).encode()))
+    assert [r.status for r in w.load()] == ["loaded"]
+    assert [a[1] for a in actions(w)] == ["dividend", "dividend", "split"]
+    put(w, "2026-12-11", after, dividends=[paid[0], ("2026-12-01", 0.51)], **split)
+    assert actions(w)[3:] == [("2026-12-01", "dividend", 0.51, False, "2026-12-11")]
+
+
+def test_a_tiny_dividend_is_there(w):
+    put(w, "2026-01-09", WEEK, dividends=[("2026-01-07", 0.00002)])
+    assert actions(w) == [("2026-01-07", "dividend", 0.0001, False, "2026-01-07")]
+
+
 def test_another_amount_nearby_is_another_dividend(w):
     put(w, "2026-12-09", [b for b in YEAR if b[0] < "2026-12-09"], dividends=[("2026-12-08", 0.5)])
     put(w, "2026-12-11", [b for b in YEAR if b[0] < "2026-12-11"], dividends=[("2026-12-10", 0.7)])

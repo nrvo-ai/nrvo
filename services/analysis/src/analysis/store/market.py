@@ -27,7 +27,7 @@ from pathlib import Path
 import duckdb
 
 # Raise it with every change of the tables below, or of what the loader makes of the same archive.
-VERSION = 1
+VERSION = 2
 _GENERATION = re.compile(rf"g(\d{{10}})-v{VERSION}\.duckdb")
 _KEPT = 2
 _CUTTING = threading.Lock()  # one cut at a time, whoever asks
