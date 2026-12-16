@@ -303,6 +303,7 @@ class Wanted:
     company_id: str
     about: str
     url: str
+    failed: bool = False  # the last answer was not usable
 
 
 def wanted(con: duckdb.DuckDBPyConnection, kind: str, companies: Sequence[str] | None, today: date) -> list[Wanted]:
@@ -313,28 +314,29 @@ def wanted(con: duckdb.DuckDBPyConnection, kind: str, companies: Sequence[str] |
     retry = f"(error IS NULL OR tried_on + {AGAIN_DAYS} <= $today)"
     if kind == "submissions":
         rows = con.execute(
-            f"SELECT company_id, cik FROM companies WHERE {mine} AND {retry} AND "
+            f"SELECT company_id, cik, error IS NOT NULL FROM companies WHERE {mine} AND {retry} AND "
             f"(submissions_on IS NULL OR stale OR submissions_on + {AGAIN_DAYS} <= $today) "
             "ORDER BY error IS NOT NULL, submissions_on NULLS FIRST, company_id",
             params,
         ).fetchall()
-        return [Wanted(kind, id, cik, sec.submissions_url(cik)) for id, cik in rows]
+        return [Wanted(kind, id, cik, sec.submissions_url(cik), failed) for id, cik, failed in rows]
     todo = f"(state IS NULL OR (state = 'failed' AND tried_on + {AGAIN_DAYS} <= $today))"
     of_mine = f"company_id IN (SELECT company_id FROM companies WHERE {mine})"
     if kind == "pages":
         rows = con.execute(
-            f"SELECT company_id, name FROM company_pages WHERE {todo} AND {of_mine} "
+            f"SELECT company_id, name, state IS NOT NULL FROM company_pages WHERE {todo} AND {of_mine} "
             "ORDER BY state IS NOT NULL, filing_to DESC, name",
             params,
         ).fetchall()
-        return [Wanted(kind, id, name, sec.page_url(name)) for id, name in rows]
+        return [Wanted(kind, id, name, sec.page_url(name), failed) for id, name, failed in rows]
+    todo = todo.replace("state", "f.state").replace("tried_on", "f.tried_on")
     rows = con.execute(
-        "SELECT f.company_id, f.accession, c.cik FROM company_filings f JOIN companies c USING (company_id) "
-        f"WHERE {todo.replace('state', 'f.state').replace('tried_on', 'f.tried_on')} AND f.{of_mine} "
+        "SELECT f.company_id, f.accession, c.cik, f.state IS NOT NULL FROM company_filings f "
+        f"JOIN companies c USING (company_id) WHERE {todo} AND f.{of_mine} "
         "ORDER BY f.state IS NOT NULL, f.filed_on DESC, f.accession, f.company_id",
         params,
     ).fetchall()
-    return [Wanted(kind, id, a, sec.filing_url(cik, a)) for id, a, cik in rows]
+    return [Wanted(kind, id, a, sec.filing_url(cik, a), failed) for id, a, cik, failed in rows]
 
 
 def companies_of(con: duckdb.DuckDBPyConnection, assets: Sequence[str], day: date) -> list[str]:

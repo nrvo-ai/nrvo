@@ -10,6 +10,7 @@ from fake_sources import Service
 from sec_items import accession, cik, header_body, page_body, page_name, submissions_body, tickers_body
 
 from analysis.ingest import companies, companies_job, sec
+from analysis.store.decisions import confirm, reject, undo
 
 CONTACT = "Test Desk test-contact"
 # The SEC's number of each listed asset of the fake exchange files.
@@ -143,7 +144,8 @@ def test_a_refusal_stops_and_keeps_what_came(desk):
     del desk.sec.instead[refused]
     desk.sec.asked.clear()
     desk.companies("two")
-    assert desk.sec.asked[1:] == [f"{accession(ZIM, y)}.txt" for y in (2012, 2011)]
+    # What was refused comes last.
+    assert desk.sec.asked[1:] == [f"{accession(ZIM, y)}.txt" for y in (2011, 2012)]
 
 
 def test_a_bad_answer_fails_alone(desk):
@@ -255,7 +257,8 @@ def test_a_night_counts_every_request_and_the_time(desk, monkeypatch):
     desk.now += timedelta(days=1)
     monkeypatch.setattr(companies_job, "NIGHTLY_MINUTES", 1 / 60)  # one wait between two requests
     _, source = desk.companies("two")
-    assert source.status == "done" and "more answers are wanted" in source.message
+    # The page of older reports waits since the night before.
+    assert source.status == "done" and "to be asked again later: 1." in source.message
     assert desk.sec.asked == ["company_tickers_exchange.json", header_name(2025)]
 
 
@@ -290,3 +293,126 @@ def test_nothing_is_asked_twice_when_another_ingest_goes_first(desk, monkeypatch
     assert desk.ingests.wait_idle(20) and posted and source.status == "done"
     headers = [f for f in desk.sec.asked if f.endswith(".txt")]
     assert len(headers) == len(set(headers)) == len(years)
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_an_address_that_is_always_refused_stops_one_night_not_all(desk, status):
+    years = range(2000, 2012)
+    filings = [(accession(ZIM, y), "20-F", f"{y}-03-01") for y in (2025, *years)]
+    desk.sec.files[f"CIK{cik(ZIM)}.json"] = submissions_body(ZIM, "ZIM Integrated Shipping", filings=filings)
+    for y in years:
+        body = header_body(ZIM, accession(ZIM, y), "ZIM LTD", "4412", f"{y}0301120000", f"{y}0301")
+        desk.sec.files[header_name(y)] = body
+    desk.sec.instead[header_name(2025)] = httpx.Response(status)
+    _, source = desk.companies("one", symbols=["ZIM"])
+    # It comes first, and the source stops there.
+    assert source.status == "failed" and desk.sec.asked[-1] == header_name(2025)
+    assert {f for f in desk.sec.asked if f.endswith(".txt")} == {header_name(2025)}
+    desk.sec.asked.clear()
+    desk.now += timedelta(days=1)
+    desk.companies("two", all=True)
+    assert desk.cat("SELECT count(*) FROM company_filings WHERE state = 'loaded'") == [(len(years),)]
+    assert desk.sec.asked[-1] == header_name(2025)
+    # After three refusals it is left alone for four weeks.
+    desk.now += timedelta(days=1)
+    desk.companies("three")
+    desk.sec.asked.clear()
+    desk.now += timedelta(days=1)
+    _, source = desk.companies("four")
+    assert source.status == "done" and "to be asked again later: 1." in source.message
+    assert header_name(2025) not in desk.sec.asked
+
+
+def test_a_company_that_did_not_answer_once_comes_before_the_reports(desk, monkeypatch):
+    desk.sec.instead[f"CIK{cik(BRK)}.json"] = httpx.Response(503)
+    _, source = desk.companies("one", symbols=["BRK.B"])
+    assert "to be asked again later: 1." in source.message
+    del desk.sec.instead[f"CIK{cik(BRK)}.json"]
+    desk.sec.asked.clear()
+    desk.now += timedelta(days=1)
+    desk.companies("two", symbols=["ZIM", "BRK.B"])
+    reports = [i for i, f in enumerate(desk.sec.asked) if f.endswith(".txt")]
+    assert reports and desk.sec.asked.index(f"CIK{cik(BRK)}.json") < reports[0]
+
+
+def test_companies_that_stay_useless_do_not_keep_the_reports_waiting(desk, monkeypatch):
+    """They come due together, four weeks after they failed."""
+    monkeypatch.setattr(companies_job, "USELESS", 2)
+    useless = {s: f"Useless {w} Corp" for s, w in (("USA", "Alpha"), ("USB", "Beta"), ("USC", "Gamma"))}
+    desk.listed = [*desk.listed, *useless.items()]
+    desk.sec.files["company_tickers_exchange.json"] = tickers_body(
+        (ZIM, "ZIM Integrated Shipping", "ZIM"), *((10 + i, n, s) for i, (s, n) in enumerate(useless.items()))
+    )
+    for symbol in useless:  # one at a time, so that none gives up
+        desk.companies(f"fail_{symbol.lower()}", symbols=[symbol])
+    assert desk.cat("SELECT count(*) FROM companies WHERE error IS NOT NULL") == [(3,)]
+    desk.now += timedelta(days=companies.AGAIN_DAYS)
+    desk.sec.asked.clear()
+    _, source = desk.companies("later", symbols=["ZIM", *useless])
+    assert desk.cat("SELECT count(*) FROM company_filings WHERE state = 'loaded'") == [(3,)]
+    assert source.status == "done" and source.failed == 3
+    first = min(desk.sec.asked.index(f"CIK{cik(10 + i)}.json") for i in range(3))
+    assert first > max(i for i, f in enumerate(desk.sec.asked) if f.endswith(".txt"))
+
+
+# -- a tracked asset under a new id ----------------------------------------------------------
+
+
+def renamed(desk):
+    """ZIM is tracked by three nights, then it is NEWZ in the files and at the SEC. Returns a night's run."""
+    desk.listed = [(s, n + " Ordinary Shares" if s == "ZIM" else n) for s, n in desk.listed]
+    count = iter(range(99))
+
+    def night():
+        desk.now += timedelta(days=3 if desk.now.weekday() == 4 else 1)
+        desk.requests.clear()
+        ingest, _ = desk.ingest(f"night{next(count)}")
+        assert ingest.status == "done", ingest
+        return desk.asked()
+
+    desk.ingest("first", symbols=["ZIM"])
+    night(), night()
+    desk.listed = [("NEWZ", "Beta Lines Ltd. Ordinary Shares") if s == "ZIM" else (s, n) for s, n in desk.listed]
+    desk.sec.files["company_tickers_exchange.json"] = tickers_body(
+        (ZIM, "Beta Lines Ltd.", "NEWZ"), (BRK, "BERKSHIRE HATHAWAY INC", "BRK-B")
+    )
+    former = [("ZIM Integrated Shipping", "2010-01-04", str(desk.now.date()))]
+    desk.sec.files[f"CIK{cik(ZIM)}.json"] = submissions_body(ZIM, "Beta Lines Ltd.", former, sic="4412")
+    return night
+
+
+def verdict(desk):
+    rows = desk.cat("SELECT old_id, new_id, verdict FROM join_proposals ORDER BY src_seq DESC LIMIT 1")
+    return rows[0] if rows else (None, None, None)
+
+
+def test_nightlies_alone_find_a_rename(desk):
+    """A proposal needs closes of the new id, which nobody tracks yet."""
+    night = renamed(desk)
+    for _ in range(12):
+        night()
+        if verdict(desk)[2] == "proposed":
+            break
+    assert verdict(desk)[2] == "proposed"
+    assert "NEWZ" in night() and "BRK.B" not in desk.asked()
+
+
+@pytest.mark.parametrize("fetched", [False, True])
+def test_a_rejected_pair_is_fetched_only_when_it_was_before(desk, fetched):
+    night = renamed(desk)
+    while verdict(desk)[0] is None or (fetched and "NEWZ" not in desk.stored()):
+        night()
+    reject(desk.app.state.catalog, *verdict(desk)[:2], now=desk.now)
+    assert ("NEWZ" in night()) == fetched
+
+
+def test_after_an_undone_join_both_ids_stay_tracked(desk):
+    night = renamed(desk)
+    while verdict(desk)[2] != "proposed":
+        night()
+    catalog, (old, new, _) = desk.app.state.catalog, verdict(desk)
+    # The source went on to answer for the old symbol until the files had left it out for five days.
+    confirm(catalog, old, new, bar_days=desk.ingests._market.bar_days, hide_bars=True, now=desk.now)
+    assert "NEWZ" in night()
+    undo(catalog, old, new, now=desk.now)
+    assert "NEWZ" in night()

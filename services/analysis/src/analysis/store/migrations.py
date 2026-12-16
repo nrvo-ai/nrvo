@@ -275,6 +275,7 @@ def _companies(con: duckdb.DuckDBPyConnection) -> None:
             about VARCHAR NOT NULL,
             tries INTEGER NOT NULL,
             tried_on DATE NOT NULL,
+            refused BOOLEAN NOT NULL,
             error VARCHAR NOT NULL
         );
         CREATE TABLE join_proposals (

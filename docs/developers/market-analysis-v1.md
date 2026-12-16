@@ -77,7 +77,9 @@ IngestRequest { key: string, sources: ["listings"|"drivers"|"bars"|"companies"] 
 
 - `symbols`: tickers as the listings files spell them (`BRK.B`, `ABR$D`). The full history of each is fetched
   the first time, and once an answer was loaded, it is tracked: every later ingest keeps it up to date.
-  So is an asset that takes the symbol of a tracked one.
+  So is an asset that takes the symbol of a tracked one, and the new id of a pair (see Joined assets) whose old id is
+  tracked, as long as the pair is `proposed` or `unsure`: a verdict needs its closes. Once it has an answer it stays
+  tracked, also when the pair is rejected or the join undone; a pair rejected before that adds nothing.
 - `allSymbols: true`: the same for every listed symbol. Sent together with `symbols` it is
   `422 invalid_request`.
 - With neither, they cover the assets already tracked.
@@ -118,11 +120,13 @@ IngestSource { source: listings|drivers|bars|companies, status: pending|running|
 - **`companies`** asks for the SEC's list of tickers, then, for each company of the symbols, its submissions, their older
   pages and the headers of its annual reports. It asks again for the submissions after 28 days, or when the company's
   name or tickers changed, and for what failed after 28 days; a report is read once. A nightly ingest stops after 900 requests
-  (repeated ones count) or 30 minutes, whichever comes first, and the next one goes on from there. What got no answer is asked for last
-  in the next ingests, and after three of them only every 28 days. After 3 in a row without an answer it asks for something that
+  (repeated ones count) or 30 minutes, whichever comes first, and the next one goes on from there. What got no answer is asked for after the
+  rest in the next ingests, and after three of them only every 28 days; but of the submissions that got none once, three go before
+  the reports. Then comes what had a useless answer before, and last what the SEC refused. `message` says how many addresses wait
+  after no answer or a refusal. After 3 in a row without an answer it asks for something that
   came before: when that does not come either (or the same happened three times in a row), the source fails, else the failures were
-  those addresses' own. It also fails when the SEC refuses, after 5 useless answers in a row, and when the list of tickers cannot be
-  used.
+  those addresses' own. It also fails, at once, when the SEC refuses (403, or 429 again and again), when the list of tickers cannot be used, and
+  after useless answers about 5 companies in a row, unless the last had one before and something that came still comes.
 - **Order:** one ingest executes at a time. A backfill (an ingest with `symbols` or `allSymbols`) lets the other
   waiting ingests go first between its batches, so it never holds up a nightly one.
 - **Restarts:** an ingest survives a restart of the service: it resumes, and does not fetch again what it

@@ -24,6 +24,7 @@ from ..config import Settings
 from ..contract import Ingest, IngestRequest
 from ..store.archive import Archive, Item
 from ..store.catalog import Catalog
+from ..store.decisions import joins_sql
 from ..store.market import ATTACHED, MarketStore, doubted_actions_sql
 from . import BadAnswer, gscpi, nasdaq, sec, yahoo
 from .companies_job import CompaniesJob, Counts, GaveUp
@@ -617,6 +618,13 @@ class IngestManager:
         tracked |= {live.get(id, id) for id in tracked}
         # The tracked company itself under a new name, for all the files say.
         tracked |= {id for id, h in passed.items() if not tracked.isdisjoint(h["from"])}
+        # What may continue a tracked asset, as long as nobody has decided: a proposal needs its closes, and if it is
+        # the one, its prices go on. Once it has an answer it stays tracked like any other, whatever is decided.
+        today = self._clock().astimezone(UTC).date()
+        pairs = self._catalog.cursor().execute(joins_sql(today, "old_id, new_id, status")).fetchall()
+        open_ones = {(old, new) for old, new, status in pairs if status in ("proposed", "unsure")}
+        while more := {new for old, new in open_ones if old in tracked} - tracked:
+            tracked |= more
         return _Bars({id: s for s, id in listed.items() if id in tracked}, {})
 
     def _take_up(self, job: _Job, b: _Bars) -> None:

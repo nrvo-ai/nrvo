@@ -50,7 +50,8 @@ Prices need the listings of the last session, so leave `listings` in when you na
 **Companies** (`companies`, the last source) covers the same symbols as `bars`: the SEC's list of tickers, then for each
 company its submissions, their older pages and the headers of its annual reports, for the industry code on the day of
 each report. A company is asked about again after 28 days, or when its name or tickers change; a failed answer is
-tried again after 28 days, and an address that gave none is asked last in the next ingests. A nightly ingest stops after 900 requests
+tried again after 28 days, and an address that gave none, or was refused, is asked for after the
+rest in the next ingests; the source's message says how many wait. A nightly ingest stops after 900 requests
 or 30 minutes and the next one goes on from there. One started by
 hand (with `--symbols` or `--all`) goes on until it has everything: for the whole market expect about 120,000 requests, 41 to 50 hours
 at one second each (an estimate). Other ingests go first in the meantime. `company.coverage` says how far it is.
@@ -75,7 +76,8 @@ itself: undo it, and when the second id was a temporary symbol, join them the ot
 `--anyway --hide-bars --since DAY`, the day the old one came back: the temporary one's prices then stand for the days in between. Decisions are in `catalog.duckdb` only, not in `raw/`: a rebuild keeps them, and a lost catalog loses them, so back it up.
 
 A symbol is tracked once an answer of the source for it was loaded, also while it waits for its first bars
-because another company had it before: every later ingest updates it. A run shows the data that was there when
+because another company had it before: every later ingest updates it. The new id of a pair that nobody has decided is fetched too
+when its old id is tracked, so nightly ingests alone bring a rename to `proposed`. Once fetched it stays tracked, whatever you decide. A run shows the data that was there when
 it started, so start a run after an ingest to see its data.
 
 **The whole market** (`--all`) is about 13,300 symbols with a pause of one second (`INGEST_INTERVAL_S`) after each

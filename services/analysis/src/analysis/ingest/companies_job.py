@@ -5,8 +5,8 @@ their older pages and the headers of the annual reports, each only when it is mi
 from the catalog, so the next ingest goes on where one was cut short or had enough for one night.
 
 An answer that came is archived, and the load notes what is wrong with it. One that did not come at all leaves nothing
-to load: it is noted in ``sec_misses`` and asked for last from then on, so that a few addresses that never answer cannot
-keep the others from their turn.
+to load: it is noted in ``sec_misses``, a refusal too. What failed before has its turn in ``_TURNS``, after the rest, so
+that a few addresses that never answer cannot keep the others from being asked.
 """
 
 from collections.abc import Callable, Sequence
@@ -31,6 +31,15 @@ _ARCHIVE = {
     sec.PAGES: sec.archive_pages,
     sec.HEADERS: sec.archive_headers,
 }
+# Whether an address was asked for before, and how that ended.
+_FRESH, _AGAIN, _MISSED, _UNUSABLE, _REFUSED = range(5)
+# Submissions lead to all else of a company, so a few that got no answer once have another try before the reports. An
+# address that the source refused comes after everything: if it is refused again, the source stops there.
+_TURNS = [
+    (sec.SUBMISSIONS, _FRESH),
+    (sec.SUBMISSIONS, _AGAIN),
+    *((kind, state) for state in (_FRESH, _MISSED, _UNUSABLE, _FRESH, _REFUSED, _FRESH) for kind in _ARCHIVE),
+]
 LOAD_EVERY = 1000  # answers archived before they are loaded: each load copies the whole market store
 
 
@@ -82,7 +91,7 @@ class CompaniesJob:
         self._report = report
         self.counts = Counts()
         self._asked: set[str] = set()
-        self._good: dict[str, str] = {}  # the last address of each kind that answered
+        self._good: dict[str, Wanted] = {}  # the last one of each kind with a usable answer
         self._ends: datetime | None = None
         self._may_send = 0
 
@@ -95,38 +104,63 @@ class CompaniesJob:
         self._may_send = self._fetcher.sent + NIGHTLY - c.requested
         self._ends = self._clock() + timedelta(minutes=NIGHTLY_MINUTES) if nightly else None
         self._tickers(next((i for i in archived if i.kind == sec.TICKERS), None))
-        # The last time for what the late ones have added.
-        for late in (False, True, False):
-            for kind in _ARCHIVE:
-                self._fetch(kind, late)
-        self._tell(sum(len(self._todo(k, late)) for k in _ARCHIVE for late in (False, True)))
+        for kind, state in _TURNS:
+            self._fetch(kind, state)
+        self._tell(finished=True)
 
     def _enough(self) -> bool:
         return self._ends is not None and (self._fetcher.sent >= self._may_send or self._clock() >= self._ends)
 
-    def _todo(self, kind: str, late: bool) -> list[Wanted]:
-        """What is missing and was not asked for yet in this run; ``late``: of that, what did not come before."""
-        today = self._clock().astimezone(UTC).date()
+    def _missing(self) -> list[tuple[Wanted, int, int, date | None]]:
+        """``(what, its state, nights without an answer, the last of them)`` of all that is missing and was not asked
+        for yet in this run."""
+        return [m for kind in _ARCHIVE for m in self._missing_of(kind) if m[0].url not in self._asked]
+
+    def _missing_of(self, kind: str) -> list[tuple[Wanted, int, int, date | None]]:
+        today = self._today()
         cur = self._catalog.cursor()
         todo = wanted(cur, kind, companies_of(cur, self._assets, today), today)
         if self._nightly:
             named = set(todo)
             todo += [w for w in wanted(cur, kind, None, today) if w not in named]
-        misses: dict[str, tuple[date, int]] = {
-            url: (on, tries) for url, on, tries in cur.execute("SELECT url, tried_on, tries FROM sec_misses").fetchall()
+        misses = {
+            url: rest for url, *rest in cur.execute("SELECT url, tried_on, tries, refused FROM sec_misses").fetchall()
         }
-        todo = [w for w in todo if w.url not in self._asked and (w.url in misses) == late]
-        if not late:
-            return todo
-        due = [w for w in todo if misses[w.url][1] < MISSES or misses[w.url][0] + timedelta(AGAIN_DAYS) <= today]
-        return sorted(due, key=lambda w: misses[w.url])
+        found = []
+        for w in todo:
+            on, tries, refused = misses.get(w.url, (None, 0, False))
+            if on is None:
+                state = _UNUSABLE if w.failed else _FRESH
+            elif refused:
+                state = _REFUSED
+            else:
+                state = _AGAIN if kind == sec.SUBMISSIONS and tries == 1 else _MISSED
+            found.append((w, state, tries, on))
+        return found
 
-    def _tell(self, left: int | None = None) -> None:
+    def _todo(self, kind: str, state: int) -> list[Wanted]:
+        """What is to be asked for in this turn."""
+        today = self._today()
+        # One that had its second try in this run is in ``_asked``; those beyond the few wait for the later turn.
+        states = (_AGAIN, _MISSED) if state == _MISSED else (state,)
+        found = [m for m in self._missing_of(kind) if m[1] in states and m[0].url not in self._asked]
+        due = [m for m in found if m[2] < MISSES or m[3] + timedelta(AGAIN_DAYS) <= today]
+        if state in (_AGAIN, _MISSED, _REFUSED):
+            due.sort(key=lambda m: (m[3], m[2]))
+        return [w for w, *_ in due][: UNREACHABLE if state == _AGAIN else None]
+
+    def _today(self) -> date:
+        return self._clock().astimezone(UTC).date()
+
+    def _tell(self, finished: bool = False) -> None:
         c, parts = self.counts, []
         if c.failed:
             parts.append(f"{c.failed} of {c.requested} answers failed, the first: {c.first_failure}.")
-        if left:
-            parts.append(f"{left} more answers are wanted; the next ingests ask for them.")
+        if finished:
+            if left := sum(tries == 0 for _, _, tries, _ in self._missing()):
+                parts.append(f"{left} more answers are wanted; the next ingests ask for them.")
+            if waiting := sum(tries > 0 for kind in _ARCHIVE for _, _, tries, _ in self._missing_of(kind)):
+                parts.append(f"Addresses that did not answer or refused, to be asked again later: {waiting}.")
         self._report(c, " ".join(parts) or None)
 
     def _tickers(self, item: Item | None) -> None:
@@ -156,13 +190,13 @@ class CompaniesJob:
             self._tell()
             raise GaveUp(f"The SEC's list of tickers cannot be used: {row[1]}")
 
-    def _fetch(self, kind: str, late: bool) -> None:
+    def _fetch(self, kind: str, state: int) -> None:
         since_load = 0
         problem: Exception | None = None
-        todo = self._todo(kind, late)
+        todo = self._todo(kind, state)
         while todo and not problem and not self._enough():
             if self._between_packs():
-                todo = self._todo(kind, late)
+                todo = self._todo(kind, state)
             pack, todo = todo[: sec.PACK], todo[sec.PACK :]
             since_load += len(pack)
             try:
@@ -188,7 +222,7 @@ class CompaniesJob:
                 c.requested += 1
                 self._asked.add(w.url)
                 try:
-                    answer = self._fetcher.get(w.url, first_bytes=sec.HEADER_BYTES if kind == sec.HEADERS else None)
+                    answer = self._get(w)
                 except FetchFailed as e:
                     c.fail(w.about, str(e))
                     self._note_miss(w, str(e))
@@ -198,16 +232,17 @@ class CompaniesJob:
                     continue
                 except SourceRefused as e:
                     c.fail(w.about, str(e))
+                    # It can be about this address alone. We stop all the same, and ask for it last from now on.
+                    self._note_miss(w, str(e), refused=True)
                     raise
                 c.unreachable = c.excused = 0
-                self._good[kind] = w.url
                 self._forget_miss(w)
                 # Kept whatever it is: the load finds the same, notes it, and nobody asks again for a while.
                 answers.append((w.about, w.company_id, answer))
                 if why := _judge(kind, w, answer):
                     c.fail(w.about, why)
                     c.useless.add(w.company_id)
-                    if len(c.useless) >= USELESS:
+                    if len(c.useless) >= USELESS and not (w.failed and self._excuse(kind)):
                         raise GaveUp(
                             f"Gave up after the answers about {USELESS} companies in a row were not usable, the last "
                             f"one {w.about}: {why}"
@@ -215,33 +250,44 @@ class CompaniesJob:
                 else:
                     c.fetched += 1
                     c.useless.clear()
+                    self._good[kind] = w
         finally:
             if answers:
                 _ARCHIVE[kind](self._archive, answers, self._meta)
             self._tell()
 
+    def _get(self, w: Wanted) -> Answer:
+        return self._fetcher.get(w.url, first_bytes=sec.HEADER_BYTES if w.kind == sec.HEADERS else None)
+
     def _excuse(self, kind: str) -> bool:
-        """After answers in a row that did not come: whether the source still gives one that it gave before, so that it
-        was about those. One request, whose answer is not kept. Not for ever: it can fail for all but a few."""
+        """After answers in a row that did not come, or were not usable and had not been before: whether the source
+        still gives one that it gave before, so that it was about those. One request, whose answer is not kept. Not
+        for ever when none comes: it can fail for all but a few."""
         c = self.counts
         if self._enough():
             return True  # the night ends here anyway
         if c.excused >= EXCUSED:
             return False
+        good = self._good.get(kind)
         try:
-            if self._fetcher.get(self._good.get(kind, sec.TICKERS_URL), first_bytes=1024).status != 200:
+            if good:
+                if _judge(kind, good, self._get(good)):
+                    return False
+            elif self._fetcher.get(sec.TICKERS_URL, first_bytes=1024).status != 200:
                 return False
         except FetchFailed:
             return False
         c.excused, c.unreachable = c.excused + 1, 0
+        c.useless.clear()
         return True
 
-    def _note_miss(self, w: Wanted, why: str) -> None:
+    def _note_miss(self, w: Wanted, why: str, refused: bool = False) -> None:
         with self._catalog.lock:
             self._catalog.cursor().execute(
-                "INSERT INTO sec_misses (url, about, tries, tried_on, error) VALUES (?, ?, 1, ?, ?) ON CONFLICT (url) "
-                "DO UPDATE SET tries = tries + 1, tried_on = excluded.tried_on, error = excluded.error",
-                [w.url, w.about, self._clock().astimezone(UTC).date(), why],
+                "INSERT INTO sec_misses (url, about, tries, tried_on, refused, error) VALUES (?, ?, 1, ?, ?, ?) "
+                "ON CONFLICT (url) DO UPDATE SET tries = tries + 1, tried_on = excluded.tried_on, "
+                "refused = excluded.refused, error = excluded.error",
+                [w.url, w.about, self._today(), refused, why],
             )
 
     def _forget_miss(self, w: Wanted) -> None:
