@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -12,10 +13,12 @@ from fastapi.testclient import TestClient
 from analysis.app import create_app
 from analysis.config import Settings
 from analysis.contract import RunRequest
+from analysis.ingest.load import Loader
 from analysis.runs import RunManager
 from analysis.seed import seed
 from analysis.sign import sign_request
 from analysis.store.catalog import Catalog
+from analysis.store.market import MarketStore
 from analysis.store.tables import cat_file, run_file
 
 FIXTURES = Path(__file__).parent.parent / "contract-fixtures"
@@ -482,6 +485,85 @@ def test_a_waiting_run_survives_a_restart(service):
     assert done.status == "done" and market_seq(service, done) == 1
     assert len(done.orphans) == 7  # the whole snapshot was kept: this catalog knows none of its ids
     assert service.cat("SELECT request FROM runs") == [(None,)]
+
+
+@pytest.fixture
+def slow_load(monkeypatch):
+    """The load at start waits, or fails when an exception was put into ``fails``."""
+    gate, load, fails = threading.Event(), Loader.load_pending, []
+
+    def loading(self, *args):
+        assert gate.wait(10)
+        if fails:
+            raise fails[0]
+        return load(self, *args)
+
+    monkeypatch.setattr(Loader, "load_pending", loading)
+    return gate, fails
+
+
+def without_store(service):
+    """As after an update of the service with another version of the store."""
+    service.ingests.wait_idle(10)
+    service.close()
+    for path in MarketStore(service.root).directory.glob("g*"):
+        path.unlink()
+
+
+def test_a_run_waits_until_the_market_store_is_built_again(service, slow_load):
+    gate, _ = slow_load
+    gate.set()
+    service.ingest("night", ["drivers"])
+    without_store(service)
+    gate.clear()
+    service.restart()
+    first, second = start_run(service, "r1"), start_run(service, "r2", scope="authored")
+    assert not service.app.state.runs.wait_idle(0.5)
+    assert [run_now(service, r).status for r in (first, second)] == ["queued"] * 2
+    gate.set()
+    assert service.app.state.runs.wait_idle(10)
+    for run in (first, second):
+        assert run_now(service, run).status == "done" and market_seq(service, run_now(service, run)) == 1
+
+
+def test_a_run_that_waits_for_the_store_survives_a_restart(service, slow_load):
+    gate, _ = slow_load
+    gate.set()
+    service.ingest("night", ["drivers"])
+    without_store(service)
+    gate.clear()
+    service.restart()
+    run = start_run(service, "r")
+    # Stopped before the load has ended. (Closing waits for the load, so the runs are closed first.)
+    service.app.state.runs.close()
+    assert run_now(service, run).status == "queued"
+    gate.set()
+    service.restart()
+    assert service.app.state.runs.wait_idle(10)
+    assert market_seq(service, run_now(service, run)) == 1
+
+
+def test_a_load_that_fails_holds_no_run(service, slow_load):
+    gate, fails = slow_load
+    gate.set()
+    service.ingest("night", ["drivers"])
+    without_store(service)
+    gate.clear()
+    fails.append(OSError("disk"))
+    service.restart()
+    run = start_run(service, "r")
+    gate.set()
+    assert service.app.state.runs.wait_idle(10)
+    assert run_now(service, run).status == "done" and market_seq(service, run_now(service, run)) is None
+
+
+def test_a_service_without_an_archive_runs_at_once(tmp_path, slow_load):
+    service = Service(tmp_path)
+    try:
+        assert market_seq(service, done_run(service, "r")) is None
+    finally:
+        slow_load[0].set()
+        service.close()
 
 
 def test_a_run_let_go_but_not_begun_survives_a_restart(service):

@@ -152,7 +152,8 @@ def _is_wide_due(id: str, today: date, last: datetime | None) -> bool:
 
 
 class IngestManager:
-    """``on_finished`` is called with the key of each ingest once its final status is written.
+    """``on_finished`` is called with the key of each ingest once its final status is written, and ``on_loaded`` once
+    when the load at start has ended, also when it failed.
 
     ``clock`` returns an aware UTC time and ``sleep`` takes seconds; a real wait ends at once when the service stops.
     """
@@ -163,6 +164,7 @@ class IngestManager:
         catalog: Catalog,
         transport: httpx.BaseTransport,
         on_finished: Callable[[str], None] = lambda key: None,
+        on_loaded: Callable[[], None] = lambda: None,
         clock: Callable[[], datetime] | None = None,
         sleep: Callable[[float], None] | None = None,
     ):
@@ -172,6 +174,7 @@ class IngestManager:
         self._market = MarketStore(settings.data_dir)
         self._loader = Loader(self._archive, catalog, self._market)
         self._on_finished = on_finished
+        self._on_loaded = on_loaded
         self._clock = clock or _now
         self._stopping = threading.Event()
         self._wait = sleep or self._stopping.wait
@@ -276,6 +279,7 @@ class IngestManager:
                 self._load()
             except Exception:  # the ingests try again, and then it shows in their status
                 log.exception("loading the archive at start failed")
+            self._on_loaded()
             while True:
                 with self._changed:
                     self._busy = False

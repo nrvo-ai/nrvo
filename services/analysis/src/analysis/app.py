@@ -51,9 +51,15 @@ def create_app(
     """``transport`` carries the ingests' downloads. Without one nothing can be downloaded, so that only ``main``
     reaches the real sources; ``clock`` and ``sleep`` are the ingests' too (the real ones when absent)."""
     catalog = Catalog(settings.data_dir / "catalog.duckdb")
-    runs = RunManager(settings, catalog)
+    runs = RunManager(settings, catalog, loading=True)
     ingests = IngestManager(
-        settings, catalog, transport or NoNetwork(), on_finished=runs.ingest_finished, clock=clock, sleep=sleep
+        settings,
+        catalog,
+        transport or NoNetwork(),
+        on_finished=runs.ingest_finished,
+        on_loaded=runs.market_loaded,
+        clock=clock,
+        sleep=sleep,
     )
 
     @asynccontextmanager
