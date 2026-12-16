@@ -64,8 +64,10 @@ before their own bars were first downloaded, have no price history here, so earl
 
 `raw/` (every download, unchanged) and `catalog.duckdb` (ids, facts, runs) are what to back up. `market/` is
 built from `raw/`: delete it with the service stopped, start the service, and it is built again. So is one
-made by a version of the service with other tables or rules; until it is done, market reads answer "being rebuilt". The
-service upgrades an older catalog at start and leaves a copy in `backups/`.
+made by a version of the service with other tables or rules; until it is done, market reads answer "being rebuilt" and
+runs stay queued. After such an update the service does this by itself, in about 6 minutes at full size (measured on
+synthetic data). `docker stop` in the meantime ends in a kill after 10 seconds: that is safe, but the next start begins
+the rebuild again. The service upgrades an older catalog at start and leaves a copy in `backups/`.
 
 **Rebuild** also the ingested facts in the catalog, with the service stopped. It builds beside the old stores and
 replaces them only when it is complete, so it needs their size again in free space:

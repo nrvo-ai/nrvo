@@ -163,6 +163,8 @@ Run { runId, key, owner, scope, baseRunId: string|null, snapshotSeq: int, snapsh
   run left `queued` or `running` by a restart becomes `failed` with `error: "interrupted"`, except one with
   `afterIngest` that had not begun: it stays `queued` and executes as it would have.
   `startedAt` is when the run was accepted, replaced by when execution began.
+  No run begins while the service builds its market store again at start: until then they stay `queued`, also over
+  another restart, and then they have its data. If it cannot be built, they run without market data.
 - **Scope:** `full` recomputes everything. `authored` builds on a base run of the same owner:
   `baseRunId` if given, else the owner's latest `done` full run. The base used is returned as
   `baseRunId`. Failures: `no_base_run` (the owner has none), `unknown_base_run` (`baseRunId` is not a
@@ -279,9 +281,9 @@ data answers `422 no_market_data` (`permanent: false`).
 - a split or dividend that is missing from an answer covering its day is **in doubt**: it stays valid, and the next
   downloads reach back to it, until a second answer at least 7 days after the first still lacks it, or at once when the
   answer has it on another day: the same split on a day without one, or a dividend of the same amount on a new day that is
-  nearer than half the usual distance between the asset's dividends (3 days for an asset with only one). Any other
-  dividend in the answer says nothing about the missing one. A dividend that was postponed by more can so be counted on
-  both days for some days. Then it is taken back, known on that download's day. `ingest.coverage` by asset counts them
+  nearer than half the distance from the missing dividend to the asset's dividend next to it, the nearer of the two, and
+  nearer than 45 days (3 days at most for an asset with only one). Any other dividend in the answer says nothing about
+  the missing one. A dividend that was postponed by more can so be counted on both days for up to about 5 weeks. Then it is taken back, known on that download's day. `ingest.coverage` by asset counts them
   (`actionsInDoubt`);
 - an answer of the source that does not continue the stored history is not loaded: its closes differ by one
   ratio over all the common days or over the first of them, it has no day in common, or it lists a split that its
@@ -303,13 +305,17 @@ data answers `422 no_market_data` (`permanent: false`).
 still to come. One rule for all assets hides that as far as the source's precision goes. `volume` is given to three significant digits and in hundreds of shares for every asset (a traded volume
 is at least 100; 0 stays 0), in all reads and in `mkt.*`: sums of it are as exact as that. For an asset that trades under about 1,000 shares a day it
 is too coarse for a liquidity screen. A price is the simplest number that the source's value stands for: in cents, then in
-64ths of a dollar, then in more decimals, 4 at most from 1 USD up and 6 below; a dividend the one with the fewest
-decimals, 6 at most.
+64ths of a dollar, then in more decimals, 4 at most from 1 USD up and 6 below. A dividend has 4 decimals at most,
+rounded when it was paid in more; one below 0.0001 is given as 0.0001.
 
 What the source has rounded away is lost. It gives 6 decimals after adjusting, so with F new shares since for one old, an
-old price or dividend is known to F millionths of a dollar: from F = 100 on, prices below 1 USD lose their 4th decimal,
-and from about 1,000 on others can lose fractions of a cent. After a very large reverse split (about 1:1000) small old
-volumes are 0 at the source and stay so. Whoever looks for such signs can still guess that an extreme split came later.
+old price or dividend is known to F millionths of a dollar. From about F = 100 on any price or dividend can lose its 4th
+decimal, from a few hundred on a price also its 3rd, and from about 1,500 on a 64th; whole cents stay right until several
+thousand. A dividend paid in more than 4 decimals can differ by 0.0001 after smaller splits too, but nothing in the
+amount shows that. After a very large reverse split (about 1:1000) small old volumes are 0 at the source and stay so. So
+what can still tell of later splits, in prices, volumes and dividends, takes about 100:1 or more, all of them together.
+One exception: a price below 1 USD with a real 5th or 6th decimal, finer than the ticks shares are quoted in, loses the
+6th from 2:1 on and the 5th from about 10:1 on.
 
 **Before the listing.** When the listings files showed an asset's listing begin (a symbol that was not in the files
 before), the source can still have bars from before that day: the company's own from another market, or those of an earlier company with that

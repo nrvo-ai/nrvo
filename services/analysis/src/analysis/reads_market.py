@@ -246,7 +246,8 @@ def _coverage_summary(ctx: ReadCtx, since: date | None, bars_since: date | None)
             "take all price history as that of survivors only."
         )
     else:
-        note = f"Listings have been collected since {since} and prices since {bars_since or 'never yet'}. "
+        note = f"Listings have been collected since {since}"
+        note += f" and prices since {bars_since}. " if bars_since else "; no prices have been downloaded yet. "
         if n := row["delistedWithoutBars"]:
             note += f"{n} of the companies delisted since {'has' if n == 1 else 'have'} no price history here, "
             note += "nor has any delisted before. "

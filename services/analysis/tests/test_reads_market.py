@@ -657,6 +657,14 @@ def test_masked_rows_are_not_in_the_order_of_the_real_ids(desk):
     assert first["entityId"] == min(mask_id("mask-key", "w1", id) for id in ids)
 
 
+def test_coverage_before_the_first_prices(desk):
+    desk.put_listings("2026-01-02", LISTED, at="12:00")
+    desk.load()
+    desk.run()
+    (row,) = desk.read("ingest.coverage")
+    assert row["note"].startswith("Listings have been collected since 2026-01-02; no prices have been downloaded yet. ")
+
+
 def test_coverage_without_listings(apple):
     (row,) = apple.read("ingest.coverage")
     assert (row["assets"], row["unknown"], row["listedInFiles"], row["listingsSince"]) == (1, 1, 0, None)
