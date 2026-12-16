@@ -57,7 +57,9 @@ The sources:
 
 - `listings`: the exchanges' listings files (which symbols exist, their names, what was delisted);
 - `drivers`: driver series (today the NY Fed's GSCPI index);
-- `bars`: daily prices and volumes with splits and dividends, per symbol.
+- `bars`: daily prices and volumes with splits and dividends, per symbol;
+- `companies`: what the SEC says about the companies of the listed assets: their numbers (CIK), names and tickers, and
+  the industry code (SIC) in the header of each annual report.
 
 Fixtures: `services/analysis/contract-fixtures/ingest-request.json` and `ingest.json`.
 
@@ -66,26 +68,26 @@ Fixtures: `services/analysis/contract-fixtures/ingest-request.json` and `ingest.
 Body `IngestRequest`:
 
 ```
-IngestRequest { key: string, sources: ["listings"|"drivers"|"bars"] | null (default null: all of them;
+IngestRequest { key: string, sources: ["listings"|"drivers"|"bars"|"companies"] | null (default null: all of them;
                 never an empty list), symbols: [string] | null (default null; 1..2000),
                 allSymbols: bool (default false) }
 ```
 
-`symbols` and `allSymbols` say which symbols `bars` covers; they change nothing for the other sources.
+`symbols` and `allSymbols` say which symbols `bars` and `companies` cover; they change nothing for the other sources.
 
 - `symbols`: tickers as the listings files spell them (`BRK.B`, `ABR$D`). The full history of each is fetched
   the first time, and once an answer was loaded, it is tracked: every later ingest keeps it up to date.
   So is an asset that takes the symbol of a tracked one.
 - `allSymbols: true`: the same for every listed symbol. Sent together with `symbols` it is
   `422 invalid_request`.
-- With neither, `bars` covers the assets already tracked.
+- With neither, they cover the assets already tracked.
 
 Answers `200` with an `Ingest` at once; the ingest executes later, on the service:
 
 ```
 Ingest { ingestId, key, status: queued|running|done|partial|failed, requestedAt: string (ISO time),
          startedAt, finishedAt: string|null, sources: [IngestSource] }
-IngestSource { source: listings|drivers|bars, status: pending|running|done|failed,
+IngestSource { source: listings|drivers|bars|companies, status: pending|running|done|failed|unconfigured,
                startedAt, finishedAt: string|null, message: string|null,
                requested: int, fetched: int, failed: int, rows: int }
 ```
@@ -94,10 +96,12 @@ IngestSource { source: listings|drivers|bars, status: pending|running|done|faile
   now and starts nothing, whatever else the body says. Keys are global. The Worker's nightly key is
   `nightly_<yyyymmdd>` (the night's UTC date), the same from every desk, so the desks share one ingest.
 - **`status`:** `queued` (accepted, waiting), `running`, then one of `done` (every source is done), `partial`
-  (some sources failed) and `failed` (all of them failed). An ingest has **finished** when it is `done`,
+  (some sources failed) and `failed` (all of them failed). A source is `unconfigured` when the operator has not set
+  what it needs (`companies`: `SEC_CONTACT`); it was not asked and does not count, unless no other source was asked for:
+  then the ingest is `failed`. An ingest has **finished** when it is `done`,
   `partial` or `failed`.
 - **`sources`** has one entry for each source asked for. One source failing never stops the others. `requested`,
-  `fetched` and `failed` count symbols for `bars` and files for the others; `rows` is the number of rows
+  `fetched` and `failed` count symbols for `bars`, answers of the SEC for `companies` and files for the others; `rows` is the number of rows
   loaded. `message` says why a source failed. A `done` source can still have `failed` symbols: `message` then
   names the first ones.
 - **`bars` needs the listings of the last session:** a symbol can pass to another company, and only the listings show
@@ -111,6 +115,11 @@ IngestSource { source: listings|drivers|bars, status: pending|running|done|faile
   symbols gave a usable answer. One bad answer fails its symbol only. Symbols that failed last time are asked for last.
 - **How much is asked for:** one request per asset and night, for the last month, or from the last bar or an action in doubt
   (see Market reads) when that is longer. Every 28 days, spread over the assets, it covers a year.
+- **`companies`** asks for the SEC's list of tickers, then, for each company of the symbols, its submissions, their older
+  pages and the headers of its annual reports. It asks again for the submissions after 28 days, or when the company's
+  name or tickers changed, and for what failed after 28 days; a report is read once. A nightly ingest stops after 900 answers
+  and the next one goes on from there. It also stops when the SEC refuses, after 3 requests in a row that got no answer and
+  after 5 useless answers in a row.
 - **Order:** one ingest executes at a time. A backfill (an ingest with `symbols` or `allSymbols`) lets the other
   waiting ingests go first between its batches, so it never holds up a nightly one.
 - **Restarts:** an ingest survives a restart of the service: it resumes, and does not fetch again what it
@@ -169,7 +178,8 @@ Run { runId, key, owner, scope, baseRunId: string|null, snapshotSeq: int, snapsh
   `baseRunId` if given, else the owner's latest `done` full run. The base used is returned as
   `baseRunId`. Failures: `no_base_run` (the owner has none), `unknown_base_run` (`baseRunId` is not a
   `done` run of the owner).
-- **Orphans:** entity ids in the snapshot that the catalog cannot resolve (aliases are followed).
+- **Orphans:** entity ids in the snapshot that the catalog cannot resolve (aliases are followed, as known when the run
+  executes).
   `exposure` orphans carry the exposure `id` and the missing `fromId` or `toId` as `entityId`;
   `membership` orphans (asset members only) carry the membership's own `id` and the `memberId` as
   `entityId`. Orphans do not fail a run.
@@ -236,17 +246,20 @@ ReadResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: strin
 - **Reads (project 1):**
   - `run.orphans`: rows `{source, id, entityId}`, the run's orphans.
   - `entity.attrs`: `params.ids` (`[string]`, required); rows `{entityId, attr, value,
-    knownAt, knownBasis}`, the attributes valid on `asOf` and known by then, as under Known time (`ticker`, `name`, `sic`, `exchange`, `listed`, `delisted`, `delist_reason`).
+    knownAt, knownBasis}`, the attributes valid on `asOf` and known by then, as under Known time (`ticker`, `name`, `sic`, `exchange`, `listed`, `delisted`, `delist_reason`; `cik` of a company; `company`, the company id of an asset).
     `knownAt` is an ISO time, null when `knownBasis` is `backfilled`, and in every row of a masked read: the exact
-    time of a publication can identify the entity. Unknown ids give no rows.
+    time of a publication can identify the entity. Unknown ids give no rows. An old id of a joined asset gives the
+    attributes of its live id, under the id asked for (see Ids under Market reads); before the day the join was known it
+    gives its own.
 - **Market reads:** see Market reads below.
+- **Company reads:** see Company reads below.
 - **Caps:** at most `limit` rows and 256 KiB of compact JSON; rows are cut from the end and
   `truncated` is `true`. A `limit` above 2000 or below 1 is `422 invalid_request`. Rows are JSON-safe
   (dates are `YYYY-MM-DD` strings).
 - **`mask`** (replay windows): every value in a read's entity columns (`entityId` above) is replaced by
   `"x_" + hex(hmac_sha256(MASK_KEY, windowId + "|" + entityId))[:12]`, the same entity giving the same
   value in one window and a different one in another; `entity.attrs` returns only an allowlist of attributes (today `sic`); `ticker`, `name`, `exchange`,
-  `listed`, `delisted` and `delist_reason` are dropped, and a new attribute is hidden until it is added. Backfilled facts are never returned.
+  `listed`, `delisted`, `delist_reason`, `cik` and `company` are dropped, and a new attribute is hidden until it is added. Backfilled facts are never returned.
   `run.orphans` masks the orphan `id` as well as `entityId`. As a last guard, a masked result containing
   anything shaped like a real entity id is refused with `500 mask_leak` (`permanent: true`).
   Request `params` still carry **real** ids (they are matched before masking), so a replaying caller
@@ -255,7 +268,7 @@ ReadResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: strin
   market can recognise an asset from them.
   **Masked reads fail closed on hindsight:** a request with `mask` and no `asOf`, or whose run's
   `snapshotAt` falls on a day after `asOf`, is refused with `422 hindsight` (`permanent: true`). So is any masked
-  `ingest.coverage` or `ingest.status`: they describe the service as it is today.
+  `ingest.coverage`, `ingest.status` or `company.coverage`: they describe the service as it is today.
 - **Errors:** `422 unknown_read` (permanent; the message lists the known names), `422 unknown_run`,
   `422 no_run` (not permanent), `422 no_market_data` (not permanent; a market read of a run made without market
   data: start a new full run), `422 hindsight` (permanent), `422 invalid_request` (bad body, or `params` that do not fit the read),
@@ -320,10 +333,28 @@ One exception: a price below 1 USD with a real 5th or 6th decimal, finer than th
 **Before the listing.** When the listings files showed an asset's listing begin (a symbol that was not in the files
 before), the source can still have bars from before that day: the company's own from another market, or those of an earlier company with that
 symbol. Nothing tells them apart, so they are kept and marked: `beforeListing` is true on such rows of `bars.series` and
-`actions.list`, whatever `asOf` (a period is marked when it begins before that day). Masked reads leave them out.
+`actions.list`, whatever `asOf` (a period is marked when any of its days is). Masked reads leave them out.
 
-**Ids.** `ids` are entity ids, 1 to 20. One that was merged into another is read as the live one, as the catalog
-frozen in the run knows it, and its rows carry the id **asked for**. Unknown ids give no rows.
+**Ids.** `ids` are entity ids, 1 to 20. Unknown ids give no rows.
+
+**Joined assets.** When a company changes its name and its ticker, the listings files show one asset leave and another
+one come. An **alias** then says that the new id continues the old one: `since` is the new id's first listing day and
+`known_at` when that was known. An alias counts for `asOf` D only when the UTC day of its `known_at` is D or earlier. For an
+earlier D every read gives exactly what it would give without the alias: two assets, each with its own rows. A run knows the
+aliases that its frozen catalog has.
+
+From that day on the two are one asset with one history, and either id, or any in a chain of several, answers with all of it, in
+rows that carry the id **asked for**. The last id of a chain is the **live** one. Each day of the history is of one id only:
+
+- before `since`, the days from the old id's first bar to its last one are the old id's;
+- all other days, and everything from `since` on, are the new id's. Its bars from before its own listing are still marked
+  `beforeListing`, and masked reads leave them out;
+- splits and dividends follow the same days, by ex-date;
+- an old id without bars has no days: all are the new id's;
+- in a chain the oldest join comes first, and the next one adds to the history that it gives.
+
+Adjustment runs over the whole history, so a split on `since` changes the old id's bars too. Aliases that go in a circle lead to
+nobody: those ids give no rows. A driver's values are never joined: an old id gives those of the live one.
 
 Rows are ordered by `entityId` and then by date, ascending. Days are `YYYY-MM-DD`; `from` and `to` are optional and
 both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`): ask for fewer ids, or go on with
@@ -353,7 +384,8 @@ both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`):
   day the release was downloaded. The one driver today is the NY Fed Global Supply Chain Pressure Index (GSCPI):
   monthly, dated on the month's last day, in standard deviations from its average.
 - **`ingest.coverage`**: `params { by: "summary"|"year"|"asset" (default "summary"), ids (with "asset", and only then) }`.
-  It says counts, never a share alone. Never masked (`hindsight`).
+  It says counts, never a share alone. Never masked (`hindsight`). A joined asset counts once, under its live id, with its
+  whole history: its old ids are no assets of their own, and neither `delisted` nor in `delistedWithoutBars`.
   - `summary`: one row `{assets, listed, delisted, unknown, delistedWithoutBars, listedInFiles, symbolsReused,
     barsBeforeListing, bars, firstBar, lastBar, listingsSince, barsSince, note}`. `assets` have bars, and `listed`, `delisted` and `unknown` divide them; `listedInFiles` counts the assets
     the listings files show as listed, with or without bars here; `symbolsReused` counts the
@@ -369,15 +401,16 @@ both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`):
     listedSince, barsBeforeListing, actionsInDoubt, symbolSince, formerHolder, nextHolder, lastFetchStatus, lastFetchAt, lastFetchError}`. `missingSessions` counts
     the days between the first and the last bar on which some asset in the store traded and this one has no bar:
     with few assets in the store it can miss gaps. `firstTradeDate` is the source's, as the run has it (null when
-    after D). `status` is `listed`, `delisted`, or `unknown` (no listings file has shown it, or its symbol has
+    after D; of a joined asset the earliest of its ids'). `status` is `listed`, `delisted`, or `unknown` (no listings file has shown it, or its symbol has
     passed to another asset). `listedSince` is the first file day of a listing that the files showed begin (null: it was
-    in the first file), and `barsBeforeListing` how many bars are from before it. `symbolSince` is the first file day of the last symbol the asset took that another
+    in the first file); of a joined asset it is the first listing of its ids, null when one of them was in the first file.
+    `barsBeforeListing` is how many bars are marked `beforeListing`. `symbolSince` is the first file day of the last symbol the asset took that another
     one had before, and `formerHolder` the id that had it; `nextHolder` is the first id that took a symbol over
-    from this one. They are null when there is none. A new name on the same symbol is taken for a rename only
+    from this one. Both are live ids, never one that this asset is joined with, and null when there is none. A new name on the same symbol is taken for a rename only
     within 10 days of the last file, and when just legal forms differ or it keeps more than half of the old name's
     words, one of them in few names, and no other symbol came to as many of them in the same file. Any other is a
-    new asset. So the two can be one company under a new name, whose history then ends with the one id and begins
-    with the other; and when the change was before the first listings file, earlier bars may be the former
+    new asset. So the two can be one company under a new name, whose history, as long as no alias joins them, ends with the
+    one id and begins with the other; and when the change was before the first listings file, earlier bars may be the former
     holder's. Look at both before you use a long history. An asset without bars has `sessions` 0; one of which
     nothing was known by D has no row. The last fetch (`ok` or `failed`) is **live**, not the run's: only the last
     attempt is kept, so it is null when that was after D.
@@ -385,6 +418,50 @@ both included. `limit` and the 256 KiB cap cut from the end (`truncated: true`):
   `{ingestId, key, status, requestedAt, startedAt, finishedAt, source, sourceStatus, sourceStartedAt,
   sourceFinishedAt, message, requested, fetched, failed, rows}`, as under Ingests. It is the service's **live** state,
   whatever the run and `asOf`, and needs no market data. Never masked (`hindsight`).
+
+### Company reads
+
+A company is an entity of its own (kind `company`), made from its SEC number (CIK). An asset has one through its attribute
+`company`. These reads need no market data. `ids` (1 to 20) are ids of assets or of companies.
+
+**What is known when.**
+
+- The **industry code** (SIC) comes from the header of each annual report (10-K, 20-F, 40-F and their variants), which keeps the code of its
+  day. It is `published`, known at the report's acceptance by the SEC; a header without that time counts from the end of its filing
+  day in New York. The code in the SEC's current submissions is `observed` on the download.
+- The **link** from an asset to its company is `observed` when the SEC's list of tickers was first seen to have it. What it was before
+  (from the company's first filing on) is `backfilled`. So a masked read has no industry for an asset before the first list was
+  loaded; asked by the company's own id it has the codes of the reports.
+- **Names** come from the headers (`published`), from the SEC's record of former names (`backfilled`) and from the list of tickers (`observed`).
+
+**Joins.** A join makes the alias that Joined assets (Market reads) describes. It is made only when all of this holds, else the pair is `unsure`,
+with the reason, and stays two assets:
+
+- the SEC's list gave both assets the same company while they were listed;
+- the new one was first listed on the day the old one was first absent, and the old one stayed absent for 5 file days;
+- they are the same kind of security (a warrant is no common stock) with no differing class letters, and no other security of that kind
+  of the company came or left on that day;
+- the old asset's name is one of the SEC's names of the company.
+
+A join counts from the day it was decided, never before, and cannot be taken back. Changes from before the first list of tickers are not joined.
+
+- **`company.profile`**: `params { ids }`; one row per known id `{entityId, companyId, linkBasis, cik, name, sic, sicKnownAt, sicBasis,
+  division, divisionName, majorGroup, majorGroupName, industryGroup}`, as of `asOf`. `companyId` is null for an asset without a company (most funds),
+  `linkBasis` is null for a company itself. `division` (A to K) and `majorGroup` (2 digits) are the SIC manual's; `industryGroup` (3 digits) is null for codes
+  that have none, such as the SEC's own.
+- **`company.history`**: `params { ids, attrs: ["ticker"|"name"|"sic"|"company"] (default all) }`; rows `{entityId, sourceId, attr, value,
+  validFrom, validTo, knownAt, knownBasis}`: every version known by `asOf` of the facts of the asset, of the ids it continues and of its company
+  (`sourceId`: whose fact it is), by attribute and then `validFrom`. `validTo` is exclusive and null when open; a later row for the same attribute and
+  `sourceId` replaces an earlier one, and a null `value` ends it. The same value can come from several sources.
+- **`company.coverage`**: `params { by: "summary"|"joins" (default "summary") }`. The service's **live** state, whatever the run; never masked (`hindsight`).
+  - `summary`: one row `{listed, listedEtfs, withCompany, etfsWithCompany, companies, companiesRead, companiesFailed, oldestRead,
+    companiesWithReportedSic, firstReportedSic, reportsRead, reportsWaiting, reportsFailed, pagesWaiting, pagesFailed, joined, unsure, linkedSince,
+    note}`. `listed` counts the assets in the last listings file and `withCompany` those with a company; `companies` are all those linked,
+    `companiesRead` those whose submissions were read. `note` says in words what is missing.
+  - `joins`: the last verdict on each pair `{oldId, newId, companyId, verdict: "joined"|"unsure", reason, since, decidedAt}`, the unsure ones first.
+
+In a masked read `cik`, `name` and `sicKnownAt` (`knownAt`) are null, `companyId` and `sourceId` are masked like `entityId`, and
+`company.history` has `sic` only.
 
 ### GET /entities
 
@@ -404,11 +481,13 @@ no value on that day.
 - **Search:** `GET /entities?q=<text>&asOf=<YYYY-MM-DD>&limit=<n>`: `q` non-empty, `asOf` optional,
   `limit` default 10, max 50 (else `422 invalid_request`). Ordered by score, then name. `score` is 3 for
   an exact ticker match (case-insensitive), 2 for a name prefix, 1 for a name that contains the text.
-  Nothing matching gives `[]`. Search finds tickers and names, never ids.
+  Nothing matching gives `[]`. Search finds tickers and names, never ids. The ticker or name that an old id of a joined
+  asset has on `asOf` finds the asset too: its hit is the live id, once, with the live id's ticker and name and the best
+  score. (A ticker that has ended, as a delisted one has, is found only with an `asOf` from before that.)
 - **Lookup by id:** `GET /entities?ids=<id>,<id>,…&asOf=<YYYY-MM-DD>`: 1 to 50 comma-separated ids, each
   `[a-z0-9_]+` (else `422 invalid_request`); `limit` does not apply. One hit per known id, in the order
-  given, with `score` 0. Aliases are followed: the hit's `id` is the live id, which differs from the id
-  asked for when that one was merged. Unknown ids are left out, so a caller that must tell which id
+  given, with `score` 0. Aliases known by `asOf` are followed: the hit's `id` is the live id, which differs from the id
+  asked for when another one continues that one. Unknown ids are left out, so a caller that must tell which id
   became which asks for one id per call.
 
 ## Ad-hoc SQL
@@ -435,10 +514,13 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
   `cat.entity_attrs` and `cat.aliases`. The live catalog is not visible. Unlike `/read`, `asOf` is not
   applied: the SQL filters `data_through` and dates itself. `cat.entity_attrs` holds every fact, with `known_at`
   (a UTC `TIMESTAMP`), `known_basis`, `recorded_at` (when the row was written) and `src_seq` (the raw archive item
-  it came from, null for a seed): SQL that wants a day's answer applies the rules of Known time. A run frozen
-  before those columns existed shows them too.
+  it came from, null for a seed): SQL that wants a day's answer applies the rules of Known time. `cat.aliases` has one row
+  for each id that another one continues: `new_id` continues `old_id` from `since` on, known at `known_at` (UTC; `known_basis`
+  `observed` or `published`), with `recorded_at` and `src_seq` (null for an operator's). `new_id` can be an `old_id` itself.
+  A run frozen before those columns existed shows them too: its aliases count from the day they were written.
 - **Market tables:** `mkt.*` are views of the market data up to the run's `market_seq`, all empty for a run without
-  market data. Prices and amounts are as traded, not adjusted.
+  market data. Prices and amounts are as traded, not adjusted, and **not joined**: each id has its own rows, as the source
+  gave them.
   - `mkt.bars`: one row per entity and date, the latest version, with the day it became known (`known_on`: the
     bar's date, or the download day of a correction).
   - `mkt.bar_revisions`: for each bar that was ever corrected, every version, the first included, with `known_on`.
@@ -455,7 +537,13 @@ QueryResult  { runId, baseRunId: string|null, snapshotSeq: int, snapshotAt: stri
   - drivers: of the rows with `known_on <= D`, those of the entity's `src_seq` with the latest `known_on`, then
     `src_seq`;
   - bars and actions from before a listing (see Market reads) are not marked here: compare `date` with the least `valid_from`
-    of the entity's `listed` facts in `cat.entity_attrs` with a `src_seq` and `known_basis = 'published'`.
+    of the entity's `listed` facts in `cat.entity_attrs` with a `src_seq` and `known_basis = 'published'`;
+  - joined assets: give the old id's rows from before `since` to the new one, and leave out the new one's from before it:
+    `SELECT coalesce(a.new_id, b.entity_id) AS entity_id, b.* EXCLUDE (entity_id) FROM mkt.bars b LEFT JOIN cat.aliases a
+    ON a.old_id = b.entity_id WHERE (a.since IS NULL OR b.date < a.since) AND NOT EXISTS (SELECT 1 FROM cat.aliases n
+    WHERE n.new_id = b.entity_id AND b.date < n.since)`. For day D use only the aliases with `known_at::date <= D`; a
+    chain needs the step once more for each further id. `bars.series` also gives the new id's marked bars on days that the old
+    one does not cover.
 - **Guards:**
   - exactly one statement, and it must be a `SELECT` (so no `INSERT`, `CREATE`, `SET`, `ATTACH`,
     `INSTALL`, `LOAD`, `PRAGMA`, `COPY` or `EXPORT`);

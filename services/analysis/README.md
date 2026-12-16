@@ -1,7 +1,7 @@
 # analysis
 
-Market analysis service for the markets Worker: it downloads listings, daily bars and the GSCPI index, and
-serves them point-in-time over signed HTTP from DuckDB.
+Market analysis service for the markets Worker: it downloads listings, daily bars, the GSCPI index and what the
+SEC says about the listed companies, and serves them point-in-time over signed HTTP from DuckDB.
 See `CLAUDE.md` for the rules and `docs/developers/market-analysis-v1.md` for the contract.
 
 ## Run
@@ -15,14 +15,18 @@ Or with Docker from the repo root: `docker compose -f compose.market.yaml --env-
 
 ## Environment (`.env.market`, not committed: it holds secrets)
 
-| Variable            | Default  |                                                                  |
-| ------------------- | -------- | ---------------------------------------------------------------- |
-| `ANALYSIS_SECRET`   | required | HMAC secret shared with the Worker (`ANALYSIS_SECRET` there too) |
-| `ANALYSIS_MASK_KEY` | required | key for masking replay-window reads                              |
-| `ANALYSIS_DATA_DIR` | `/data`  | catalog, run files and raw archive                               |
-| `PORT`              | `8791`   | listen port (with Docker: the port on the host)                  |
-| `RUN_RETENTION`     | `30`     | full runs kept per owner (desk) before pruning; at least 1       |
-| `INGEST_INTERVAL_S` | `1.0`    | seconds between two requests to one data source; at least 0.5    |
+| Variable            | Default  |                                                                           |
+| ------------------- | -------- | ------------------------------------------------------------------------- |
+| `ANALYSIS_SECRET`   | required | HMAC secret shared with the Worker (`ANALYSIS_SECRET` there too)          |
+| `ANALYSIS_MASK_KEY` | required | key for masking replay-window reads                                       |
+| `ANALYSIS_DATA_DIR` | `/data`  | catalog, run files and raw archive                                        |
+| `PORT`              | `8791`   | listen port (with Docker: the port on the host)                           |
+| `RUN_RETENTION`     | `30`     | full runs kept per owner (desk) before pruning; at least 1                |
+| `INGEST_INTERVAL_S` | `1.0`    | seconds between two requests to one data source; at least 0.5             |
+| `SEC_CONTACT`       | none     | name and contact the SEC asks for in the User-Agent; sent to sec.gov only |
+| `FRED_API_KEY`      | none     | key for FRED; sent to api.stlouisfed.org only; no source uses it yet      |
+
+Without `SEC_CONTACT` the `companies` source asks the SEC nothing and reports itself `unconfigured`.
 
 ## Market data
 
@@ -39,6 +43,13 @@ python -m analysis.ingest status <ingest id>
 
 Prices need the listings of the last session, so leave `listings` in when you name `--sources`.
 
+**Companies** (`companies`, the last source) covers the same symbols as `bars`: the SEC's list of tickers, then for each
+company its submissions, their older pages and the headers of its annual reports, for the industry code on the day of
+each report. A company is asked about again after 28 days, or when its name or tickers change; a failed answer is
+tried again after 28 days. A nightly ingest stops after 900 answers and the next one goes on from there. One started by
+hand (with `--symbols` or `--all`) goes on until it has everything: for the whole market expect tens of thousands of requests, so a day or
+more at one second each. `company.coverage` says how far it is.
+
 A symbol is tracked once an answer of the source for it was loaded, also while it waits for its first bars
 because another company had it before: every later ingest updates it. A run shows the data that was there when
 it started, so start a run after an ingest to see its data.
@@ -50,11 +61,12 @@ each night takes about as long (one request per symbol; every 28 days a symbol's
 month, to find what the source changed since), and nightly runs wait for it. It can be stopped and
 started again (it resumes), and if the source refuses, start it again later with a new key.
 
-| Source                         | Contract name | Adapter            | Known since                                   |
-| ------------------------------ | ------------- | ------------------ | --------------------------------------------- |
-| Nasdaq Trader symbol files     | `listings`    | `ingest/nasdaq.py` | the files' creation time                      |
-| Yahoo chart endpoint           | `bars`        | `ingest/yahoo.py`  | the session's date; corrections: the download |
-| NY Fed GSCPI (`.xls`, revised) | `drivers`     | `ingest/gscpi.py`  | the download, one vintage per change          |
+| Source                         | Contract name | Adapter            | Known since                                             |
+| ------------------------------ | ------------- | ------------------ | ------------------------------------------------------- |
+| Nasdaq Trader symbol files     | `listings`    | `ingest/nasdaq.py` | the files' creation time                                |
+| Yahoo chart endpoint           | `bars`        | `ingest/yahoo.py`  | the session's date; corrections: the download           |
+| NY Fed GSCPI (`.xls`, revised) | `drivers`     | `ingest/gscpi.py`  | the download, one vintage per change                    |
+| SEC (EDGAR)                    | `companies`   | `ingest/sec.py`    | the report's acceptance; company, tickers: the download |
 
 **Survivorship.** Listings are collected from the first ingest on. Companies delisted before it, or
 before their own bars were first downloaded, have no price history here, so earlier years hold survivors only;

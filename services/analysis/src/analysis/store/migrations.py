@@ -40,6 +40,17 @@ def known_time_sql(table: str) -> str:
 """
 
 
+def dated_aliases_sql(table: str) -> str:
+    """A SELECT giving the rows of an ``aliases`` from before aliases had days in today's columns. Like
+    ``known_time_sql`` shared with the reads of runs frozen before. All that is known of them is when they were
+    written: they count from then on."""
+    return f"""
+    SELECT old_id, new_id, CAST("at" AS DATE) AS since, "at" AS known_at, 'observed' AS known_basis,
+        "at" AS recorded_at, CAST(NULL AS BIGINT) AS src_seq
+    FROM {table}
+"""
+
+
 def _columns(con: duckdb.DuckDBPyConnection, table: str) -> set[str]:
     return {
         r[0] for r in con.execute("SELECT column_name FROM duckdb_columns() WHERE table_name = ?", [table]).fetchall()
@@ -196,12 +207,87 @@ def _wide_windows(con: duckdb.DuckDBPyConnection) -> None:
     con.execute("ALTER TABLE fetch_state ADD COLUMN last_wide_at TIMESTAMP")
 
 
+def _companies(con: duckdb.DuckDBPyConnection) -> None:
+    """Attributes that say which company an asset belongs to, aliases that count from a day on, and the bookkeeping of
+    what the SEC was asked about each company."""
+    con.execute("CREATE TEMP TABLE old_attrs AS SELECT * FROM main.entity_attrs; DROP TABLE main.entity_attrs")
+    con.execute("CREATE TEMP TABLE old_aliases AS SELECT * FROM main.aliases; DROP TABLE main.aliases")
+    con.execute(f"""
+        CREATE TABLE entity_attrs (
+            entity_id VARCHAR NOT NULL,
+            attr VARCHAR NOT NULL CHECK (attr IN (
+                'ticker', 'name', 'sic', 'exchange', 'listed', 'delisted', 'delist_reason', 'cik', 'company')),
+            value VARCHAR,
+            valid_from DATE NOT NULL,
+            valid_to DATE,
+            known_at TIMESTAMP,
+            known_basis VARCHAR NOT NULL CHECK (known_basis IN ('published', 'observed', 'backfilled')),
+            recorded_at TIMESTAMP NOT NULL,
+            src_seq BIGINT,
+            CHECK ((known_at IS NULL) = (known_basis = 'backfilled'))
+        );
+        INSERT INTO entity_attrs BY NAME SELECT * FROM old_attrs;
+        DROP TABLE old_attrs;
+        CREATE TABLE aliases (
+            old_id VARCHAR PRIMARY KEY,
+            new_id VARCHAR NOT NULL,
+            since DATE NOT NULL,
+            known_at TIMESTAMP NOT NULL,
+            known_basis VARCHAR NOT NULL CHECK (known_basis IN ('published', 'observed')),
+            recorded_at TIMESTAMP NOT NULL,
+            src_seq BIGINT
+        );
+        INSERT INTO aliases BY NAME {dated_aliases_sql("old_aliases")};
+        DROP TABLE old_aliases;
+        CREATE TABLE companies (
+            company_id VARCHAR PRIMARY KEY,
+            cik VARCHAR NOT NULL,
+            first_filed DATE,
+            submissions_on DATE,
+            tried_on DATE,
+            error VARCHAR,
+            listed_name VARCHAR,
+            listed_tickers VARCHAR,
+            stale BOOLEAN NOT NULL DEFAULT false
+        );
+        CREATE TABLE company_filings (
+            accession VARCHAR NOT NULL,
+            company_id VARCHAR NOT NULL,
+            form VARCHAR NOT NULL,
+            filed_on DATE NOT NULL,
+            state VARCHAR CHECK (state IN ('loaded', 'failed')),
+            error VARCHAR,
+            tried_on DATE,
+            PRIMARY KEY (accession, company_id)
+        );
+        CREATE TABLE company_pages (
+            name VARCHAR PRIMARY KEY,
+            company_id VARCHAR NOT NULL,
+            filing_count BIGINT,
+            filing_to DATE,
+            state VARCHAR CHECK (state IN ('loaded', 'failed')),
+            tried_on DATE,
+            error VARCHAR
+        );
+        CREATE TABLE company_joins (
+            old_id VARCHAR NOT NULL,
+            new_id VARCHAR NOT NULL,
+            company_id VARCHAR NOT NULL,
+            verdict VARCHAR NOT NULL CHECK (verdict IN ('joined', 'unsure')),
+            reason VARCHAR,
+            decided_at TIMESTAMP NOT NULL,
+            src_seq BIGINT
+        );
+    """)
+
+
 # Version N is the Nth entry.
 MIGRATIONS: list[tuple[str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
     ("owners", _owners),
     ("known time", _known_time),
     ("ingest", _ingest),
     ("wide windows", _wide_windows),
+    ("companies", _companies),
 ]
 
 

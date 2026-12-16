@@ -25,13 +25,14 @@ from ..contract import Ingest, IngestRequest
 from ..store.archive import Archive, Item
 from ..store.catalog import Catalog
 from ..store.market import ATTACHED, MarketStore, doubted_actions_sql
-from . import BadAnswer, gscpi, nasdaq, yahoo
-from .fetch import Answer, Fetcher, FetchFailed, SourceRefused, Stopped
+from . import BadAnswer, gscpi, nasdaq, sec, yahoo
+from .companies_job import CompaniesJob, Counts, GaveUp
+from .fetch import Answer, Fetcher, FetchFailed, NotConfigured, SourceRefused, Stopped
 from .load import Loaded, Loader, adoptions, handovers
 
 log = logging.getLogger("analysis.ingest")
 
-SOURCES = ("listings", "drivers", "bars")  # in the order they run: bars need the listings
+SOURCES = ("listings", "drivers", "bars", "companies")  # in the order they run: the last two need the listings
 CLOSE = time(21)  # UTC: the US close in winter, an hour after it in summer
 PUBLISH_EVERY = 1000  # symbols archived before they are loaded: each load copies the whole market store
 UNREACHABLE = 3  # symbols in a row that could not be fetched (each tried several times) before the source is given up
@@ -178,8 +179,20 @@ class IngestManager:
         self._clock = clock or _now
         self._stopping = threading.Event()
         self._wait = sleep or self._stopping.wait
-        self._fetcher = Fetcher(transport, settings.ingest_interval_s, self._clock, self._sleep)
-        self._run_source = {"listings": self._listings, "drivers": self._drivers, "bars": self._bars}
+        self._fetcher = Fetcher(
+            transport,
+            settings.ingest_interval_s,
+            self._clock,
+            self._sleep,
+            sec_contact=settings.sec_contact,
+            fred_api_key=settings.fred_api_key,
+        )
+        self._run_source = {
+            "listings": self._listings,
+            "drivers": self._drivers,
+            "bars": self._bars,
+            "companies": self._companies,
+        }
         # What this process loaded, by archive item. An ingest that a restart cut short finds its packs here too,
         # loaded at start.
         self._loaded: dict[int, Loaded] = {}
@@ -318,7 +331,8 @@ class IngestManager:
             for source in self.get(job.id).sources:
                 if source.status in ("pending", "running"):
                     self._execute_source(job, source.source, resumed=source.status == "running")
-            failed = [s.status == "failed" for s in self.get(job.id).sources]
+            # A source without its setting says so itself; it spoils no night. None asked at all is a failure.
+            failed = [s.status == "failed" for s in self.get(job.id).sources if s.status != "unconfigured"]
             self._finish(job, "failed" if all(failed) else "partial" if any(failed) else "done")
         except Stopped:
             raise
@@ -357,13 +371,15 @@ class IngestManager:
             self._run_source[source](job, resumed)
         except Stopped:
             raise
-        except (SourceRefused, FetchFailed, _SourceFailed) as e:
+        except NotConfigured as e:
+            status, reason = "unconfigured", str(e)
+        except (SourceRefused, FetchFailed, GaveUp, _SourceFailed) as e:
             status, reason = "failed", str(e)
         except Exception as e:
             log.exception("ingest %s: %s failed", job.id, source)
             status, reason = "failed", f"internal error: {type(e).__name__}: {e}"
         if reason:
-            log.warning("ingest %s: %s failed: %s", job.id, source, reason)
+            log.warning("ingest %s: %s %s: %s", job.id, source, status, reason)
         self._write(
             "UPDATE ingest_sources SET status = ?, finished_at = ?, message = coalesce(?, message) "
             "WHERE ingest_id = ? AND source = ?",
@@ -479,6 +495,31 @@ class IngestManager:
         p.fetched = 1
         self._load_file(job, "drivers", p, item)
 
+    # -- companies: the SEC ------------------------------------------------------------------
+
+    def _companies(self, job: _Job, resumed: bool) -> None:
+        """For the assets that ``bars`` would cover, whatever became of their prices."""
+        self._fetcher.check(sec.TICKERS_URL)
+        self._load()
+        if self._listed_on() is None:
+            raise _SourceFailed("No listings have been loaded, and companies are looked up for listed assets.")
+        b = self._targets(job.request)
+        unknown = f" Not looked up: {_name_failed(b.unresolved)}" if b.unresolved else ""
+
+        def report(c: Counts, message: str | None) -> None:
+            rows = sum(rows for _, _, rows in self._ledger(i.seq for i in self._archived(job, sec.SOURCE)))
+            text = ((message or "") + unknown).strip() or None
+            self._report(job, "companies", _Progress(c.requested, c.fetched, c.failed, rows, text))
+
+        def between_packs() -> None:
+            self._check_stop()
+            if job.backfill:
+                self._let_others_go()
+
+        CompaniesJob(
+            self._archive, self._catalog, self._fetcher, self._clock, job.id, self._load, between_packs, report
+        ).run(list(b.targets), self._archived(job, sec.SOURCE), nightly=not job.backfill)
+
     # -- bars: one answer per symbol ---------------------------------------------------------
 
     def _listed_on(self) -> date | None:
@@ -555,6 +596,9 @@ class IngestManager:
         passed = handovers(self._catalog, [*listed.values(), *asked], self._clock().date())
         # Without bars yet: a new listing, or one that waits for its first because another asset had its symbol.
         tracked |= {id for id, answered in asked.items() if answered or id in passed}
+        # A tracked asset goes on under its live id, also while that one waits for its first bars.
+        live = self._catalog.live_ids(self._clock().date())
+        tracked |= {live.get(id, id) for id in tracked}
         # The tracked company itself under a new name, for all the files say.
         tracked |= {id for id, h in passed.items() if not tracked.isdisjoint(h["from"])}
         return _Bars({id: s for s, id in listed.items() if id in tracked}, {})
@@ -583,6 +627,9 @@ class IngestManager:
             if not self._waiting:
                 return
         self._settle(job, b)
+        self._let_others_go()
+
+    def _let_others_go(self) -> None:
         while other := self._take():
             self._execute(other)
 

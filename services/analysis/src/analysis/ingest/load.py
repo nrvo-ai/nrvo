@@ -11,7 +11,6 @@ bad item is ``failed``. A full disk, bytes that cannot be read or a bug raises i
 load.
 """
 
-import hashlib
 import logging
 import math
 import re
@@ -19,22 +18,22 @@ import shutil
 import threading
 import zipfile
 import zlib
-from base64 import b32encode
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import astuple, dataclass, fields, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
 from ..store.archive import Archive, Item
-from ..store.catalog import AttrFact, Catalog, handovers_sql, insert_attrs, visible_attrs_sql
+from ..store.catalog import AttrFact, Catalog, handovers_sql, insert_attrs, live_ids_sql, visible_attrs_sql
 from ..store.market import MarketStore
-from . import BadAnswer, gscpi, nasdaq, storable, yahoo
+from . import BadAnswer, companies, gscpi, nasdaq, sec, storable, yahoo
+from .outcome import Outcome, Rejected, add_entities, naive, pack_outcome, stable_id, utc_day
 
 log = logging.getLogger("analysis.ingest")
 
@@ -42,6 +41,11 @@ RENAME_DAYS = 10  # a new name on the same symbol is a rename only between files
 COMMON = 20  # a word in more names of a file than this says nothing about which company it is
 SETTLED = 7  # days after which the source is taken to mean what it says: a symbol's new holder, a missing action
 ABSENT_DAYS = 5  # file days running without a symbol before it counts as delisted
+
+# What a rebuild makes of the catalog: tables that hold what operators and seeds said too (no ``src_seq``), which stays,
+# and tables that only the loader writes.
+_SHARED = ("entity_attrs", "aliases")
+_LOADED = ("listing_state", "catalog_loads", "companies", "company_filings", "company_pages", "company_joins")
 
 # What applying a bad item can raise. Any other database error is about us or the machine, not about the item.
 _BAD = (BadAnswer, duckdb.DataError, duckdb.IntegrityError)
@@ -53,15 +57,6 @@ class _Truncated(OSError):
 
 class ArchiveBehind(Exception):
     """The catalog holds items that the archive does not have."""
-
-
-@dataclass(frozen=True)
-class Rejected:
-    """One answer of a pack that was not loaded."""
-
-    symbol: str | None
-    entity_id: str | None
-    reason: str
 
 
 @dataclass(frozen=True)
@@ -78,24 +73,8 @@ class Loaded:
     rejected: tuple[Rejected, ...] = ()
 
 
-@dataclass(frozen=True)
-class _Outcome:
-    """One item in one store."""
-
-    status: str
-    error: str | None = None
-    rows: int = 0
-    rejected: tuple[Rejected, ...] = ()
-
-
-_SKIPPED = _Outcome("skipped")
+_SKIPPED = Outcome("skipped")
 _SEVERITY = ("skipped", "loaded", "partial", "failed")
-
-
-def stable_id(*parts: str) -> str:
-    """An entity id made from what the entity is, so that a rebuild gives the same one."""
-    digest = hashlib.sha256("|".join(parts).encode()).digest()
-    return "e_" + b32encode(digest).decode().lower()[:16]
 
 
 GSCPI_ID = stable_id("driver", gscpi.SOURCE, gscpi.KIND)
@@ -117,7 +96,8 @@ def adoptions(catalog: Catalog, listings: nasdaq.Listings) -> dict[str, str]:
         JOIN v n ON n.entity_id = e.id AND n.attr = 'name'
         WHERE e.kind = 'asset'
             AND e.id NOT IN (SELECT entity_id FROM listing_state)
-            AND e.id NOT IN (SELECT old_id FROM aliases)
+            -- Whatever day the alias counts from: this is about who the asset is, not about what a day knew.
+            AND e.id NOT IN (SELECT old_id FROM ({live_ids_sql(date.max)}))
             AND e.id NOT IN (SELECT entity_id FROM v WHERE attr = 'delisted')
         """
         )
@@ -139,7 +119,7 @@ def _begins(short: str, long: str) -> bool:
 
 def handovers(catalog: Catalog, ids: Sequence[str], day: date) -> dict[str, dict]:
     """``{entity id: {"since", "from"}}`` of the assets that the files showed taking a symbol another one had: the
-    first file day of the last such symbol, and the ids that had any of them before.
+    first file day of the last such symbol, and the (live) ids that had any of them before.
 
     Call it when the bars are fetched and archive the answer with them; the loader only looks at the archived one.
     """
@@ -199,24 +179,18 @@ class Loader:
         Catalog(path).close()
         with self._attached(path) as con:
             con.execute("INSERT INTO rebuilt.entities BY NAME SELECT * FROM main.entities")
-            con.execute(
-                "INSERT INTO rebuilt.entity_attrs BY NAME SELECT * FROM main.entity_attrs WHERE src_seq IS NULL"
-            )
+            for table in _SHARED:
+                con.execute(f"INSERT INTO rebuilt.{table} BY NAME SELECT * FROM main.{table} WHERE src_seq IS NULL")
 
     def _take_over(self, path: Path) -> None:
         """What was loaded into the catalog at ``path``, in place of what ours holds."""
         with self._attached(path) as con:
             con.begin()
             try:
-                con.execute("DELETE FROM main.entity_attrs WHERE src_seq IS NOT NULL")
-                con.execute("DELETE FROM main.listing_state")
-                con.execute("DELETE FROM main.catalog_loads")
                 con.execute("INSERT INTO main.entities BY NAME SELECT * FROM rebuilt.entities ON CONFLICT DO NOTHING")
-                con.execute(
-                    "INSERT INTO main.entity_attrs BY NAME SELECT * FROM rebuilt.entity_attrs WHERE src_seq IS NOT NULL"
-                )
-                for table in ("listing_state", "catalog_loads"):
-                    con.execute(f"INSERT INTO main.{table} BY NAME SELECT * FROM rebuilt.{table}")
+                for table, ours in [(t, "src_seq IS NOT NULL") for t in _SHARED] + [(t, "true") for t in _LOADED]:
+                    con.execute(f"DELETE FROM main.{table} WHERE {ours}")
+                    con.execute(f"INSERT INTO main.{table} BY NAME SELECT * FROM rebuilt.{table} WHERE {ours}")
                 con.commit()
             except BaseException:
                 con.rollback()
@@ -331,15 +305,15 @@ def _apply(
     con: duckdb.DuckDBPyConnection,
     ledger: str,
     item: Item,
-    apply: Callable[[duckdb.DuckDBPyConnection, Item, Any], _Outcome] | None,
+    apply: Callable[[duckdb.DuckDBPyConnection, Item, Any], Outcome] | None,
     parsed: Any,
     problem: str | None,
-) -> _Outcome:
+) -> Outcome:
     """Apply a parsed item to one store together with its ledger row, or record why it could not be."""
     if apply is None:
         outcome = _SKIPPED
     elif problem is not None:
-        outcome = _Outcome("failed", problem)
+        outcome = Outcome("failed", problem)
     else:
         con.begin()
         try:
@@ -349,7 +323,7 @@ def _apply(
             return outcome
         except _BAD as e:
             con.rollback()
-            outcome = _Outcome("failed", storable(e))
+            outcome = Outcome("failed", storable(e))
         except BaseException:
             con.rollback()
             raise
@@ -357,26 +331,9 @@ def _apply(
     return outcome
 
 
-def _record(con: duckdb.DuckDBPyConnection, ledger: str, seq: int, o: _Outcome) -> None:
+def _record(con: duckdb.DuckDBPyConnection, ledger: str, seq: int, o: Outcome) -> None:
     con.execute(
         f"INSERT INTO {ledger} (seq, status, error, rows) VALUES (?, ?, ?, ?)", [seq, o.status, o.error, o.rows]
-    )
-
-
-def _naive(t: datetime) -> datetime:
-    """``t`` as the catalog's TIMESTAMPs hold it (UTC)."""
-    return t.astimezone(UTC).replace(tzinfo=None)
-
-
-def _utc_day(t: datetime) -> date:
-    return t.astimezone(UTC).date()
-
-
-def _add_entities(con: duckdb.DuckDBPyConnection, kind: str, ids: Sequence[str], item: Item) -> None:
-    """Make sure the entities exist. After a rebuild they do; from ``raw/`` alone even the adopted ones do not."""
-    con.execute(
-        "INSERT INTO entities (id, kind, created_at) SELECT unnest(?::VARCHAR[]), ?, ? ON CONFLICT DO NOTHING",
-        [list(ids), kind, _naive(item.fetched_at)],
     )
 
 
@@ -409,19 +366,19 @@ def _read_listings(bodies: list[tuple[bytes, dict]], item: Item) -> nasdaq.Listi
     return nasdaq.read_listings({member.get("name"): body for body, member in bodies})
 
 
-def _listings_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, file: nasdaq.Listings) -> _Outcome:
+def _listings_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, file: nasdaq.Listings) -> Outcome:
     stored = con.execute(f"SELECT {', '.join(_STATE)} FROM listing_state ORDER BY entity_id").fetchall()
     last = max((s.last_day for s in (_State(*r) for r in stored)), default=None)
     if last and file.file_day < last:
-        return _Outcome("skipped", f"the files are of {file.file_day}, and those of {last} are loaded")
+        return Outcome("skipped", f"the files are of {file.file_day}, and those of {last} are loaded")
     step = _ListingStep([_State(*r) for r in stored], last, file, item)
     step.run()
 
     before = {r[0]: r for r in stored}
     changed = [row for s in step.states if before.get(s.entity_id) != (row := astuple(s))]
-    _add_entities(con, "asset", step.created, item)
+    add_entities(con, "asset", step.created, item)
     if step.facts:
-        insert_attrs(con, step.facts, _naive(item.fetched_at))
+        insert_attrs(con, step.facts, naive(item.fetched_at))
     if changed:
         types = ("VARCHAR", "VARCHAR", "VARCHAR", "VARCHAR", "BOOLEAN", "DATE", "DATE", "INTEGER", "DATE", "BOOLEAN")
         values = ", ".join(f"unnest(?::{t}[])" for t in types)
@@ -429,7 +386,7 @@ def _listings_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, file: nasda
             f"INSERT OR REPLACE INTO listing_state ({', '.join(_STATE)}) SELECT {values}",
             [list(column) for column in zip(*changed, strict=True)],
         )
-    return _Outcome("loaded", rows=len(step.facts))
+    return Outcome("loaded", rows=len(step.facts))
 
 
 # Legal forms and kinds of security: in so many names that they never tell two companies apart.
@@ -654,7 +611,7 @@ def _read_bars(bodies: list[tuple[bytes, dict]], item: Item) -> _Pack:
             rejected.append(Rejected(symbol, id, _reason(e)))
             continue
         handover = (item.meta.get("handovers") or {}).get(id)
-        series[id] = _Series(symbol, id, _utc_day(fetched_at), _cut(chart, until), until, handover)
+        series[id] = _Series(symbol, id, utc_day(fetched_at), _cut(chart, until), until, handover)
     return _Pack(len(bodies), list(series.values()), rejected)
 
 
@@ -664,17 +621,10 @@ def _cut(chart: yahoo.Chart, until: date) -> yahoo.Chart:
     return replace(chart, bars=yahoo.Bars(*(getattr(chart.bars, f.name)[:n] for f in fields(yahoo.Bars))))
 
 
-def _pack_outcome(pack: _Pack, rejected: Sequence[Rejected], rows: int) -> _Outcome:
-    if not rejected:
-        return _Outcome("loaded", rows=rows)
-    error = "; ".join(f"{r.symbol}: {r.reason}" for r in rejected)
-    return _Outcome("failed" if len(rejected) == pack.size else "partial", error, rows, tuple(rejected))
-
-
-def _bars_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> _Outcome:
+def _bars_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> Outcome:
     """The first trade date, for assets that nothing says were listed. When that became public is not known."""
     ids = [s.entity_id for s in pack.series]
-    _add_entities(con, "asset", ids, item)
+    add_entities(con, "asset", ids, item)
     known = con.execute(
         "SELECT DISTINCT entity_id FROM entity_attrs WHERE attr = 'listed' AND value IS NOT NULL "
         "AND entity_id IN (SELECT unnest(?::VARCHAR[]))",
@@ -690,11 +640,11 @@ def _bars_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) ->
         and not (s.handover and first.isoformat() <= s.handover["since"])
     ]
     if facts:
-        insert_attrs(con, facts, _naive(item.fetched_at))
-    return _pack_outcome(pack, pack.rejected, len(facts))
+        insert_attrs(con, facts, naive(item.fetched_at))
+    return pack_outcome(pack.size, pack.rejected, len(facts))
 
 
-def _bars_to_market(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> _Outcome:
+def _bars_to_market(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> Outcome:
     refused = _stage(con, pack.series)
     reasons = _disagreements(con) | refused
     if reasons:
@@ -718,7 +668,7 @@ def _bars_to_market(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> 
     for table in ("new_series", "new_bars", "new_actions", "next_splits", "old_bars"):  # a failed load rolls them back
         con.execute(f"DROP TABLE temp.{table}")
     disagreed = [Rejected(s.symbol, s.entity_id, reasons[s.entity_id]) for s in pack.series if s.entity_id in reasons]
-    return _pack_outcome(pack, [*pack.rejected, *disagreed], rows)
+    return pack_outcome(pack.size, [*pack.rejected, *disagreed], rows)
 
 
 def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> dict[str, str]:
@@ -1150,17 +1100,17 @@ def _read_gscpi(bodies: list[tuple[bytes, dict]], item: Item) -> list[tuple[date
     return gscpi.parse_gscpi(bodies[0][0])
 
 
-def _gscpi_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, values: list[tuple[date, float]]) -> _Outcome:
-    _add_entities(con, "driver", [GSCPI_ID], item)
+def _gscpi_to_catalog(con: duckdb.DuckDBPyConnection, item: Item, values: list[tuple[date, float]]) -> Outcome:
+    add_entities(con, "driver", [GSCPI_ID], item)
     if con.execute("SELECT 1 FROM entity_attrs WHERE entity_id = ? AND attr = 'name'", [GSCPI_ID]).fetchone():
-        return _Outcome("loaded")
+        return Outcome("loaded")
     at = item.fetched_at
-    name = AttrFact(GSCPI_ID, "name", gscpi.NAME, _utc_day(at), None, at, "observed", item.seq)
-    insert_attrs(con, [name], _naive(at))
-    return _Outcome("loaded", rows=1)
+    name = AttrFact(GSCPI_ID, "name", gscpi.NAME, utc_day(at), None, at, "observed", item.seq)
+    insert_attrs(con, [name], naive(at))
+    return Outcome("loaded", rows=1)
 
 
-def _gscpi_to_market(con: duckdb.DuckDBPyConnection, item: Item, values: list[tuple[date, float]]) -> _Outcome:
+def _gscpi_to_market(con: duckdb.DuckDBPyConnection, item: Item, values: list[tuple[date, float]]) -> Outcome:
     """The whole release as a vintage, unless it repeats the last one."""
     last = con.execute(
         """
@@ -1171,15 +1121,15 @@ def _gscpi_to_market(con: duckdb.DuckDBPyConnection, item: Item, values: list[tu
         {"id": GSCPI_ID},
     ).fetchall()
     if last == values:
-        return _Outcome("loaded")
+        return Outcome("loaded")
     con.execute(
         """
         INSERT INTO driver_values (entity_id, date, value, known_on, known_basis, src_seq)
         SELECT ?, unnest(?::DATE[]), unnest(?::DOUBLE[]), ?, 'observed', ?
         """,
-        [GSCPI_ID, [d for d, _ in values], [v for _, v in values], _utc_day(item.fetched_at), item.seq],
+        [GSCPI_ID, [d for d, _ in values], [v for _, v in values], utc_day(item.fetched_at), item.seq],
     )
-    return _Outcome("loaded", rows=len(values))
+    return Outcome("loaded", rows=len(values))
 
 
 # (source, kind): how to read an item, and what it gives the catalog and the market store. Items of any other source
@@ -1188,4 +1138,8 @@ _SOURCES: dict[tuple[str, str], tuple[Callable, Callable | None, Callable | None
     (nasdaq.SOURCE, nasdaq.KIND): (_read_listings, _listings_to_catalog, None),
     (yahoo.SOURCE, yahoo.KIND): (_read_bars, _bars_to_catalog, _bars_to_market),
     (gscpi.SOURCE, gscpi.KIND): (_read_gscpi, _gscpi_to_catalog, _gscpi_to_market),
+    (sec.SOURCE, sec.TICKERS): (companies.read_tickers, companies.tickers_to_catalog, None),
+    (sec.SOURCE, sec.SUBMISSIONS): (companies.read_pack, companies.submissions_to_catalog, None),
+    (sec.SOURCE, sec.PAGES): (companies.read_pack, companies.pages_to_catalog, None),
+    (sec.SOURCE, sec.HEADERS): (companies.read_pack, companies.headers_to_catalog, None),
 }

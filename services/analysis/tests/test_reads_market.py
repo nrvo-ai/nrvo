@@ -701,7 +701,7 @@ def test_status_and_last_fetch(tmp_path):
     second, _ = s.ingest("second", sources=["drivers"])
     rows = read("ingest.status", {})
     assert [(r["key"], r["source"]) for r in rows] == [
-        ("second", "drivers"), ("first", "listings"), ("first", "drivers"), ("first", "bars"),
+        ("second", "drivers"), ("first", "listings"), ("first", "drivers"), ("first", "bars"), ("first", "companies"),
     ]  # fmt: skip
     assert list(rows[0]) == [
         "ingestId", "key", "status", "requestedAt", "startedAt", "finishedAt", "source", "sourceStatus",
@@ -709,6 +709,7 @@ def test_status_and_last_fetch(tmp_path):
     ]  # fmt: skip
     assert (rows[0]["ingestId"], rows[0]["status"], rows[0]["sourceStatus"]) == (second.ingest_id, "done", "done")
     assert "NOPE" in rows[3]["message"] and (rows[3]["requested"], rows[3]["failed"]) == (2, 1)
+    assert (rows[4]["sourceStatus"], rows[4]["status"]) == ("unconfigured", "done")
     # asOf does not turn it into the past.
     assert read("ingest.status", {"last": 1}, asOf="2020-01-01") == rows[:1]
 

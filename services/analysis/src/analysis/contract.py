@@ -111,7 +111,7 @@ class Run(Wire):
     orphans: list[Orphan]
 
 
-SourceName = Literal["listings", "drivers", "bars"]
+SourceName = Literal["listings", "drivers", "bars", "companies"]
 
 
 class IngestRequest(Wire):
@@ -133,11 +133,12 @@ class IngestRequest(Wire):
 
 class IngestSource(Wire):
     source: SourceName
-    status: Literal["pending", "running", "done", "failed"]
+    # unconfigured: a setting that the source needs is missing, so it was not asked; ``message`` names it.
+    status: Literal["pending", "running", "done", "failed", "unconfigured"]
     started_at: Time | None
     finished_at: Time | None
     message: str | None
-    # Symbols for bars, files for the others; ``rows`` are the rows loaded.
+    # Symbols for bars, answers for companies, files for the others; ``rows`` are the rows loaded.
     requested: int
     fetched: int
     failed: int
@@ -147,7 +148,7 @@ class IngestSource(Wire):
 class Ingest(Wire):
     ingest_id: Id
     key: Id
-    # done: every source done; partial: some failed; failed: all failed.
+    # Of the sources that were asked: done: every one done; partial: some failed; failed: all failed, or none was asked.
     status: Literal["queued", "running", "done", "partial", "failed"]
     requested_at: Time
     started_at: Time | None

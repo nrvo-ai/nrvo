@@ -144,10 +144,10 @@ def _parser() -> argparse.ArgumentParser:
         "--symbols",
         type=_list,
         metavar="A,B",
-        help="for bars, as in the listings files ('BRK.B,ABR$D', quoted: the shell reads $); they are tracked from "
-        "then on (default: the assets already tracked)",
+        help="for bars and companies, as in the listings files ('BRK.B,ABR$D', quoted: the shell reads $); they are "
+        "tracked from then on (default: the assets already tracked)",
     )
-    which.add_argument("--all", action="store_true", help="for bars: every listed symbol")
+    which.add_argument("--all", action="store_true", help="for bars and companies: every listed symbol")
     p.add_argument("--wait", action="store_true", help="follow it to its end; exit 1 unless every source is done")
     p.set_defaults(run=_start)
 

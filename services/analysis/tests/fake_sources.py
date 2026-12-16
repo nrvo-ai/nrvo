@@ -25,9 +25,9 @@ GSCPI = [("31-Jan-1998", -1.0), ("28-Feb-1998", -0.5)]
 class Service:
     """An app on ``root``. ``restart`` makes another one on the same data, as a deploy does."""
 
-    def __init__(self, root):
+    def __init__(self, root, **settings):
         self.root = root
-        self.settings = Settings(secret=SECRET, data_dir=root, mask_key="mask")
+        self.settings = Settings(secret=SECRET, data_dir=root, mask_key="mask", **settings)
         self.now = datetime(2026, 3, 3, 22, 30, tzinfo=UTC)
         self.requests: list[httpx.URL] = []
         self.listed = OTHER

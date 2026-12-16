@@ -11,7 +11,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import reads_market  # noqa: F401  (registers the market reads)
+from . import reads_company, reads_market  # noqa: F401  (registers their reads)
 from .config import Settings
 from .contract import Day, EntityHit, Ingest, IngestRequest, QueryRequest, ReadRequest, Run, RunRequest
 from .ingest.fetch import SourceRefused

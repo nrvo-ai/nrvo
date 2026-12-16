@@ -105,8 +105,10 @@ whatever its result. Runs that people and agents start never start an ingest.
 - A night missed while the object could not run is made up once when it wakes, for the latest night
   due, not once per night missed. A nightly that fails to start is tried again after 10 minutes.
 - A desk whose nightly run is still queued does not get another.
-- Deploy the service before the Worker when both change: a service without `/ingests` refuses the
-  nightly, and that run is `failed`.
+- Which side to deploy first when both change: a service without `/ingests` refuses the nightly, and
+  that run is `failed`, so the service goes first when a route is new. A Worker that does not know a
+  source or status the service answers with fails the nightly too, so the Worker goes first when
+  only those are new (as with the source `companies` and the status `unconfigured`).
 
 There is no cron trigger. On open-compute a Worker with one gets a second deployment on every deploy
 (`workers/study/README.md`), and nobody has confirmed that cron triggers fire there.

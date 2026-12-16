@@ -105,7 +105,7 @@ export const Run = z.strictObject({
   orphans: z.array(Orphan),
 });
 
-export const IngestSourceName = z.enum(['listings', 'drivers', 'bars']);
+export const IngestSourceName = z.enum(['listings', 'drivers', 'bars', 'companies']);
 
 export const IngestRequest = z
   .strictObject({
@@ -120,7 +120,8 @@ export const IngestRequest = z
 
 export const IngestSource = z.strictObject({
   source: IngestSourceName,
-  status: z.enum(['pending', 'running', 'done', 'failed']),
+  /** unconfigured: a setting that the source needs is missing, so it was not asked (see message). */
+  status: z.enum(['pending', 'running', 'done', 'failed', 'unconfigured']),
   startedAt: Time.nullable(),
   finishedAt: Time.nullable(),
   message: z.string().nullable(),
@@ -133,7 +134,7 @@ export const IngestSource = z.strictObject({
 export const Ingest = z.strictObject({
   ingestId: Id,
   key: Id,
-  /** done: every source done; partial: some failed; failed: all failed. */
+  /** Of the sources that were asked: done: all; partial: some failed; failed: all, or none was asked. */
   status: z.enum(['queued', 'running', 'done', 'partial', 'failed']),
   requestedAt: Time,
   startedAt: Time.nullable(),

@@ -307,7 +307,7 @@ def test_read_request_fixture():
 def test_entities_by_ids(app, client):
     zim = IDS["ZIM"]
     old = app.state.catalog.add_entity("asset", [])
-    app.state.catalog.add_alias(old, zim)
+    app.state.catalog.add_alias(old, zim, date(2022, 1, 3), datetime(2023, 1, 3, 12))
     res = signed(client, "GET", "/entities", query=f"?ids={META},{UNKNOWN},{old}&asOf=2023-01-03")
     assert res.status_code == 200
     assert res.json() == [
@@ -317,6 +317,9 @@ def test_entities_by_ids(app, client):
         | {"score": 0, "backfilled": False},
     ]
     assert signed(client, "GET", "/entities", query=f"?ids={UNKNOWN}").json() == []
+    # The day before, nobody knew that the two are one.
+    (hit,) = signed(client, "GET", "/entities", query=f"?ids={old}&asOf=2023-01-02").json()
+    assert (hit["id"], hit["ticker"]) == (old, None)
 
 
 @pytest.mark.parametrize(

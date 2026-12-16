@@ -60,7 +60,7 @@ WRITTEN = datetime(2026, 12, 15, 9, 30)
 STARTED = "2026-12-15T10:00:00.000Z"
 TABLES = {
     "entities", "entity_attrs", "aliases", "runs", "catalog_migrations", "listing_state", "catalog_loads",
-    "fetch_state", "ingests", "ingest_sources",
+    "fetch_state", "ingests", "ingest_sources", "companies", "company_filings", "company_pages", "company_joins",
 }  # fmt: skip
 
 
@@ -130,7 +130,9 @@ def test_old_catalogs_upgrade_in_place(tmp_path, raw, ddl):
         (A, "asset", WRITTEN),
         (B, "asset", WRITTEN),
     ]
-    assert cur.execute("SELECT * FROM aliases").fetchall() == [(B, A, WRITTEN)]
+    assert cur.execute("SELECT * FROM aliases").fetchall() == [
+        (B, A, WRITTEN.date(), WRITTEN, "observed", WRITTEN, None)
+    ]
     assert cur.execute("SELECT * FROM entity_attrs ORDER BY valid_from").fetchall() == [
         (A, "ticker", "AAA", date(2020, 1, 2), date(2026, 12, 15), None, "backfilled", WRITTEN, None),
         (A, "name", "Aaa Corp", date(2026, 12, 14), None, None, "backfilled", WRITTEN, None),
@@ -146,6 +148,7 @@ def test_old_catalogs_upgrade_in_place(tmp_path, raw, ddl):
         (2, "known time"),
         (3, "ingest"),
         (4, "wide windows"),
+        (5, "companies"),
     ]
     assert {
         r[0] for r in cur.execute("SELECT table_name FROM duckdb_tables() WHERE NOT temporary").fetchall()
@@ -161,6 +164,40 @@ def test_old_catalogs_upgrade_in_place(tmp_path, raw, ddl):
     assert backup.name.startswith("catalog-v0-")
     assert hashlib.sha256(backup.read_bytes()).hexdigest() == before
     assert tree(tmp_path / "raw") == raw
+
+
+def test_a_catalog_of_version_4_keeps_its_rows(tmp_path, monkeypatch):
+    path = tmp_path / "catalog.duckdb"
+    with monkeypatch.context() as m:
+        m.setattr(migrations, "MIGRATIONS", migrations.MIGRATIONS[:4])
+        migrations.open_catalog(path).close()
+    con = duckdb.connect(str(path))
+    con.execute("INSERT INTO entities VALUES (?, 'asset', ?), (?, 'asset', ?)", [A, WRITTEN, B, WRITTEN])
+    facts = [
+        (A, "ticker", "AAA", date(2020, 1, 2), None, None, "backfilled", WRITTEN, None),
+        (A, "ticker", None, date(2026, 12, 14), None, WRITTEN, "published", WRITTEN, 7),
+        (A, "delisted", "2026-12-14", date(2026, 12, 14), date(2026, 12, 15), WRITTEN, "observed", WRITTEN, 8),
+    ]
+    con.executemany(f"INSERT INTO entity_attrs VALUES ({', '.join('?' * 9)})", facts)
+    con.execute("INSERT INTO aliases VALUES (?, ?, ?)", [A, B, WRITTEN])
+    con.execute("INSERT INTO catalog_loads VALUES (7, 'loaded', NULL, 2)")
+    con.close()
+
+    catalog = Catalog(path)
+    cur = catalog.cursor()
+    assert cur.execute("SELECT * FROM entity_attrs").fetchall() == facts
+    assert cur.execute("SELECT * FROM aliases").fetchall() == [
+        (A, B, WRITTEN.date(), WRITTEN, "observed", WRITTEN, None)
+    ]
+    assert cur.execute("SELECT * FROM catalog_loads").fetchall() == [(7, "loaded", None, 2)]
+    # The alias counts from the day it was written.
+    assert [catalog.resolve(A, date(2026, 12, d)) for d in (14, 15)] == [A, B]
+    fresh = Catalog(tmp_path / "fresh" / "catalog.duckdb")
+    assert schema_of(cur) == schema_of(fresh.cursor())
+    fresh.close()
+    catalog.close()
+    (backup,) = backups(tmp_path)
+    assert backup.name.startswith("catalog-v4-")
 
 
 def test_runs_go_on_after_the_upgrade(tmp_path):

@@ -1,12 +1,12 @@
 """Catalog: reference entities with dated attributes, and aliases.
 
 Ids are the service's own (``e_`` + 16 base32 chars), permanent and never a ticker. Rows of
-``entities`` are never deleted, so an id is never reused; a merged entity is marked through
-``aliases`` instead. Attributes are bitemporal and append-only: ``valid_from``/``valid_to`` (``valid_to``
-exclusive, NULL = open) say when a value held, ``known_at`` when it was public, and ``known_basis`` how we know:
-``published`` (the source gives the date), ``observed`` (we saw it then) or ``backfilled`` (history filled in
-later, no date: ``known_at`` is NULL). ``recorded_at`` is when the row was written. A row without a value says
-the attribute ended. The tables themselves are in ``migrations.py``.
+``entities`` are never deleted, so an id is never reused; an entity that another one continues is marked through
+``aliases`` instead, from the day on which that was known (``live_ids_sql``). Attributes are bitemporal and
+append-only: ``valid_from``/``valid_to`` (``valid_to`` exclusive, NULL = open) say when a value held, ``known_at``
+when it was public, and ``known_basis`` how we know: ``published`` (the source gives the date), ``observed`` (we saw
+it then) or ``backfilled`` (history filled in later, no date: ``known_at`` is NULL). ``recorded_at`` is when the row
+was written. A row without a value says the attribute ended. The tables themselves are in ``migrations.py``.
 
 One read-write DuckDB connection per file per process: ATTACH of an already-open file from another
 connection fails. Later tasks (the runs table, a READ_ONLY ``cat`` attach in a run file) therefore get
@@ -28,9 +28,18 @@ from .migrations import open_catalog
 
 # The CHECKs of the tables say the same (migrations.py): a new kind or attribute needs a migration.
 KINDS = ("asset", "company", "sector", "driver", "filing")
-ATTRS = ("ticker", "name", "sic", "exchange", "listed", "delisted", "delist_reason")
+ATTRS = ("ticker", "name", "sic", "exchange", "listed", "delisted", "delist_reason", "cik", "company")
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 _ID = re.compile(r"e_[a-z2-7]{16}")
+
+
+def known_attrs_sql(day: date, masked: bool = False, table: str = "entity_attrs") -> str:
+    """SQL for the rows of every fact that had begun and was known by the end of ``day``, each version of it: the
+    history as a reader of that day could have it. ``masked`` leaves out the backfilled ones."""
+    known = f"CAST(known_at AS DATE) <= DATE '{day.isoformat()}'"
+    if not masked:
+        known = f"(known_basis = 'backfilled' OR {known})"
+    return f"SELECT * FROM {table} WHERE valid_from <= DATE '{day.isoformat()}' AND {known}"
 
 
 def visible_attrs_sql(day: date, masked: bool = False, table: str = "entity_attrs") -> str:
@@ -43,14 +52,10 @@ def visible_attrs_sql(day: date, masked: bool = False, table: str = "entity_attr
     One fact per entity and attribute wins: valid on the day, then the latest ``valid_from``, then the latest
     ``known_at``, then the last recorded. When that fact has no value the attribute has ended: no row.
     """
-    known = f"CAST(known_at AS DATE) <= DATE '{day.isoformat()}'"
-    if not masked:
-        known = f"(known_basis = 'backfilled' OR {known})"
     return f"""
     SELECT entity_id, attr, value, known_at, known_basis FROM (
-        SELECT * FROM {table}
-        WHERE valid_from <= DATE '{day.isoformat()}' AND (valid_to IS NULL OR DATE '{day.isoformat()}' < valid_to)
-            AND {known}
+        SELECT * FROM ({known_attrs_sql(day, masked, table)})
+        WHERE valid_to IS NULL OR DATE '{day.isoformat()}' < valid_to
         QUALIFY row_number() OVER (
             PARTITION BY entity_id, attr
             ORDER BY valid_from DESC, known_at DESC NULLS LAST, recorded_at DESC, src_seq DESC NULLS LAST
@@ -59,7 +64,26 @@ def visible_attrs_sql(day: date, masked: bool = False, table: str = "entity_attr
 """
 
 
-def handovers_sql(day: date, table: str = "entity_attrs") -> str:
+def live_ids_sql(day: date, table: str = "aliases") -> str:
+    """``(old_id, live_id)``: the ids that others continue as known by ``day``, each with the last one of its chain.
+
+    The one rule for the live catalog and the frozen ones (``table`` ``cat.aliases``). An alias counts from the end of
+    the UTC day of its ``known_at``: before that both ids are what they would be without it. ``live_id`` is NULL for
+    aliases that go in a circle, or lead into one: such an id is nobody's.
+    """
+    return f"""
+        WITH RECURSIVE counted AS (
+            SELECT old_id, new_id FROM {table} WHERE CAST(known_at AS DATE) <= DATE '{day.isoformat()}'
+        ), steps AS (
+            SELECT old_id, new_id AS id FROM counted
+            UNION SELECT s.old_id, c.new_id FROM steps s JOIN counted c ON c.old_id = s.id
+        )
+        SELECT s.old_id, max(s.id) FILTER (c.old_id IS NULL) AS live_id
+        FROM steps s LEFT JOIN counted c ON c.old_id = s.id GROUP BY s.old_id
+    """
+
+
+def handovers_sql(day: date, table: str = "entity_attrs", joined: bool = False) -> str:
     """``(entity_id, since, former_id, taken, seen)``: the entities that had, by ``day``, a symbol another one had
     before. Also after they left it: the source may carry the bars of a symbol over to the next one.
 
@@ -67,7 +91,10 @@ def handovers_sql(day: date, table: str = "entity_attrs") -> str:
     every earlier holder of its symbols as ``{id, since}``, with the first day that one's symbol was here. A seeded
     ticker may be from long before another asset had the symbol: what counts is the first file that shows it.
     ``seen``: the listings files showed the change. Otherwise the symbol was already here in the first file, and when
-    it changed hands is not known. An id merged into this one by an alias is no other holder.
+    it changed hands is not known.
+
+    Two ids of one joined asset are no holders apart, and a former holder is given by its live id. ``joined``: so is
+    ``entity_id``, with what all its ids took; else each id has what it took itself.
     """
     aliases = table.rpartition(".")[0]
     aliases = f"{aliases}.aliases" if aliases else "aliases"
@@ -80,15 +107,15 @@ def handovers_sql(day: date, table: str = "entity_attrs") -> str:
             QUALIFY value IS DISTINCT FROM lag(value) OVER facts OR lag(entity_id) OVER facts IS NULL
                 OR (src_seq IS NOT NULL AND lag(src_seq) OVER facts IS NULL)
         ), held AS (
-            SELECT entity_id, value, valid_from, coalesce(valid_to, lead(valid_from) OVER (
-                PARTITION BY entity_id ORDER BY valid_from, recorded_at, src_seq NULLS FIRST)) AS until
-            FROM changes
+            SELECT entity_id, coalesce(live_id, entity_id) AS live_id, value, valid_from,
+                coalesce(valid_to, lead(valid_from) OVER (
+                    PARTITION BY entity_id ORDER BY valid_from, recorded_at, src_seq NULLS FIRST)) AS until
+            FROM changes LEFT JOIN ({live_ids_sql(day, aliases)}) ON old_id = entity_id
         ), pairs AS (
             -- Once per holding of the former one: the first day after it, also when a delisting is taken back later.
-            SELECT h.entity_id, f.entity_id AS former_id, f.until, min(h.valid_from) AS since
-            FROM held h JOIN held f ON f.value = h.value AND f.entity_id <> h.entity_id
-                AND f.until <= h.valid_from
-            WHERE NOT EXISTS (SELECT 1 FROM {aliases} a WHERE a.old_id = f.entity_id AND a.new_id = h.entity_id)
+            SELECT h.{"live_id" if joined else "entity_id"} AS entity_id, f.live_id AS former_id, f.until,
+                min(h.valid_from) AS since
+            FROM held h JOIN held f ON f.value = h.value AND f.live_id <> h.live_id AND f.until <= h.valid_from
             GROUP BY ALL
         )
         SELECT entity_id, max(since) AS since, arg_max(former_id, (since, until, former_id)) AS former_id,
@@ -248,22 +275,29 @@ class Catalog:
                 raise
         return eid
 
-    def add_alias(self, old_id: str, new_id: str) -> None:
+    def add_alias(self, old_id: str, new_id: str, since: date | None = None, known_at: datetime | None = None) -> None:
+        """``new_id`` continues ``old_id`` from ``since`` on (today if None); reads count that from the UTC day of
+        ``known_at`` on (now if None). It cannot be taken back."""
+        now = _now()
         with self._lock:
-            self._con.execute("INSERT INTO aliases VALUES (?, ?, ?)", [old_id, new_id, _now()])
+            self._con.execute(
+                "INSERT INTO aliases (old_id, new_id, since, known_at, known_basis, recorded_at) "
+                "VALUES (?, ?, ?, ?, 'observed', ?)",
+                [old_id, new_id, since or now.date(), _naive_utc(known_at) if known_at else now, now],
+            )
 
-    def resolve(self, id: str) -> str | None:
-        """Follow aliases to the live id; None when the id was never issued."""
-        seen: set[str] = set()
-        cur = self._con.cursor()
-        while id not in seen:
-            seen.add(id)
-            row = cur.execute("SELECT new_id FROM aliases WHERE old_id = ?", [id]).fetchone()
-            if row is None:
-                found = cur.execute("SELECT 1 FROM entities WHERE id = ?", [id]).fetchone()
-                return id if found else None
-            id = row[0]
-        return None  # alias cycle
+    def live_ids(self, day: date) -> dict[str, str | None]:
+        """``live_ids_sql`` as a dictionary: an id that is not in it is its own live id."""
+        return dict(self.cursor().execute(live_ids_sql(day)).fetchall())
+
+    def resolve(self, id: str, as_of: date | None = None) -> str | None:
+        """The live id as known by ``as_of`` (today if None); None when the id was never issued."""
+        live = self.live_ids(as_of or _today()).get(id, id)
+        return live if self._kind(live) else None
+
+    def _kind(self, id: str | None) -> str | None:
+        row = self.cursor().execute("SELECT kind FROM entities WHERE id = ?", [id]).fetchone()
+        return row[0] if row else None
 
     def _visible(self, id: str, day: date) -> dict[str, tuple[str, bool]]:
         """``{attr: (value, backfilled)}`` of one entity."""
@@ -276,7 +310,10 @@ class Catalog:
         return {attr: value for attr, (value, _) in self._visible(id, as_of or _today()).items()}
 
     def search(self, text: str, as_of: date | None, limit: int = 10) -> list[EntityHit]:
-        """Ticker (exact, 3), name prefix (2), name contains (1); values visible as of ``as_of`` (today if None)."""
+        """Ticker (exact, 3), name prefix (2), name contains (1); values visible as of ``as_of`` (today if None).
+
+        What an old id of a joined asset is found by finds the live one, which is shown once, with its own values."""
+        day = as_of or _today()
         q = text.strip().lower()
         if not q:
             return []
@@ -285,21 +322,23 @@ class Catalog:
             self.cursor()
             .execute(
                 f"""
-            WITH v AS ({visible_attrs_sql(as_of or _today())}),
+            WITH v AS ({visible_attrs_sql(day)}),
             t AS (SELECT entity_id, value, known_basis FROM v WHERE attr = 'ticker'),
             n AS (SELECT entity_id, value, known_basis FROM v WHERE attr = 'name')
-            SELECT * FROM (
+            SELECT id, kind, ticker, name, max(score) OVER (PARTITION BY live_id) AS best, backfilled FROM (
                 SELECT e.id, e.kind, t.value AS ticker, n.value AS name,
                     CASE WHEN lower(t.value) = $1 THEN 3
                          WHEN lower(n.value) LIKE $2 || '%' ESCAPE '\\' THEN 2
                          WHEN lower(n.value) LIKE '%' || $2 || '%' ESCAPE '\\' THEN 1
                          ELSE 0 END AS score,
-                    'backfilled' IN (coalesce(t.known_basis, ''), coalesce(n.known_basis, '')) AS backfilled
+                    'backfilled' IN (coalesce(t.known_basis, ''), coalesce(n.known_basis, '')) AS backfilled,
+                    CASE WHEN l.old_id IS NULL THEN e.id ELSE l.live_id END AS live_id
                 FROM entities e
                 LEFT JOIN t ON t.entity_id = e.id
                 LEFT JOIN n ON n.entity_id = e.id
-            ) WHERE score > 0
-            ORDER BY score DESC, name, id
+                LEFT JOIN ({live_ids_sql(day)}) l ON l.old_id = e.id
+            ) QUALIFY best > 0 AND id = live_id
+            ORDER BY best DESC, name, id
             LIMIT $3
             """,
                 [q, like, limit],
@@ -311,15 +350,16 @@ class Catalog:
     def lookup(self, ids: list[str], as_of: date | None) -> list[EntityHit]:
         """One hit per known id, in the given order, aliases followed (the hit carries the live id); score 0.
 
-        Unknown ids are left out. Ticker and name are the values visible as of ``as_of`` (today if None).
+        Unknown ids are left out. Ticker, name and aliases are those of ``as_of`` (today if None).
         """
         day = as_of or _today()
+        live = self.live_ids(day)
         hits = []
         for requested in ids:
-            eid = self.resolve(requested)
-            if eid is None:
+            eid = live.get(requested, requested)
+            kind = self._kind(eid)
+            if kind is None:
                 continue
-            kind = self.cursor().execute("SELECT kind FROM entities WHERE id = ?", [eid]).fetchone()[0]
             attrs = self._visible(eid, day)
             ticker, name = (attrs.get(a, (None, False)) for a in ("ticker", "name"))
             hits.append(EntityHit(eid, kind, ticker[0], name[0], 0, ticker[1] or name[1]))
@@ -327,12 +367,13 @@ class Catalog:
 
     def listed_as_of(self, day: date) -> list[str]:
         """Entities whose attributes visible as of ``day`` say listed by then and not delisted by then (the dates
-        are attr values; a delisting that was taken back is an ended ``delisted``)."""
+        are attr values; a delisting that was taken back is an ended ``delisted``). An id that another one continues is
+        not one of them."""
         rows = (
             self.cursor()
             .execute(
                 f"""
-            SELECT entity_id FROM ({visible_attrs_sql(day)})
+            SELECT entity_id FROM ({visible_attrs_sql(day)}) ANTI JOIN ({live_ids_sql(day)}) ON old_id = entity_id
             WHERE attr IN ('listed', 'delisted') AND CAST(value AS DATE) <= $1
             GROUP BY entity_id
             HAVING bool_or(attr = 'listed') AND NOT bool_or(attr = 'delisted')

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import duckdb
 from test_gscpi import workbook
 
-from analysis.ingest import gscpi, nasdaq, yahoo
+from analysis.ingest import gscpi, load, nasdaq, yahoo
 from analysis.ingest.fetch import Answer
 from analysis.ingest.load import Loader, adoptions, handovers
 from analysis.store.archive import Archive
@@ -97,10 +97,7 @@ class World:
 
     def dump(self):
         """Every row of both stores that a rebuild must give again."""
-        catalog = {
-            t: self.cat(f"SELECT * FROM {t} ORDER BY ALL")
-            for t in ("entities", "entity_attrs", "listing_state", "catalog_loads")
-        }
+        catalog = {t: self.cat(f"SELECT * FROM {t} ORDER BY ALL") for t in ("entities", *load._SHARED, *load._LOADED)}
         tables = ("bars", "bar_revisions", "corporate_actions", "driver_values", "series", "loads")
         return catalog, {t: self.mkt(f"SELECT * FROM {t} ORDER BY ALL") for t in tables}
 

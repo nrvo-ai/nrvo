@@ -88,15 +88,35 @@ def test_interval_setting():
             Settings.from_env({**env, "INGEST_INTERVAL_S": bad})
 
 
+def test_optional_secrets_are_settings_that_nothing_shows():
+    env = {"ANALYSIS_SECRET": "s", "ANALYSIS_MASK_KEY": "m"}
+    for empty in ({}, {"SEC_CONTACT": "", "FRED_API_KEY": "  "}):
+        settings = Settings.from_env({**env, **empty})
+        assert settings.sec_contact is None and settings.fred_api_key is None
+    settings = Settings.from_env({**env, "SEC_CONTACT": " Test Desk test-contact ", "FRED_API_KEY": "test-fred-key"})
+    assert (settings.sec_contact, settings.fred_api_key) == ("Test Desk test-contact", "test-fred-key")
+    assert "test-contact" not in repr(settings) and "test-fred-key" not in repr(settings)
+    for name in ("SEC_CONTACT", "FRED_API_KEY"):
+        for bad in ("test\nvalue", "t\u00e9st value", "test\x7fvalue"):
+            with pytest.raises(ValueError, match=name) as e:
+                Settings.from_env({**env, name: bad})
+            assert "value" not in str(e.value)
+
+
 # -- one ingest ------------------------------------------------------------------------------
 
 
 def test_everything(s):
     done, by = s.ingest("k", symbols=["AAPL", "BRK.B"])
     assert done.status == "done" and done.started_at and done.finished_at
-    assert [x.status for x in done.sources] == ["done"] * 3
-    assert [counts(x) for x in done.sources] == [(2, 2, 0), (1, 1, 0), (2, 2, 0)]
-    assert [x.message for x in done.sources] == [None] * 3
+    assert [(x.source, x.status) for x in done.sources] == [
+        ("listings", "done"),
+        ("drivers", "done"),
+        ("bars", "done"),
+        ("companies", "unconfigured"),  # nobody told this service whom the SEC may write to
+    ]
+    assert [counts(x) for x in done.sources] == [(2, 2, 0), (1, 1, 0), (2, 2, 0), (0, 0, 0)]
+    assert [x.message is None for x in done.sources] == [True, True, True, False]
     assert by["drivers"].rows == 1 + len(GSCPI)
     assert by["bars"].rows == 60 + 2  # the bars, and when each was listed
     assert s.stored() == {"AAPL": 30, "BRK.B": 30}
@@ -117,7 +137,7 @@ def test_sources_are_isolated(s):
     s.instead[NYFED] = httpx.ConnectTimeout("slow")
     done, by = s.ingest("k", symbols=["AAPL"])
     assert done.status == "partial"
-    assert [x.status for x in done.sources] == ["done", "failed", "done"]
+    assert [x.status for x in done.sources] == ["done", "failed", "done", "unconfigured"]
     assert counts(by["drivers"]) == (1, 0, 1) and "slow" in by["drivers"].message
     assert s.stored() == {"AAPL": 30}
 
@@ -683,10 +703,10 @@ def test_a_restart_uses_the_files_already_archived(s, monkeypatch, source, files
 
 def test_a_source_that_finished_is_not_run_again(s):
     s.stop_after = 3  # both listings files and the index
-    s.ingests._fetcher._last[YAHOO] = s.now + timedelta(hours=1)  # so that the first symbol waits, and is stopped
+    s.ingests._fetcher._last["yahoo.com"] = s.now + timedelta(hours=1)  # so that the first symbol waits, and is stopped
     started = s.post("k", symbols=["AAPL"])
     s.ingests._thread.join(10)
-    assert [x.status for x in s.get(started).sources] == ["done", "done", "running"]
+    assert [x.status for x in s.get(started).sources] == ["done", "done", "running", "pending"]
     s.restart()
     assert s.finished(started)[0].status == "done" and len(s.requests) == 4
 

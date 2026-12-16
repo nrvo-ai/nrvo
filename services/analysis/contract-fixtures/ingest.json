@@ -38,6 +38,17 @@
       "fetched": 119,
       "failed": 1,
       "rows": 119
+    },
+    {
+      "source": "companies",
+      "status": "unconfigured",
+      "startedAt": "2026-12-15T22:34:40.000Z",
+      "finishedAt": "2026-12-15T22:34:40.000Z",
+      "message": "SEC_CONTACT is not set, so the SEC was not asked.",
+      "requested": 0,
+      "fetched": 0,
+      "failed": 0,
+      "rows": 0
     }
   ]
 }

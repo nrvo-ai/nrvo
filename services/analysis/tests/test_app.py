@@ -76,7 +76,9 @@ def test_schema_lists_registered_tables(client):
     assert tables["run.snapshot"]["kind"] == "metadata"
     for n in ("entities", "entity_attrs", "aliases"):
         assert (tables[f"cat.{n}"]["schema"], tables[f"cat.{n}"]["kind"]) == ("cat", "catalog")
-    assert [c for c, _ in cols("cat.aliases")] == ["old_id", "new_id", "at"]
+    assert [c for c, _ in cols("cat.aliases")] == [
+        "old_id", "new_id", "since", "known_at", "known_basis", "recorded_at", "src_seq",
+    ]  # fmt: skip
     assert "cat.runs" not in tables
     for n in ("bars", "bar_revisions", "corporate_actions", "driver_values", "series"):
         assert (tables[f"mkt.{n}"]["schema"], tables[f"mkt.{n}"]["kind"]) == ("mkt", "market")

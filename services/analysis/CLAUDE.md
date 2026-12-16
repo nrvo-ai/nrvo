@@ -11,12 +11,15 @@ workspace.
 ```
 app.py, config.py, contract.py, sign.py   the HTTP routes, settings, wire models, signatures
 runs.py                                   runs: one at a time, their own thread; runs that wait for an ingest
-reads.py, reads_market.py, query.py       named reads, ad-hoc SQL, both over one run's view
+reads.py, reads_*.py, query.py            named reads (market, company), ad-hoc SQL, over one run's view
+sic.py                                    SIC code -> division, major group, industry group
+joins.py                                  whose days are whose in the history of a joined asset
 series.py                                 SQL for adjusted daily, weekly and monthly bars as of a day
 schema.py, seed.py, stooq.py              GET /schema; fixture entities; the Stooq cross-check commands
 ingest/  fetch.py                         the only code that reaches a source: throttle, backoff, refusals
-         nasdaq.py, yahoo.py, gscpi.py    one adapter per source: URLs, archive items, parsing
-         load.py                          archive items -> catalog and market store; identity rules; rebuild
+         nasdaq.py, yahoo.py, gscpi.py, sec.py  one adapter per source: URLs, archive items, parsing
+         load.py, outcome.py              archive items -> catalog and market store; identity rules; rebuild
+         companies.py, companies_job.py   the SEC's facts, links and joins -> catalog; what to ask it and when to stop
          manager.py, __main__.py          ingest jobs (their own thread); the operator's CLI
 store/   archive.py                       the raw archive: bytes, then a commit record with the item's seq
          catalog.py, migrations.py        entities, dated attributes, bookkeeping; the catalog's versions
@@ -52,14 +55,21 @@ store/   archive.py                       the raw archive: bytes, then a commit 
   straight from the network. A load decides only from the item and what earlier items gave; anything else
   it needs is decided at fetch time and kept in the item's `meta`. So a rebuild gives the same rows and ids.
 - **Be a polite client.** All downloads go through `ingest/fetch.py`: one at a time, spaced, a generic
-  User-Agent, no personal details. A refusal (401, 403, 451, 999, repeated 429) stops the source; never
+  User-Agent, no personal details. The one exception is `SEC_CONTACT`, which the SEC requires: the fetcher adds it, as it
+  adds `FRED_API_KEY`, when it sends, only to that source's hosts (redirects included) and only over https. Neither may reach the
+  archive, its metadata, an error, a log or a test; without its setting a source is `unconfigured` and sends nothing. A refusal (401, 403, 451, 999, repeated 429) stops the source; never
   work round it. Yahoo's endpoint is unofficial and may go away: it is one adapter behind `bars`.
 - **Identity.** When the files do not prove that two listings are one company, they are two entities (an
-  alias can join them later, nothing can split them): a new name on the same symbol is a rename only when it
+  alias can join them later, nothing can split them). An alias counts from the UTC day of its `known_at`: for an earlier day
+  every answer is the one without it. `live_ids_sql` in `store/catalog.py` is the one rule for which aliases count and where
+  a chain ends, and `_want` and `_known` in `reads_market.py` give a joined asset its one history (`joins.py`): never read
+  `aliases` in another way, and take bars and actions of a new read through those two. A new name on the same symbol is a rename only when it
   keeps most of the old one's words. A symbol that passed to another asset brings the old one's bars with it at the
   source: `handovers` is decided at fetch time and archived, and only bars that continue the asset's own stored ones
   are loaded from before. That they differ from the former holder's proves nothing. Absence from a file is not a reason for a delisting.
   Bars are fetched only with the listings of the last session at hand, and never loaded past that day.
+- **Joins** are made by `_decide_joins` in `ingest/companies.py` only, on the SEC's number for both assets and the listings' days. Any
+  doubt is `unsure` with its reason, never a join: an alias cannot be taken back.
 - **What cannot be settled is marked, not deleted:** an action missing from one answer is in doubt (`action_doubts`)
   until a later one settles it, whatever else that answer lists; bars from before an asset's listing stay and say so (`beforeListing`).
 - **A read must not tell of a later split:** the source's old values are adjusted and rounded. `ingest/yahoo.py` gives them
