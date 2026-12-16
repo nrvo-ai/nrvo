@@ -1,6 +1,6 @@
 // The market Worker's account object: the host's identity, sign-in, OAuth and tokens, the personal
 // teams, the index of desks in use and the account ops (src/ops/account.ts). Desk objects reach it
-// over RPC (userNames, indexDesk); the nightly cron reads desks().
+// over RPC (userNames, indexDesk).
 
 import {
   AccountObjectBase,
@@ -52,7 +52,7 @@ export class AccountObject extends AccountObjectBase<Env> {
 
   /**
    * A desk object's report of itself (the outbox's `desk.indexed`, sent once, on the desk's first
-   * op): it joins the index the nightly cron reads. Idempotent.
+   * op): it joins the index of desks in use. Idempotent.
    */
   async indexDesk(deskId: string): Promise<void> {
     await this.host.transaction(async () => {

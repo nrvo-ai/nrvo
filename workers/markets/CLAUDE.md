@@ -3,7 +3,7 @@
 The market Worker: a team's authored market data (exposures, labels with memberships, and notes) on a desk object
 with undo, MCP and OAuth for agents, the signed client of the analysis service
 (`services/analysis`), and analysis runs sent to it through the desk's outbox (plus a nightly
-full run of every desk). No web app in this project. Design:
+full run, started by each desk object's own alarm). No web app in this project. Design:
 `docs/superpowers/specs/2026-12-15-market-graph-design.md`; contract with the service:
 `docs/developers/market-analysis-v1.md`.
 
@@ -11,7 +11,7 @@ full run of every desk). No web app in this project. Design:
 
 ```
 src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config cloudflare.config.ts)
-  index.ts        entry: the host's router and scheduled() (nightly full runs); exports the objects
+  index.ts        entry: the host's router; exports the objects (no scheduled(): Rules, the nightly)
   env.ts          the Worker env (bindings, settings, secrets) and the host config
   router.ts       routerEnv: a desk's id is its team's id (teamOf)
   kernel.ts       op input schemas, output types, Register/Names augmentation, change entities
@@ -19,7 +19,7 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
   scopes.ts       requireDesk (desk side), the `desk` scope kind, accessOf
   objects/        AccountObject (identity, personal teams, the index of desks in use),
                   DeskObject (one per team: authored tables, runs, change log, outbox delivery of
-                  desk.indexed and run.start); stubs.ts, current.ts
+                  desk.indexed and run.start, the nightly alarm); stubs.ts, current.ts
   schema/         account.ts and desk.ts: the SQLite tables on each side; columns.ts
   analysis/       contract.ts (zod mirror of the service's wire models), client.ts (signed client,
                   setAnalysisServiceForTests), schema.json (a committed snapshot of GET /schema, the
@@ -28,6 +28,7 @@ src/            the Worker (Cloudflare Workers + SQLite Durable Objects; config 
                   memberships), list.ts (authored.list), market.ts (market.entities, market.read, market.query),
                   graph.ts (graph.neighbors), changes.ts, runs.ts (runs.start,
                   runs.list, runs.get, the internal runs.nightly; deliverRunStart)
+  nightly.ts      the nightly's calendar (22:30 UTC on weekdays) and its ingest key
   snapshot.ts     authored snapshots as of a change sequence, rebuilt from the change log
   test/           helpers (sign-up, call through the router, a fake service over the fixtures)
 drizzle/        account/ and desk/: one migration set per kind of object
@@ -48,6 +49,15 @@ scripts/e2e.ts  the end-to-end check against the real service (npm run e2e; READ
   run without throwing). An exposure's entity ids are checked there: unknown ids (tickers
   included) are `bad_request` with the closest entities, an unreachable service is `unavailable`,
   and nothing unchecked is written.
+- **The nightly is the desk object's own alarm** (`ownAlarmAt` / `onAlarm` in src/objects/desk.ts),
+  22:30 UTC on weekdays. Never add a cron trigger: on open-compute a Worker with one gets a second
+  deployment (`workers/study/README.md`), and nobody has confirmed that cron triggers fire there.
+  The time it is next due is stored (`markets:nightlyAt`) and must not be computed from the clock
+  in `ownAlarmAt`, which runs after every op. It is first set by a desk's next op, so a desk nobody
+  has used since the deploy has no nightly until then.
+- **Only the nightly starts an ingest** (a download of market data on the service): its `run.start`
+  message carries `ingestKey`, and the delivery calls `startIngest`, then `startRun` with
+  `afterIngest`. `runs.start` never does. A message without `ingestKey` must stay deliverable.
 - **A desk is the service's `owner`:** every run (`run.start`), `/read` and `/query` carries the
   desk id as `owner`, and the service answers another owner's run as `unknown_run`. Never send a
   run id or base without the desk it came from.
@@ -84,8 +94,9 @@ scripts/e2e.ts  the end-to-end check against the real service (npm run e2e; READ
 service): `src/test/setup.ts` resets the analysis client; tests stub it with
 `setAnalysisServiceForTests(fixtureAnalysis())`, a fake over
 `services/analysis/contract-fixtures/entities.json`. Outbox deliveries are driven by hand: set the
-desk's `outbox.next_at` to 0 and `runDurableObjectAlarm` (`src/runs.test.ts`); the cron by
-calling the default export's `scheduled` with `createScheduledController`. Also `npm run typecheck -w
+desk's `outbox.next_at` to 0 and `runDurableObjectAlarm` (`src/runs.test.ts`); the nightly by
+setting a fake `Date` (ahead of the real clock, so no alarm fires by itself) and running the same
+alarm. Also `npm run typecheck -w
 @nrvo/markets-worker` and `npm run lint` from the root.
 
 End to end, against the real service and `cf dev` (not in CI): `npm run e2e -w

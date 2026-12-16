@@ -1,12 +1,17 @@
 """Guarded ad-hoc SQL over one run: ``POST /query``.
 
 The statement runs on a fresh in-memory connection with the run (``run``) and its frozen catalog (``cat``)
-attached READ_ONLY (see ``reads.open_run_view``). Layers, outermost first: the statement must parse as exactly
-one SELECT; external access, extension auto-install and auto-load are off; the configuration is locked before
-the user's SQL runs; a timer interrupts the query at ``timeoutMs``; at most ``limit`` rows and 256 KiB come back.
+attached READ_ONLY, and with views of the market data the run sees (``mkt``; see ``reads.open_run_view``). The file
+behind those views holds nothing later than the run, so no SQL can reach it. Layers, outermost first: the statement must
+parse as exactly one SELECT that reads only those tables; external access, extension auto-install and auto-load are off;
+the configuration is locked before the user's SQL runs; a timer interrupts the query at ``timeoutMs``; at most ``limit``
+rows and 256 KiB come back.
 """
 
+import json
 import threading
+from collections.abc import Iterator
+from typing import Any
 
 import duckdb
 
@@ -19,6 +24,8 @@ from .runs import RunManager
 _GUARDS = (
     "SET threads = 2",
     "SET memory_limit = '1GB'",
+    "SET max_temp_directory_size = '1GB'",
+    "SET python_enable_replacements = false",  # else a table can be a variable of this process
     "SET enable_external_access = false",
     "SET autoinstall_known_extensions = false",
     "SET autoload_known_extensions = false",
@@ -47,7 +54,54 @@ def _check(con: duckdb.DuckDBPyConnection, sql: str) -> str:
         raise ReadError("query_refused", "One statement only.")
     if statements[0].type != duckdb.StatementType.SELECT:
         raise ReadError("query_refused", "Read-only SELECT only.")
-    return _trimmed(sql)
+    sql = _trimmed(sql)
+    _check_tables(con, sql)
+    return sql
+
+
+# What a FROM can hold besides tables and table functions. Anything else is refused until someone has looked at it.
+_PLAIN = {"EMPTY", "JOIN", "SUBQUERY", "EXPRESSION_LIST", "PIVOT", "SHOW_REF"}
+_TABLE_FUNCTIONS = {"range", "generate_series", "unnest", "json_each", "json_tree"}
+
+
+def _check_tables(con: duckdb.DuckDBPyConnection, sql: str) -> None:
+    """Refuse SQL that reads anything but the run's tables, its own CTEs and a few plain table functions. DuckDB's own
+    views and functions tell of the files behind them."""
+    tree = json.loads(con.execute("SELECT json_serialize_sql(?::VARCHAR)", [sql]).fetchone()[0])
+    if tree["error"]:
+        raise ReadError("query_refused", f"This SELECT cannot be checked: {tree['error_message']}")
+    nodes = list(_nodes(tree))
+    ctes = {entry["key"].lower() for n in nodes if "cte_map" in n for entry in n["cte_map"]["map"]}
+    # A CTE may be named like one of these, and the name mean the other one outside of it.
+    ctes -= {v for (v,) in con.execute("SELECT lower(view_name) FROM duckdb_views() WHERE internal").fetchall()}
+    for n in nodes:
+        if "table_name" in n and "schema_name" in n:
+            catalog, schema, table = (
+                str(n.get(k) or "").lower() for k in ("catalog_name", "schema_name", "table_name")
+            )
+            ours = (catalog or schema) in ("run", "cat", "mkt") or (catalog, schema) == ("memory", "mkt")
+            if table and not ours and (catalog or schema or table not in ctes):
+                name = ".".join(filter(None, (catalog, schema, table)))
+                raise ReadError("query_refused", f"{name} is not part of the run: read run.*, cat.* and mkt.*.")
+        elif n.get("type") == "TABLE_FUNCTION" and "function" in n:
+            name = n["function"].get("function_name", "")
+            if name not in _TABLE_FUNCTIONS:
+                allowed = ", ".join(sorted(_TABLE_FUNCTIONS))
+                raise ReadError("query_refused", f"The table function {name} is not available; these are: {allowed}.")
+        elif "sample" in n and "alias" in n and n.get("type") not in _PLAIN:
+            raise ReadError("query_refused", f"{n.get('type')} is not available in a FROM.")
+
+
+def _nodes(tree: Any) -> Iterator[dict]:
+    """Every object of DuckDB's JSON form of a statement. Not recursive: an expression can be nested deeply."""
+    todo = [tree]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, dict):
+            yield node
+            todo.extend(node.values())
+        elif isinstance(node, list):
+            todo.extend(node)
 
 
 # At most two queries at once in the process (it also executes runs); a third waits this long, then is refused.
@@ -85,7 +139,7 @@ def execute_query(settings: Settings, runs: RunManager, req: QueryRequest) -> Qu
     if not _SLOTS.acquire(timeout=SLOT_WAIT_S):
         raise ReadError("query_busy", "Too many queries are running; retry shortly.", permanent=False, status=503)
     try:
-        with open_run_view(settings, runs, req.owner, req.run_id) as (run, con):
+        with open_run_view(settings, runs, req.owner, req.run_id, exact=True) as (run, con, _):
             for guard in _GUARDS:
                 con.execute(guard)
             sql = _check(con, req.sql)

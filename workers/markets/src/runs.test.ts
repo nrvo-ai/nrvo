@@ -1,30 +1,22 @@
 // Runs: runs.start commits a queued row and leaves `run.start` in the desk's outbox; the outbox
 // sends the authored snapshot as of the row's sequence to the service (retried while it is down,
-// failed when it refuses), and the nightly cron starts a full run on every desk in the account's
-// index. The outbox is driven by hand: its backoff is skipped and the desk's alarm run.
+// failed when it refuses), and the desk's own alarm starts a full run every weekday night, after the
+// night's ingest. The outbox is driven by hand: its backoff is skipped and the desk's alarm run.
 
-import {
-  createExecutionContext,
-  createScheduledController,
-  env,
-  runDurableObjectAlarm,
-  waitOnExecutionContext,
-} from 'cloudflare:test';
+import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { outbox } from '@nrvo/host';
 import type { Actor } from '@nrvo/kernel';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type AnalysisService,
   AnalysisServiceError,
   isWireId,
   setAnalysisServiceForTests,
 } from './analysis/client.ts';
-import type { Run, RunRequest } from './analysis/contract.ts';
-import worker from './index.ts';
+import type { Ingest, Run, RunRequest } from './analysis/contract.ts';
 import { runKey } from './ops/runs.ts';
 import { authoredStateAt, currentSeq } from './snapshot.ts';
 import {
-  account,
   call,
   codeOf,
   deskObject,
@@ -39,18 +31,43 @@ const ZIM = FIXTURE_IDS.ZIM!;
 const WMT = FIXTURE_IDS.WMT!;
 const PPI = FIXTURE_IDS['Freight PPI']!;
 
-/** A fake service that records every startRun and answers as `mode` says. */
+/** A fake service that records every start and answers as `mode` says; idempotent by key. */
 function recordingService() {
   const s = {
     mode: 'up' as 'up' | 'down' | 'refuse' | 'badsig',
     requests: [] as RunRequest[],
     runs: new Map<string, Run>(),
+    /** The keys of the ingests started. */
+    ingests: new Set<string>(),
+    /** Every start that got through or not, in order. */
+    calls: [] as string[],
     service: null as unknown as AnalysisService,
   };
   s.service = {
     ...fixtureAnalysis(),
+    async startIngest(req) {
+      s.calls.push(`ingest ${req.key}`);
+      if (s.mode === 'down')
+        throw new AnalysisServiceError(
+          'unreachable',
+          'The analysis service is unreachable.',
+          false,
+        );
+      s.ingests.add(req.key);
+      const ingest: Ingest = {
+        ingestId: `i_${req.key}`,
+        key: req.key,
+        status: 'queued',
+        requestedAt: '2026-12-15T22:30:00.000Z',
+        startedAt: null,
+        finishedAt: null,
+        sources: [],
+      };
+      return ingest;
+    },
     async startRun(req) {
       s.requests.push(req);
+      s.calls.push(`run after ${req.afterIngest}`);
       if (s.mode === 'down')
         throw new AnalysisServiceError(
           'unreachable',
@@ -65,6 +82,8 @@ function recordingService() {
           "The analysis service refused this server's signature (ANALYSIS_SECRET differs).",
           true,
         );
+      const known = [...s.runs.values()].find((r) => r.key === req.key);
+      if (known) return known;
       const runId = `r_${s.runs.size + 1}`;
       const run: Run = {
         runId,
@@ -265,59 +284,179 @@ describe('runs', () => {
     expect(got.run).toMatchObject({ status: 'queued', error: 'snapshot could not be built' });
     expect(warn).toHaveBeenCalled();
   });
+});
 
-  it('the nightly run is not queued twice while one waits', async () => {
+describe('nightly', () => {
+  // Wednesday 2030-01-02: ahead of the real clock, so no alarm set here fires by itself.
+  const WED = '2030-01-02';
+  const at = (day: string, time = '22:30') => Date.parse(`${day}T${time}:00.000Z`);
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: at(WED, '10:00') });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const alarmOf = (deskId: string) =>
+    runInDurableObject(deskObject(deskId), (_obj, state) => state.storage.getAlarm());
+  /** Set the clock and fire the desk's alarm. */
+  const wake = async (deskId: string, now: number) => {
+    vi.setSystemTime(now);
+    expect(await runDurableObjectAlarm(deskObject(deskId))).toBe(true);
+  };
+
+  it("the first op arms the desk's alarm for the next weekday night", async () => {
+    const { deskId, c } = await setup();
+    await c('runs.list', { deskId });
+    expect(await alarmOf(deskId)).toBe(at(WED));
+    // A later op does not move it.
+    vi.setSystemTime(at(WED, '15:00'));
+    await c('runs.list', { deskId });
+    expect(await alarmOf(deskId)).toBe(at(WED));
+  });
+
+  it('a desk from before the nightly alarm is armed by its next op, also one that fails', async () => {
+    const { deskId, c } = await setup();
+    await runInDurableObject(deskObject(deskId), (_obj, state) =>
+      state.storage.put('markets:indexed', true),
+    );
+    expect(await codeOf(c('runs.get', { deskId, id: 'nope' }))).toBe('not_found');
+    expect(await alarmOf(deskId)).toBe(at(WED));
+  });
+
+  it('starts the ingest, then the run that waits for it, and skips weekends', async () => {
+    const { deskId, c } = await setup();
+    vi.setSystemTime(at('2030-01-04', '10:00'));
+    await c('runs.list', { deskId });
+    await wake(deskId, at('2030-01-04'));
+    expect(svc.calls).toEqual(['ingest nightly_20300104', 'run after nightly_20300104']);
+    expect(svc.requests[0]).toMatchObject({ owner: deskId, scope: 'full' });
+    expect(await c('runs.list', { deskId })).toMatchObject([
+      { scope: 'full', status: 'started', requestedBy: 'system:nightly' },
+    ]);
+    // Friday's night is followed by Monday's.
+    expect(await alarmOf(deskId)).toBe(at('2030-01-07'));
+  });
+
+  it('desks share one ingest', async () => {
+    const a = await setup();
+    const b = await setup();
+    for (const { deskId, c } of [a, b]) await c('runs.list', { deskId });
+    for (const { deskId } of [a, b]) await wake(deskId, at(WED));
+    expect([...svc.ingests]).toEqual(['nightly_20300102']);
+    // Each desk's run is its own on the service.
+    expect(svc.requests.map((r) => r.owner)).toEqual([a.deskId, b.deskId]);
+  });
+
+  it('nights missed while the object slept run once, for the latest', async () => {
+    const { deskId, c } = await setup();
+    await c('runs.list', { deskId });
+    // Wednesday, Thursday and Friday passed; it wakes on Sunday.
+    await wake(deskId, at('2030-01-06', '09:00'));
+    expect(svc.calls).toEqual(['ingest nightly_20300104', 'run after nightly_20300104']);
+    expect(await alarmOf(deskId)).toBe(at('2030-01-07'));
+  });
+
+  it('a nightly that fails to start is tried again in 10 minutes', async () => {
+    const { deskId, c } = await setup();
+    await c('runs.list', { deskId });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await runInDurableObject(deskObject(deskId), (obj) => {
+      vi.spyOn(obj, 'runSystemOp').mockResolvedValueOnce({
+        ok: false,
+        error: { code: 'internal', message: 'storage failed' },
+      });
+    });
+    await wake(deskId, at(WED));
+    expect(error).toHaveBeenCalledWith('alarm:', expect.stringMatching(/storage failed/));
+    expect(svc.calls).toEqual([]);
+    expect(await alarmOf(deskId)).toBe(at(WED, '22:40'));
+
+    await wake(deskId, at(WED, '22:40'));
+    expect(svc.calls).toEqual(['ingest nightly_20300102', 'run after nightly_20300102']);
+    expect(await alarmOf(deskId)).toBe(at('2030-01-03'));
+  });
+
+  it('a night asked for twice has one run', async () => {
+    const { deskId, c } = await setup();
+    await c('runs.list', { deskId });
+    await wake(deskId, at(WED));
+    const again = await runInDurableObject(deskObject(deskId), (obj) =>
+      obj.runSystemOp(
+        { kind: 'desk', id: deskId },
+        'runs.nightly',
+        { deskId, night: WED },
+        'nightly',
+      ),
+    );
+    expect(again).toMatchObject({ ok: true, data: { status: 'started' } });
+    expect(await c('runs.list', { deskId })).toHaveLength(1);
+  });
+
+  it("another system run of the desk does not stand in for the night's", async () => {
+    const { deskId, c } = await setup();
+    await c('runs.list', { deskId });
+    const start = (client: string) =>
+      runInDurableObject(deskObject(deskId), (obj) =>
+        obj.runSystemOp(
+          { kind: 'desk', id: deskId },
+          'runs.nightly',
+          { deskId, night: WED },
+          client,
+        ),
+      );
+    vi.setSystemTime(at(WED));
+    expect(await start('repair')).toMatchObject({ ok: true });
+    await wake(deskId, at(WED));
+    const rows = await c('runs.list', { deskId });
+    expect(rows.map((r: { requestedBy: string }) => r.requestedBy).sort()).toEqual([
+      'system:nightly',
+      'system:repair',
+    ]);
+  });
+
+  it('the service down, then up: one ingest and one run, whatever nights passed', async () => {
     const { deskId, c } = await setup();
     await c('runs.list', { deskId });
     quietRetries();
     svc.mode = 'down';
-    const nightly = async () => {
-      const ctx = createExecutionContext();
-      await worker.scheduled(createScheduledController({ cron: '30 22 * * 1-5' }), env, ctx);
-      await waitOnExecutionContext(ctx);
-    };
-    await nightly();
-    await nightly();
-    // A person's queued run does not stand in for the nightly one.
+    await wake(deskId, at(WED));
+    const [waiting] = await c('runs.list', { deskId });
+    expect(waiting).toMatchObject({ status: 'queued', error: expect.stringMatching(/unreach/) });
+    await wake(deskId, at('2030-01-03'));
+    expect(await c('runs.list', { deskId })).toHaveLength(1);
+    // A person's queued run does not stand in for the nightly one, and starts no ingest.
     await c('runs.start', { deskId, scope: 'full' });
-    const waiting = await c('runs.list', { deskId });
-    expect(
-      waiting.map((r: { requestedBy: string }) => r.requestedBy.startsWith('system:')),
-    ).toEqual([false, true]);
 
     svc.mode = 'up';
+    svc.calls.length = 0;
     await retryOutbox(deskId);
-    await nightly();
-    const after = await c('runs.list', { deskId });
-    expect(after).toHaveLength(3);
-    expect(after[0]).toMatchObject({ requestedBy: 'system:nightly', status: 'started' });
+    expect(svc.calls).toEqual([
+      'ingest nightly_20300102',
+      'run after nightly_20300102',
+      'run after null',
+    ]);
+    expect(svc.runs.size).toBe(2);
+    expect(await outboxOf(deskId)).toEqual([]);
+
+    await wake(deskId, at('2030-01-04'));
+    expect(await c('runs.list', { deskId })).toHaveLength(3);
   });
 
-  it('scheduled starts a full run per desk', async () => {
-    const a = await setup();
-    const b = await setup();
-    const idle = await setup();
-    // A desk joins the account's index on its first op.
-    await a.c('changes.list', { deskId: a.deskId });
-    await b.c('runs.list', { deskId: b.deskId });
-    expect((await account().desks()).sort()).toEqual([a.deskId, b.deskId].sort());
-
-    const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController({ cron: '30 22 * * 1-5' }), env, ctx);
-    await waitOnExecutionContext(ctx);
-
-    for (const { deskId, c } of [a, b]) {
-      const list = await c('runs.list', { deskId });
-      expect(list).toHaveLength(1);
-      expect(list[0]).toMatchObject({
-        scope: 'full',
-        status: 'started',
-        requestedBy: 'system:nightly',
-      });
-    }
-    expect(svc.requests.map((r) => r.scope)).toEqual(['full', 'full']);
-    // Each desk's run is its own on the service.
-    expect(svc.requests.map((r) => r.owner).sort()).toEqual([a.deskId, b.deskId].sort());
-    expect(await account().desks()).not.toContain(idle.deskId);
+  it('a nightly queued before ingests existed is still delivered', async () => {
+    const { deskId, c } = await setup();
+    await c('runs.list', { deskId });
+    quietRetries();
+    svc.mode = 'down';
+    await wake(deskId, at(WED));
+    const [row] = await c('runs.list', { deskId });
+    await inDesk(deskId, (db) =>
+      db.update(outbox).set({ payload: JSON.stringify({ runRowId: row.id }) }),
+    );
+    svc.mode = 'up';
+    svc.calls.length = 0;
+    await retryOutbox(deskId);
+    expect(svc.calls).toEqual(['run after null']);
+    expect((await c('runs.list', { deskId }))[0]).toMatchObject({ status: 'started' });
   });
 });

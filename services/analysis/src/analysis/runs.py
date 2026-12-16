@@ -7,6 +7,12 @@ The ``runs`` table lives in ``catalog.duckdb``.
 
 Every run belongs to an ``owner`` (a desk). An owner sees only its own runs: the latest done run, the base
 of an authored run and retention are all per owner; another owner's run id is treated as unknown.
+
+A run with ``afterIngest`` is kept aside until that ingest has finished, so it holds up no other run. Its request
+stays in the ``runs`` table until it executes: unlike the others, it survives a restart.
+
+While the market store is being built again at the start of the service (there is an archive and no store), no run
+executes: it would have no market data for good. These runs survive a restart too.
 """
 
 import contextlib
@@ -23,13 +29,16 @@ import duckdb
 
 from .config import Settings
 from .contract import AuthoredSnapshot, Orphan, Run, RunRequest
+from .store.archive import Archive
 from .store.catalog import Catalog
+from .store.market import MarketStore
 from .store.tables import (
     REGISTRY,
     RUN_INFO_DDL,
     SNAPSHOT_DDL,
     cat_file,
     create_tables,
+    market_seq_of,
     run_file,
     seal_run_file,
 )
@@ -52,6 +61,10 @@ class KeyOwnerMismatch(Exception):
     """``POST /runs`` with a key the service already knows under another owner."""
 
 
+class UnknownIngest(Exception):
+    """``POST /runs`` with an ``afterIngest`` that is no ingest's key."""
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -72,18 +85,22 @@ def _unlink_run_files(settings: Settings, run_id: str) -> None:
 
 
 class RunManager:
-    def __init__(self, settings: Settings, catalog: Catalog):
+    """``loading``: the archive is being loaded, and ``market_loaded`` will be called when that has ended."""
+
+    def __init__(self, settings: Settings, catalog: Catalog, loading: bool = False):
         self._settings = settings
         self._catalog = catalog
+        self._market = MarketStore(settings.data_dir)  # only to ask for the current generation
+        self._archive = Archive(settings.data_dir)  # only to ask whether it has anything
+        self._loading, self._closing = loading, False
+        self._market_changed = threading.Condition()
         self._queue: queue.Queue[tuple[str, RunRequest] | None] = queue.Queue()
+        # {ingest key: the runs that wait for it}; like the ingest's status, only touched under the catalog's lock.
+        self._waiting: dict[str, list[tuple[str, RunRequest]]] = {}
         self._pending = 0
         self._idle = threading.Condition()
         with catalog.lock:
-            catalog.cursor().execute(
-                "UPDATE runs SET status = 'failed', error = 'interrupted', finished_at = ? "
-                "WHERE status IN ('queued', 'running')",
-                [_now()],
-            )
+            self._resume()
         self._thread = threading.Thread(target=self._work, name="analysis-runs", daemon=True)
         self._thread.start()
 
@@ -93,7 +110,8 @@ class RunManager:
         """Insert the run as ``queued`` and enqueue it; the same ``key`` returns the existing run.
 
         Keys are global (the Worker makes them from unique row ids): a known key under another owner raises
-        ``KeyOwnerMismatch``.
+        ``KeyOwnerMismatch``. A run whose ``after_ingest`` has not finished waits aside; a key that is no ingest's
+        raises ``UnknownIngest``.
         """
         with self._catalog.lock:
             cur = self._catalog.cursor()
@@ -103,16 +121,37 @@ class RunManager:
                 if run.owner != req.owner:
                     raise KeyOwnerMismatch("key: already used by another owner.")
                 return run
+            wait = req.after_ingest is not None and not self._ingest_finished(cur, req.after_ingest)
             run_id = "r_" + "".join(secrets.choice(_ALPHABET) for _ in range(16))
             cur.execute(
                 "INSERT INTO runs (run_id, key, owner, scope, base_run_id, snapshot_seq, snapshot_at, status, "
-                "started_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?)",
-                [run_id, req.key, req.owner, req.scope, req.base_run_id, req.snapshot.seq, req.snapshot.at, _now()],
-            )
-            with self._idle:
-                self._pending += 1
-            self._queue.put((run_id, req))
+                "started_at, after_ingest, request) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
+                [run_id, req.key, req.owner, req.scope, req.base_run_id, req.snapshot.seq, req.snapshot.at, _now(),
+                 req.after_ingest,
+                 req.model_dump_json(by_alias=True) if req.after_ingest is not None or self._rebuilding() else None],
+            )  # fmt: skip
+            self._enqueue(run_id, req, wait)
         return self.get(run_id)
+
+    def ingest_finished(self, key: str) -> None:
+        """Let the runs that wait for the ingest go. Call it once its final status is written.
+
+        ``start`` looks the status up and sets a run aside under one hold of the lock that the status is written
+        under, so a run either sees the ingest finished or is already here to be let go.
+        """
+        with self._catalog.lock:
+            for waiting in self._waiting.pop(key, []):
+                self._queue.put(waiting)
+
+    def market_loaded(self) -> None:
+        """Let the runs go that wait for the market store. When the load has failed they go without market data, as
+        they would if there was none: a store that cannot be built must not stop everything else."""
+        with self._market_changed:
+            self._loading = False
+            self._market_changed.notify_all()
+
+    def _rebuilding(self) -> bool:
+        return self._loading and self._market.current() is None and self._archive.last_seq() > 0
 
     def get(self, run_id: str, owner: str | None = None) -> Run | None:
         """The run ``run_id``; with ``owner``, None unless it is that owner's (as if it did not exist)."""
@@ -134,11 +173,14 @@ class RunManager:
         return _row_to_run(row) if row else None
 
     def wait_idle(self, timeout: float) -> bool:
-        """Block until every started run has finished; False on timeout."""
+        """Block until every started run has finished, those that wait for an ingest too; False on timeout."""
         with self._idle:
             return self._idle.wait_for(lambda: self._pending == 0, timeout)
 
     def close(self) -> None:
+        with self._market_changed:
+            self._closing = True
+            self._market_changed.notify_all()
         self._queue.put(None)
         self._thread.join()
 
@@ -197,11 +239,54 @@ class RunManager:
         finally:
             con.close()
 
+    # -- waiting for ingests -----------------------------------------------------------------
+
+    @staticmethod
+    def _ingest_finished(cur: duckdb.DuckDBPyConnection, key: str) -> bool:
+        row = cur.execute("SELECT finished_at IS NOT NULL FROM ingests WHERE key = ?", [key]).fetchone()
+        if row is None:
+            raise UnknownIngest(key)
+        return row[0]
+
+    def _enqueue(self, run_id: str, req: RunRequest, wait: bool) -> None:
+        with self._idle:
+            self._pending += 1
+        if wait:
+            self._waiting.setdefault(req.after_ingest, []).append((run_id, req))
+        else:
+            self._queue.put((run_id, req))
+
+    def _resume(self) -> None:
+        """What a restart left: a run that had not begun goes on when its request was kept, any other is failed."""
+        cur = self._catalog.cursor()
+        rows = cur.execute(
+            "SELECT run_id, request FROM runs WHERE status = 'queued' AND request IS NOT NULL ORDER BY n"
+        ).fetchall()
+        kept = []
+        for run_id, request in rows:
+            try:
+                req = RunRequest.model_validate_json(request)
+                wait = req.after_ingest is not None and not self._ingest_finished(cur, req.after_ingest)
+                kept.append((run_id, req, wait))
+            except (ValueError, UnknownIngest):  # written by other code than this: never a reason not to start
+                log.exception("run %s cannot be resumed", run_id)
+        cur.execute(
+            "UPDATE runs SET status = 'failed', error = 'interrupted', finished_at = ?, request = NULL "
+            "WHERE status IN ('queued', 'running') AND run_id NOT IN (SELECT unnest(?::VARCHAR[]))",
+            [_now(), [run_id for run_id, _, _ in kept]],
+        )
+        for run in kept:
+            self._enqueue(*run)
+
     # -- worker ------------------------------------------------------------------------------
 
     def _work(self) -> None:
         while (item := self._queue.get()) is not None:
             run_id, req = item
+            with self._market_changed:
+                self._market_changed.wait_for(lambda: self._closing or not self._rebuilding())
+            if self._rebuilding():
+                continue  # closing: the run stays queued for the next start
             try:
                 self._execute(run_id, req)
             except BaseException as exc:  # never let the worker die
@@ -249,9 +334,21 @@ class RunManager:
             raise RunError("no_base_run")
         return row[0]
 
+    def _market_seq(self, base: str | None) -> int | None:
+        """The market data the run reads: its base's, so that the two agree, else what the store holds now."""
+        if base is None:
+            current = self._market.current()
+            return current.seq if current else None
+        con = duckdb.connect(str(run_file(self._settings.data_dir, base)), read_only=True)
+        try:
+            return market_seq_of(con)
+        finally:
+            con.close()
+
     def _execute(self, run_id: str, req: RunRequest) -> None:
-        self._update(run_id, status="running", started_at=_now())
+        self._update(run_id, status="running", started_at=_now(), request=None)
         base = self._base_run(req)
+        market_seq = self._market_seq(base)
         snap = req.snapshot
         snapshot_at = datetime.fromisoformat(snap.at).astimezone(UTC).replace(tzinfo=None)
         orphans = self._orphans(snap)
@@ -260,7 +357,11 @@ class RunManager:
         try:
             create_tables(con, list(REGISTRY.values()))
             con.execute(RUN_INFO_DDL)
-            con.execute("INSERT INTO run_info VALUES (?, ?, ?, ?, ?)", [run_id, req.scope, base, snap.seq, snapshot_at])
+            con.execute(
+                "INSERT INTO run_info (run_id, scope, base_run_id, snapshot_seq, snapshot_at, market_seq) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [run_id, req.scope, base, snap.seq, snapshot_at, market_seq],
+            )
             con.execute(SNAPSHOT_DDL)
             con.execute("INSERT INTO snapshot VALUES (?)", [snap.model_dump_json(by_alias=True)])
         finally:

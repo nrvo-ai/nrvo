@@ -71,12 +71,19 @@ def test_schema_lists_registered_tables(client):
     assert tables["run.fake_windowed"]["kind"] == "windowed"
     assert cols("run.fake_windowed")[-3:] == [("run_id", "VARCHAR"), ("data_through", "DATE"), ("pit_date", "DATE")]
     assert tables["run.run_info"]["kind"] == "metadata"
-    assert [c for c, _ in cols("run.run_info")] == ["run_id", "scope", "base_run_id", "snapshot_seq", "snapshot_at"]
+    run_info = ["run_id", "scope", "base_run_id", "snapshot_seq", "snapshot_at", "market_seq"]
+    assert [c for c, _ in cols("run.run_info")] == run_info
     assert tables["run.snapshot"]["kind"] == "metadata"
     for n in ("entities", "entity_attrs", "aliases"):
         assert (tables[f"cat.{n}"]["schema"], tables[f"cat.{n}"]["kind"]) == ("cat", "catalog")
-    assert [c for c, _ in cols("cat.aliases")] == ["old_id", "new_id", "at"]
+    assert [c for c, _ in cols("cat.aliases")] == [
+        "n", "old_id", "new_id", "decision", "since", "note", "known_at",
+    ]  # fmt: skip
     assert "cat.runs" not in tables
+    for n in ("bars", "bar_revisions", "corporate_actions", "driver_values", "series"):
+        assert (tables[f"mkt.{n}"]["schema"], tables[f"mkt.{n}"]["kind"]) == ("mkt", "market")
+    prices = ["entity_id", "date", "open", "high", "low", "close", "volume", "known_on", "src_seq"]
+    assert [c for c, _ in cols("mkt.bars")] == [c for c, _ in cols("mkt.bar_revisions")] == prices
 
 
 def test_schema_needs_signature(client):

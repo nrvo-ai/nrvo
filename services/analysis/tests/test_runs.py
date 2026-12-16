@@ -1,19 +1,24 @@
 import json
 import logging
+import threading
 from datetime import datetime
 from pathlib import Path
 
 import duckdb
+import httpx
 import pytest
+from fake_sources import Gate, Service
 from fastapi.testclient import TestClient
 
 from analysis.app import create_app
 from analysis.config import Settings
 from analysis.contract import RunRequest
+from analysis.ingest.load import Loader
 from analysis.runs import RunManager
 from analysis.seed import seed
 from analysis.sign import sign_request
 from analysis.store.catalog import Catalog
+from analysis.store.market import MarketStore
 from analysis.store.tables import cat_file, run_file
 
 FIXTURES = Path(__file__).parent.parent / "contract-fixtures"
@@ -200,6 +205,7 @@ def test_runs_left_running_are_failed_on_restart(settings, catalog):
 def app(settings):
     app = create_app(settings)
     yield app
+    app.state.ingests.close()
     app.state.runs.close()
     app.state.catalog.close()
 
@@ -360,9 +366,220 @@ def test_worker_survives_a_failing_fail(manager, monkeypatch, caplog):
     assert finish(manager, request("next", snapshot_json())).status == "done"
 
 
-def test_old_catalog_is_refused(tmp_path):
-    con = duckdb.connect(str(tmp_path / "catalog.duckdb"))
-    con.execute("CREATE TABLE runs (n BIGINT, run_id VARCHAR, key VARCHAR)")
-    con.close()
-    with pytest.raises(RuntimeError, match="empty ANALYSIS_DATA_DIR"):
-        Catalog(tmp_path / "catalog.duckdb")
+# -- market data and ingests -----------------------------------------------------------------
+
+
+@pytest.fixture
+def service(tmp_path):
+    s = Service(tmp_path)
+    yield s
+    s.close()
+
+
+def start_run(service, key, after=None, **over):
+    body = {**json.loads((FIXTURES / "run-request.json").read_text()), "key": key, "afterIngest": after, **over}
+    return service.http("POST", "/runs", body)
+
+
+def run_now(service, run):
+    return service.app.state.runs.get(run.json()["runId"])
+
+
+def market_seq(service, run):
+    with duckdb.connect(str(run_file(service.root, run.run_id)), read_only=True) as con:
+        return con.execute("SELECT market_seq FROM run_info").fetchone()[0]
+
+
+def done_run(service, key, **over):
+    run = start_run(service, key, **over)
+    assert service.app.state.runs.wait_idle(10)
+    run = run_now(service, run)
+    assert run.status == "done", run
+    return run
+
+
+def test_a_run_notes_the_market_data_it_is_built_on(service):
+    before = done_run(service, "f0")
+    assert market_seq(service, before) is None
+    service.ingest("i1", ["listings", "drivers"])
+    full = done_run(service, "f1")
+    assert market_seq(service, full) == 2
+    service.ingest("i2", ["drivers"])
+    # An authored run reads what its base read, not what came since.
+    authored = done_run(service, "a1", scope="authored", baseRunId=full.run_id)
+    assert market_seq(service, authored) == 2
+    assert market_seq(service, done_run(service, "a2", scope="authored", baseRunId=authored.run_id)) == 2
+    assert market_seq(service, done_run(service, "a0", scope="authored", baseRunId=before.run_id)) is None
+    assert market_seq(service, done_run(service, "f2")) == 3
+
+
+def test_an_authored_run_on_a_base_from_before_market_data(service):
+    base = done_run(service, "f")
+    path = run_file(service.root, base.run_id)
+    path.chmod(0o644)
+    with duckdb.connect(str(path)) as con:
+        con.execute("ALTER TABLE run_info DROP COLUMN market_seq")
+    assert market_seq(service, done_run(service, "a", scope="authored")) is None
+
+
+def test_an_unknown_ingest_is_refused(service):
+    res = start_run(service, "r", after="nightly_20261215")
+    assert (res.status_code, res.json()["code"], res.json()["permanent"]) == (422, "unknown_ingest", True)
+    assert service.cat("SELECT count(*) FROM runs") == [(0,)]
+    # A known key answers with its run, whatever else the body says.
+    known = done_run(service, "k")
+    assert start_run(service, "k", after="nope").json()["runId"] == known.run_id
+
+
+@pytest.mark.parametrize("status, result", [(200, "done"), (403, "failed")])
+def test_a_run_waits_for_its_ingest_and_holds_up_no_other(service, status, result):
+    gate = service.instead["gscpi_data.xlsx"] = Gate()
+    if status != 200:
+        service.instead["www.newyorkfed.org"] = httpx.Response(status)
+    ingest = service.post("night", ["drivers"])
+    assert gate.reached.wait(10)
+    waiting = start_run(service, "w", after="night")
+    other = start_run(service, "o")
+    runs = service.app.state.runs
+    assert not runs.wait_idle(0.5)
+    assert (run_now(service, other).status, run_now(service, waiting).status) == ("done", "queued")
+    gate.opened.set()
+    assert service.finished(ingest)[0].status == result
+    assert runs.wait_idle(10)
+    run = run_now(service, waiting)
+    assert run.status == "done" and market_seq(service, run) == (1 if status == 200 else None)
+    # Finished by now: nothing to wait for.
+    assert market_seq(service, done_run(service, "late", afterIngest="night")) == market_seq(service, run)
+
+
+def test_a_run_accepted_just_as_its_ingest_finishes(service, monkeypatch):
+    """Around the write of the final status: before it the run is set aside and let go, after it it does not wait."""
+    ingests, accepted = service.ingests, []
+    write, finished = ingests._write, ingests._on_finished
+
+    def around(sql, params):
+        final = "SET status = ?, finished_at" in sql and "UPDATE ingests" in sql
+        if final:
+            accepted.append(start_run(service, "before", after="night"))
+        write(sql, params)
+        if final:
+            accepted.append(start_run(service, "after", after="night"))
+
+    monkeypatch.setattr(ingests, "_write", around)
+    monkeypatch.setattr(ingests, "_on_finished", lambda key: (accepted.append(0), finished(key)))
+    service.ingest("night", ["drivers"])
+    assert service.app.state.runs.wait_idle(10)
+    assert accepted[2] == 0
+    assert [run_now(service, r).status for r in accepted[:2]] == ["done", "done"]
+
+
+def test_a_waiting_run_survives_a_restart(service):
+    service.stop_after = 1  # in the middle of the listings
+    ingest = service.post("night", ["listings"])
+    service.ingests._thread.join(10)
+    run = start_run(service, "w", after="night")
+    assert run.json()["status"] == "queued"
+    service.restart()
+    assert service.finished(ingest)[0].status == "done" and service.app.state.runs.wait_idle(10)
+    done = run_now(service, run)
+    assert done.status == "done" and market_seq(service, done) == 1
+    assert len(done.orphans) == 7  # the whole snapshot was kept: this catalog knows none of its ids
+    assert service.cat("SELECT request FROM runs") == [(None,)]
+
+
+@pytest.fixture
+def slow_load(monkeypatch):
+    """The load at start waits, or fails when an exception was put into ``fails``."""
+    gate, load, fails = threading.Event(), Loader.load_pending, []
+
+    def loading(self, *args):
+        assert gate.wait(10)
+        if fails:
+            raise fails[0]
+        return load(self, *args)
+
+    monkeypatch.setattr(Loader, "load_pending", loading)
+    return gate, fails
+
+
+def without_store(service):
+    """As after an update of the service with another version of the store."""
+    service.ingests.wait_idle(10)
+    service.close()
+    for path in MarketStore(service.root).directory.glob("g*"):
+        path.unlink()
+
+
+def test_a_run_waits_until_the_market_store_is_built_again(service, slow_load):
+    gate, _ = slow_load
+    gate.set()
+    service.ingest("night", ["drivers"])
+    without_store(service)
+    gate.clear()
+    service.restart()
+    first, second = start_run(service, "r1"), start_run(service, "r2", scope="authored")
+    assert not service.app.state.runs.wait_idle(0.5)
+    assert [run_now(service, r).status for r in (first, second)] == ["queued"] * 2
+    gate.set()
+    assert service.app.state.runs.wait_idle(10)
+    for run in (first, second):
+        assert run_now(service, run).status == "done" and market_seq(service, run_now(service, run)) == 1
+
+
+def test_a_run_that_waits_for_the_store_survives_a_restart(service, slow_load):
+    gate, _ = slow_load
+    gate.set()
+    service.ingest("night", ["drivers"])
+    without_store(service)
+    gate.clear()
+    service.restart()
+    run = start_run(service, "r")
+    # Stopped before the load has ended. (Closing waits for the load, so the runs are closed first.)
+    service.app.state.runs.close()
+    assert run_now(service, run).status == "queued"
+    gate.set()
+    service.restart()
+    assert service.app.state.runs.wait_idle(10)
+    assert market_seq(service, run_now(service, run)) == 1
+
+
+def test_a_load_that_fails_holds_no_run(service, slow_load):
+    gate, fails = slow_load
+    gate.set()
+    service.ingest("night", ["drivers"])
+    without_store(service)
+    gate.clear()
+    fails.append(OSError("disk"))
+    service.restart()
+    run = start_run(service, "r")
+    gate.set()
+    assert service.app.state.runs.wait_idle(10)
+    assert run_now(service, run).status == "done" and market_seq(service, run_now(service, run)) is None
+
+
+def test_a_service_without_an_archive_runs_at_once(tmp_path, slow_load):
+    service = Service(tmp_path)
+    try:
+        assert market_seq(service, done_run(service, "r")) is None
+    finally:
+        slow_load[0].set()
+        service.close()
+
+
+def test_a_run_let_go_but_not_begun_survives_a_restart(service):
+    service.ingest("night", ["drivers"])
+    run = done_run(service, "w", after="night")
+    body = json.loads((FIXTURES / "run-request.json").read_text())
+    request = json.dumps({**body, "key": "w", "afterIngest": "night"})
+    # As they are when the service dies at that moment; the second had begun.
+    service.cat("UPDATE runs SET status = 'queued', finished_at = NULL, request = ? WHERE key = 'w'", request)
+    service.cat(
+        "INSERT INTO runs BY NAME SELECT * REPLACE (99 AS n, 'r_x' AS run_id, 'x' AS key, 'running' AS status, "
+        "NULL AS request) FROM runs"
+    )
+    run_file(service.root, run.run_id).unlink()
+    cat_file(service.root, run.run_id).unlink()
+    service.restart()
+    assert service.app.state.runs.wait_idle(10)
+    assert service.app.state.runs.get(run.run_id).status == "done"
+    assert service.app.state.runs.get("r_x").error == "interrupted"
