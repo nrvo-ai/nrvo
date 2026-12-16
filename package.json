@@ -22,7 +22,8 @@
     "test": "npm run test --workspaces --if-present",
     "lint": "biome check .",
     "prepare": "node -e \"import('./.githooks/install.mjs').catch(() => {})\"",
-    "db:migrate": "npm run db:migrate -w @autologger/server"
+    "db:migrate": "npm run db:migrate -w @autologger/server",
+    "factory": "node plugins/agent-factory/scripts/factory.mjs"
   },
   "allowScripts": {
     "esbuild": true

@@ -1,6 +1,6 @@
 ---
 name: lead
-description: The factory lead's workflow - one lead per Factory card, running unattended in its own clone and tmux session started by the orchestrator. Opens a draft PR early, plans (waiting for a person's OK when the work is risky or labelled plan-first), builds through task agents, tests, runs the end review, publishes the feature report, moves the card to in review, then answers comments, reviews, CI failures, conflicts, merges and stops from its Factory inbox. Asks for help by blocking the card, never by waiting in the terminal. Use when the session's prompt says "You are a factory lead", when told to run /agent-factory:lead, or when a lead session is woken by a Factory inbox event or told to stop. Not for the orchestrator session.
+description: The factory lead's workflow - one lead per Factory card, running unattended in its own clone and tmux session started by the orchestrator. Opens a draft PR early, plans (waiting for a person's OK when the work is risky or labelled plan-first), builds through task agents, tests, runs the end review, publishes the feature report, moves the card to in review, then answers comments, reviews, CI failures, conflicts, merges and stops from its Factory inbox. Asks for help by blocking the card, never by waiting in the terminal. Use when the session's prompt says "You are a factory lead", when told to run /agent-factory:lead, or when a lead session is woken by a Factory inbox event or told to stop. Not for starting the factory (orchestrate).
 ---
 
 # Factory lead

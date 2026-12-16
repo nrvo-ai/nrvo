@@ -142,7 +142,7 @@ test('orchestrator-register reuses a saved registration that answers the heartbe
       [['orchestrator.heartbeat', { orchestratorId: 'orc_old', key: OLD_KEY }]],
     );
     const { data, body } = readSettings(file);
-    // stopped_at goes: running /agent-factory:orchestrate resumes the factory.
+    // stopped_at goes: starting the factory again resumes it.
     const { stopped_at, ...kept } = saved;
     assert.deepEqual(data, kept);
     assert.equal(body, 'notes\n');

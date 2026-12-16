@@ -54,6 +54,9 @@ const PERSON_AUTH_VARS = [
   'GIT_CONFIG_COUNT',
   'GIT_SSH',
   'GIT_SSH_COMMAND',
+  // The person's Factory token, which the factory program reads from its environment.
+  'FACTORY_TOKEN',
+  'FACTORY_URL',
 ];
 // What the pane command runs before `claude`.
 const GIT_LOCATION_VARS = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'];
@@ -1470,6 +1473,8 @@ test("the person's askpass, SSH agent and tokens never reach the launcher's git 
     GH_ENTERPRISE_TOKEN: 'ent_PERSON',
     GITHUB_ENTERPRISE_TOKEN: 'ent2_PERSON',
     GIT_CONFIG_PARAMETERS: "'core.askpass'='" + askpass + "'",
+    FACTORY_TOKEN: 'fpat_PERSON',
+    FACTORY_URL: 'https://factory.example',
   };
   const saved = Object.fromEntries(Object.keys(personVars).map((k) => [k, process.env[k]]));
   Object.assign(process.env, personVars);

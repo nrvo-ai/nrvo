@@ -1,6 +1,6 @@
 {
   "name": "agent-factory",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Orchestrate Claude Code lead agents that build features from cards on the Factory board.",
   "author": {
     "name": "Nrvo"

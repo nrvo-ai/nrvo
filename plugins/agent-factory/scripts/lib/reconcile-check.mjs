@@ -30,6 +30,7 @@ async function tmuxAlive(exec, session) {
 
 // orc: the orchestrator's state-file fields. Returns a short reason, or null when nothing needs
 // doing. Factory errors count as "nothing found": the monitor reports Factory being down itself.
+// skip(leadDir) true: a lead the caller holds back for now (crashed twice, relaunch failing).
 export async function reconcileNeeded({
   orchestratorDir,
   orc,
@@ -39,6 +40,7 @@ export async function reconcileNeeded({
   now = Date.now(),
   home = homedir(),
   claudeConfigDir = process.env.CLAUDE_CONFIG_DIR,
+  skip = () => false,
 }) {
   // Read only: whether Claude Code trusts the lead's folder yet.
   const trusted = (dir) => {
@@ -63,6 +65,7 @@ export async function reconcileNeeded({
       running += 1;
       continue;
     }
+    if (skip(dir)) continue;
     try {
       const card = await rpcImpl(creds, 'cards.get', { cardId: lead.data.card_id });
       const waitingForTrust =

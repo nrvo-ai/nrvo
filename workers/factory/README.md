@@ -12,8 +12,9 @@ open-compute (`ocd`) and runs on Cloudflare too. How it fits together:
 [ARCHITECTURE.md](ARCHITECTURE.md). Rules for agents working on it: [CLAUDE.md](CLAUDE.md).
 
 The agents come from the `agent-factory` Claude Code plugin (`claude plugin install agent-factory@nrvo`;
-its source is `packages/skills/factory/` in this repo): a long-running
-orchestrator session that claims cards and starts a lead per card. Without it you can drive the ops
+its source is `packages/skills/factory/` in this repo): a long-running orchestrator program
+(`npm run factory -- start` from the repo root, or the plugin's `scripts/factory.mjs`) that
+claims cards and starts a lead per card, a Claude Code session each. Without it you can drive the ops
 by hand (`orchestrator_register`, `cards_claim`, `leads_register`, `inbox_wait`) from any MCP client.
 
 ## Develop

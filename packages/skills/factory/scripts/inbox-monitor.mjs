@@ -1,24 +1,23 @@
-// The `factory-inbox` monitor: long-polls Factory's inbox and prints one line per new message,
-// so an idle orchestrator or lead session wakes without spending model turns.
+// The `factory-inbox` monitor: long-polls a lead's Factory inbox and prints one line per new
+// message, so an idle lead session wakes without spending model turns. The orchestrator is the
+// factory program (factory.mjs), which waits on its own inbox: an orchestrator's state file is
+// ignored here.
 // Usage: node inbox-monitor.mjs <CLAUDE_PLUGIN_DATA>
 //
-// It reads the session's state file and the saved credentials again on every turn: the state
-// file can appear after the session started (the first /agent-factory:orchestrate in a folder),
-// the credentials can land after the monitor starts (the SessionStart hook races it), and a
-// re-registration changes the id and key. Without both it stays silent and looks again every
+// It reads the session's state file and the saved credentials again on every turn: the
+// credentials can land after the monitor starts (the SessionStart hook races it), and a relaunch
+// can change the id and key. Without both it stays silent and looks again every
 // 10 seconds. A lead file counts only in the lead's own session, whose environment has
 // AGENT_FACTORY_LEAD=1 (set by the launcher): a person's own `claude` in a lead folder never acts
 // as the lead.
 
 import { pathToFileURL } from 'node:url';
 import { agentRef, loadCredentials, readAgent } from './lib/agent.mjs';
-import { reconcileNeeded } from './lib/reconcile-check.mjs';
 import { FactoryError, rpc } from './lib/rpc.mjs';
 
 const WAIT_SEC = 55;
 const HEARTBEAT_MS = 60_000;
 const NUDGE_MS = 10 * 60_000;
-const RECONCILE_MS = 30 * 60_000;
 const BACKOFF_START_MS = 5_000;
 const BACKOFF_MAX_MS = 60_000;
 const WARN_AFTER_FAILURES = 3;
@@ -27,9 +26,6 @@ const BUSY_PAUSE_MS = 15_000;
 // How often to look again for a state file or credentials that aren't there (yet).
 const IDLE_POLL_MS = 10_000;
 
-export const REPLACED_LINE =
-  'factory: orchestrator replaced or retired; run /agent-factory:orchestrate';
-
 const realSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function messageLine(m) {
@@ -37,8 +33,7 @@ export function messageLine(m) {
 }
 
 // Resolves 'parked' when Factory no longer knows this lead, and 'aborted' when `signal` fires.
-// Otherwise it never returns. `env` is the session's environment (for AGENT_FACTORY_LEAD); `exec`
-// runs tmux for the reconcile check.
+// Otherwise it never returns. `env` is the session's environment (for AGENT_FACTORY_LEAD).
 export async function runMonitor({
   cwd,
   dataDir,
@@ -48,79 +43,42 @@ export async function runMonitor({
   rpcImpl = rpc,
   signal,
   env = process.env,
-  exec,
 }) {
   const leadSession = env.AGENT_FACTORY_LEAD === '1';
   let identity = null;
   let printedAt;
   let lastHeartbeat;
-  let nextReconcile;
   let failures;
   let backoff;
-  let replaced;
 
   while (!signal?.aborted) {
     const agent = readAgent(cwd);
     const creds = dataDir ? loadCredentials(dataDir) : null;
-    if (!agent || !creds || (agent.role === 'lead' && !leadSession)) {
+    if (!agent || !creds || agent.role !== 'lead' || !leadSession) {
       await sleep(IDLE_POLL_MS);
       continue;
     }
-    const id = `${agent.role}\n${agent.id}\n${agent.key}`;
+    const id = `${agent.id}\n${agent.key}`;
     if (id !== identity) {
       identity = id;
       printedAt = new Map(); // message id -> when its line was last printed
       lastHeartbeat = -Infinity;
-      nextReconcile = now() + RECONCILE_MS;
       failures = 0;
       backoff = BACKOFF_START_MS;
-      replaced = false;
-    }
-    // A replaced orchestrator's key is dead: wait for the state file to change.
-    if (replaced) {
-      await sleep(IDLE_POLL_MS);
-      continue;
-    }
-    const isLead = agent.role === 'lead';
-
-    if (!isLead && now() >= nextReconcile) {
-      nextReconcile = now() + RECONCILE_MS;
-      const check = {
-        orchestratorDir: cwd,
-        orc: agent.data,
-        creds,
-        rpcImpl,
-        now: now(),
-        ...(exec ? { exec } : {}),
-      };
-      if (await reconcileNeeded(check)) out('factory: reconcile tick');
     }
     try {
       if (now() - lastHeartbeat >= HEARTBEAT_MS) {
         try {
-          if (isLead)
-            await rpcImpl(
-              creds,
-              'leads.heartbeat',
-              { lead: { leadId: agent.id, key: agent.key } },
-              { signal },
-            );
-          else
-            await rpcImpl(
-              creds,
-              'orchestrator.heartbeat',
-              { orchestratorId: agent.id, key: agent.key },
-              { signal },
-            );
+          await rpcImpl(
+            creds,
+            'leads.heartbeat',
+            { lead: { leadId: agent.id, key: agent.key } },
+            { signal },
+          );
         } catch (e) {
           if (e?.code === 'not_found' && !signal?.aborted) {
-            if (isLead) {
-              out('factory: lead parked');
-              return 'parked';
-            }
-            out(REPLACED_LINE);
-            replaced = true;
-            continue;
+            out('factory: lead parked');
+            return 'parked';
           }
           throw e;
         }

@@ -6,7 +6,7 @@
 // they are kept. Otherwise `orchestrator.register` (which retires any other orchestrator of the
 // team) runs with the person's token from <dir>/credentials.json. The file (0600, atomic) keeps
 // every other field and the notes; max_leads and clones_dir get their defaults when absent, and
-// stopped_at goes: running /agent-factory:orchestrate resumes the factory.
+// stopped_at goes: starting the factory again (factory.mjs start) resumes it.
 // Prints one line, `{"orchestratorId":"…","reused":true|false}`. Exit 1 on failure, 2 on bad usage.
 
 import { hostname } from 'node:os';

@@ -54,7 +54,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const agent = readAgent(resolve(dir));
   if (agent?.role !== 'orchestrator')
-    fail(1, `no orchestrator registration in ${resolve(dir)}; run /agent-factory:orchestrate`);
+    fail(
+      1,
+      `no orchestrator registration in ${resolve(dir)}; start the factory there first (factory.mjs start)`,
+    );
   const creds = loadCredentials(resolve(args.flags['data-dir']));
   if (!creds) fail(1, 'no saved Factory credentials');
   const me = { orchestratorId: agent.id, key: agent.key };
