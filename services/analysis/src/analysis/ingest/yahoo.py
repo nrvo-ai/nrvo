@@ -7,7 +7,8 @@ where the bars say it did not, or cannot say, the answer is rejected rather than
 
 The source rounds what it has adjusted, and that rounding would tell of the later split: a close of 29.6249 where 29.625
 was traded, or volumes that are all multiples of 8. So a price or a dividend becomes the simplest number the answer can
-stand for, and a volume any of those it can stand for.
+stand for, by one rule for every asset, and a volume any of those it can stand for. What the source has rounded away is
+lost all the same: the more, the larger the splits since.
 """
 
 import json
@@ -37,12 +38,12 @@ _CHECK_UP, _CHECK_DOWN = 1.5, 0.67
 _SOURCE_STEP = 0.6e-6  # half of the 6th decimal, to which the source rounds adjusted prices and dividends, and some
 _ROUNDING = 1e-4  # how far prices of one bar may be out of order by rounding
 
-_SYMBOL = re.compile(r"([A-Z]+)(?:([.$])([A-Z]?))?")
 # An error that is about us, whatever the status: codes and descriptions like "Unauthorized" and "Invalid Crumb".
 _REFUSAL = re.compile(r"unauthori|forbidden|denied|crumb|cookie|too many|rate.?limit|unable to access|log.?in", re.I)
 # What makes one of a bad request about the symbol: no data for the days asked for.
 _NO_DATA = re.compile(r"\bdata\b", re.I)
 
+_SYMBOL = re.compile(r"([A-Z]+)(?:([.$])([A-Z]?))?")
 _SUFFIXES = {"W": "WT", "U": "UN", "R": "RT"}
 
 
@@ -132,7 +133,6 @@ def judge(answer: Answer) -> Literal["chart", "nothing", "refused", "other"]:
         code, description = str(error["code"]), str(error.get("description") or "")
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return "other"
-
     if _REFUSAL.search(f"{code} {description}"):
         return "refused"
     if code == "Not Found" or (code in ("Bad Request", "Unprocessable Entity") and _NO_DATA.search(description)):
@@ -148,6 +148,7 @@ def complaint(answer: Answer) -> str:
         return storable(f"status {answer.status}: {error['code']}: {error['description']}")
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError, StopIteration):
         return f"status {answer.status}"
+
 
 def _not_found(error: Any) -> bool:
     return isinstance(error, dict) and error.get("code") == "Not Found"
@@ -329,7 +330,7 @@ def _factor(splits: list[Split], d: date) -> float:
 
 def _shares(volume: float | None, factor: float, bar: str) -> int | None:
     """The shares traded. After a reverse split the source's number stands for several: of those one is drawn, always
-    the same for a ``bar``, so that nothing shows how many there were."""
+    the same for a ``bar``, so that the numbers do not all share a factor."""
     if volume is None:
         return None
     raw = volume / factor
@@ -341,9 +342,9 @@ def _shares(volume: float | None, factor: float, bar: str) -> int | None:
 
 
 def _price(value: float | None, factor: float) -> float | None:
-    """Rounding takes out the noise of the source's 32-bit floats; under 1 the 5th and 6th decimals are real. Where the
-    source's own 6 decimals are worth more than that, the price is the simplest near by: in cents, then in the fractions
-    of a dollar that prices were in until 2001."""
+    """The simplest price near the source's number: in cents, then in the fractions of a dollar that prices were in
+    until 2001, then in ever more decimals. 4 of them at most from 1 up (the rest is noise of the source's 32-bit
+    floats) and 6 below. The rule is the same for every ``factor``, only what is near is not."""
     if value is None:
         return None
     raw = value * factor
@@ -351,12 +352,11 @@ def _price(value: float | None, factor: float) -> float | None:
         raise BadAnswer(f"a price of {raw}")
     if raw <= 0:
         return None
-    off = _SOURCE_STEP * factor + 1e-7 * raw
-    if off > 2e-5:
-        for near in (round(raw, 2), round(raw * 64) / 64, round(raw, 3)):
-            if near > 0 and abs(near - raw) <= off:
-                return near
-    return round(raw, 4 if raw >= 1 else 6)
+    off, most = _SOURCE_STEP * factor + 1e-7 * raw, 4 if raw >= 1 else 6
+    for near in (round(raw, 2), round(raw * 64) / 64, *(round(raw, n) for n in range(3, most))):
+        if near > 0 and abs(near - raw) <= off:
+            return round(near, most)
+    return round(raw, most)
 
 
 def _amount(value: float, factor: float) -> float:

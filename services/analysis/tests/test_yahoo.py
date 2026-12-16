@@ -6,7 +6,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from analysis.ingest import BadAnswer
-from analysis.ingest.yahoo import Dividend, NoData, Split, chart_url, parse_chart
+from analysis.ingest.fetch import Answer
+from analysis.ingest.yahoo import Dividend, NoData, Split, chart_url, judge, parse_chart
 
 NEW_YORK = ZoneInfo("America/New_York")
 LATER = datetime(2026, 1, 5, 23, tzinfo=UTC)
@@ -85,7 +86,7 @@ def test_reverse_split_and_small_prices():
 def test_old_prices_and_dividends_are_what_was_traded():
     """As the source gives them, adjusted and rounded to 6 decimals (and 32 bits), for 224 new shares per old one. An
     old price of 29.6249, or a dividend of 0.120064, would tell that a split came later."""
-    traded = [28.75, 29.625, 30.875, 31.0, 28.8125, 35.0, 34.515625]
+    traded = [28.75, 29.625, 30.875, 31.0, 28.8125, 35.0, 34.5156]
     days = [f"1987-05-{d:02}" for d in range(4, 4 + len(traded))]
     bars = [
         (d, struct.unpack("f", struct.pack("f", round(c / 224, 6)))[0], 224) for d, c in zip(days, traded, strict=True)
@@ -96,6 +97,72 @@ def test_old_prices_and_dividends_are_what_was_traded():
     chart = parse_chart(answer(bars, splits, paid), LATER)
     assert chart.bars.close[:-1] == traded and chart.bars.volume[:-1] == [1] * len(traded)
     assert [d.amount for d in chart.dividends] == [0.12, 0.3333, 1.5]
+
+
+def in_32_bits(price, factor=1):
+    """As the source gives a price that it has adjusted."""
+    return struct.unpack("f", struct.pack("f", round(price / factor, 6)))[0]
+
+
+# In ticks of 1/32 and 1/64, in cents, and below a dollar in hundredths of a cent.
+TRADED = [
+    *(20 + k / 32 for k in range(32)),
+    *(37 + k / 64 for k in range(64)),
+    *(101 + k / 100 for k in range(0, 100, 7)),
+    *(k / 64 for k in range(9, 64)),
+    *(round(0.1003 + k * 0.0331, 4) for k in range(27)),
+]
+
+
+@pytest.mark.parametrize("factor", [2, 7, 60, 112, 224])
+def test_old_prices_do_not_show_whether_a_split_came_later(factor):
+    """The same trading, of an asset that was split later and of one that never was: the same stored prices."""
+    days = [str(date(1998, 1, 1) + timedelta(days=i)) for i in range(len(TRADED))]
+    later = ("2020-08-31", 50.0, 1)
+    plain = parse_chart(answer([*((d, in_32_bits(p), 1) for d, p in zip(days, TRADED, strict=True)), later]), LATER)
+    given = [(d, in_32_bits(p, factor), factor) for d, p in zip(days, TRADED, strict=True)]
+    split = parse_chart(answer([*given, later], [("2020-08-31", factor, 1)]), LATER)
+    exact = len(TRADED) if factor < 100 else len(TRADED) - 27  # the last 27: see the next test
+    assert split.bars.close[:exact] == plain.bars.close[:exact] and split.bars.open[:exact] == plain.bars.open[:exact]
+    assert all(round(p, 4 if p >= 1 else 6) == p for p in split.bars.close)
+
+
+def test_a_price_is_only_as_exact_as_the_source():
+    """After 1000 new shares for one, the source's 6th decimal is a tenth of a cent: that cannot be told back. Prices
+    below a dollar lose their 4th decimal after 100 for one."""
+    days = ["1998-01-05", "1998-01-06"]
+    given = [(d, in_32_bits(p, 1000), 1) for d, p in zip(days, (10.1237, 0.7306), strict=True)]
+    bars = parse_chart(answer([*given, ("2020-08-31", 50.0, 1)], [("2020-08-31", 1000, 1)]), LATER).bars
+    assert bars.close[:2] == [10.124, 0.731]
+
+
+def error(status, code, description, kind="chart"):
+    return Answer(status, json.dumps({kind: {"result": None, "error": {"code": code, "description": description}}})
+                  .encode(), "u", LATER)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("given", "kind"),
+    [
+        (Answer(200, answer([("2025-03-03", 1.0, 1)]), "u", LATER), "chart"),
+        (Answer(200, b'{"chart":{"result":[],"error":null}}', "u", LATER), "nothing"),
+        (Answer(200, b'{"chart":{"result":null,"error":null}}', "u", LATER), "nothing"),
+        (error(404, "Not Found", "No data found, symbol may be delisted"), "nothing"),
+        (error(400, "Bad Request", "Data doesn't exist for startDate = 1, endDate = 2"), "nothing"),
+        (error(422, "Unprocessable Entity", "no data for these days"), "nothing"),
+        (error(400, "Bad Request", 'Missing value for the "interval" argument'), "other"),
+        (error(500, "Internal Server Error", "data store"), "other"),
+        (error(200, "Unauthorized", "Invalid Crumb", "finance"), "refused"),
+        (error(400, "Bad Request", "Invalid cookie, no data for you"), "refused"),
+        (error(200, "Too Many Requests", "Rate limited"), "refused"),
+        (error(404, "Unauthorized", "User is unable to access this feature"), "refused"),
+        (Answer(200, b"<html>", "u", LATER), "other"),
+        (Answer(200, b"[]", "u", LATER), "other"),
+        (Answer(200, b"null", "u", LATER), "other"),
+    ],
+)
+def test_judge(given, kind):
+    assert judge(given) == kind
 
 
 def test_volumes_do_not_show_a_later_reverse_split():
