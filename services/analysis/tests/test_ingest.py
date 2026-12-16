@@ -373,10 +373,13 @@ def test_a_refusal_stops_the_bars_and_keeps_what_came(s, status, requests, reaso
 def test_an_unreachable_source_is_given_up(s):
     s.listed = OTHER + MANY
     s.ingest("l", ["listings"])
-    s.instead |= {YAHOO: httpx.ConnectError("no route"), "SC": httpx.Response(200, content=bars("SC", s.now.date()))}
+    down = httpx.ConnectError("no route")
+    once = iter([httpx.Response(200, content=bars("SC", s.now.date()))])
+    s.instead |= {YAHOO: down, "SC": lambda: next(once, down)}
     _, by = s.ingest("k", ["bars"], symbols=[m[0] for m in MANY])
     assert by["bars"].status == "failed" and "no route" in by["bars"].message
     assert list(dict.fromkeys(s.asked())) == ["SA", "SB", "SC", "SD", "SE", "SF"]  # SC answered: the count starts anew
+    assert s.asked()[-1] == "SC"  # and at the end it does not answer either
     assert s.stored() == {"SC": 30}
 
 
@@ -451,11 +454,61 @@ def test_a_source_that_stops_giving_charts_is_given_up(s, answer):
     """A consent page or a new address is not the symbols' fault: asking for the other 13,000 would be rude."""
     s.listed = OTHER + MANY
     s.instead |= {YAHOO: answer, "SA": None}
-    s.instead["SA"] = httpx.Response(200, content=bars("SA", s.now.date()))
+    first = iter([httpx.Response(200, content=bars("SA", s.now.date()))])
+    s.instead["SA"] = lambda: next(first, answer)
     _, by = s.ingest("k", ["listings", "bars"], symbols=[m[0] for m in MANY])
     assert by["bars"].status == "failed" and "5 symbols in a row" in by["bars"].message
-    assert s.asked() == ["SA", "SB", "SC", "SD", "SE", "SF"]
+    # At last the one that it gave before, to know whether it is about those symbols.
+    assert s.asked() == ["SA", "SB", "SC", "SD", "SE", "SF", "SA"]
     assert s.stored() == {"SA": 30}
+
+
+def no_dates():
+    error = {"code": "Bad Request", "description": "Data doesn't exist for startDate = 1, endDate = 2"}
+    return httpx.Response(400, json={"chart": {"result": None, "error": error}})
+
+
+@pytest.mark.parametrize(
+    "answer", [html(), no_dates(), httpx.Response(200, json={"chart": {"result": [], "error": None}}), html(500)]
+)
+def test_odd_neighbours_fail_alone(s, answer):
+    s.listed = OTHER + MANY
+    odd = [m[0] for m in MANY[1:7]]
+    s.instead |= dict.fromkeys(odd, answer)
+    _, by = s.ingest("k", ["listings", "bars"], symbols=[m[0] for m in MANY])
+    assert by["bars"].status == "done" and counts(by["bars"]) == (8, 2, 6)
+    assert s.stored() == {"SA": 30, "SH": 30}
+
+
+def test_a_source_that_says_no_is_not_asked_again(s):
+    """In the form of a chart answer, and with a status that is no refusal."""
+    s.listed = OTHER + MANY
+    error = {"code": "Unauthorized", "description": "Invalid Crumb"}
+    s.instead["SB"] = httpx.Response(200, json={"chart": {"result": None, "error": error}})
+    _, by = s.ingest("k", ["listings", "bars"], symbols=[m[0] for m in MANY])
+    assert by["bars"].status == "failed" and "Invalid Crumb" in by["bars"].message
+    assert s.asked() == ["SA", "SB"]
+
+
+def test_a_source_that_fails_for_all_but_one_is_given_up(s, monkeypatch):
+    monkeypatch.setattr(manager, "EXCUSED", 1)
+    s.listed = OTHER + MANY + [(f"T{c}", f"Toll {c} Inc") for c in "ABCD"]
+    s.instead |= {YAHOO: html(), "SA": httpx.Response(200, content=bars("SA", s.now.date()))}
+    _, by = s.ingest("k", ["listings", "bars"], symbols=[r[0] for r in s.listed if r[0][0] in "ST"])
+    assert by["bars"].status == "failed" and s.asked()[-1] == "TC"  # SA, five, SA again, five
+
+
+def test_what_failed_last_time_comes_last(s):
+    """A stretch that ends the source every time must not keep the symbols after it from their turn."""
+    s.listed = OTHER + MANY
+    wanted = [m[0] for m in MANY]
+    s.instead[YAHOO] = html()
+    _, by = s.ingest("k", ["listings", "bars"], symbols=wanted)
+    assert by["bars"].status == "failed" and s.asked() == wanted[:5]
+    s.instead = dict.fromkeys(wanted[:5], html())
+    _, by = s.ingest("k2", ["bars"], symbols=wanted)
+    assert s.asked()[5:8] == wanted[5:] and s.stored() == dict.fromkeys(wanted[5:], 30)
+    assert by["bars"].status == "done" and counts(by["bars"]) == (8, 3, 5)
 
 
 def test_symbols_the_source_does_not_know_do_not_end_the_source(s):

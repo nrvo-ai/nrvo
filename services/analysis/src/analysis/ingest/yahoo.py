@@ -22,7 +22,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from ..store.archive import Archive, Item, Member
-from . import BadAnswer, item_name
+from . import BadAnswer, item_name, storable
 from .fetch import Answer
 
 SOURCE, KIND = "yahoo", "bars"
@@ -38,6 +38,11 @@ _SOURCE_STEP = 0.6e-6  # half of the 6th decimal, to which the source rounds adj
 _ROUNDING = 1e-4  # how far prices of one bar may be out of order by rounding
 
 _SYMBOL = re.compile(r"([A-Z]+)(?:([.$])([A-Z]?))?")
+# An error that is about us, whatever the status: codes and descriptions like "Unauthorized" and "Invalid Crumb".
+_REFUSAL = re.compile(r"unauthori|forbidden|denied|crumb|cookie|too many|rate.?limit|unable to access|log.?in", re.I)
+# What makes one of a bad request about the symbol: no data for the days asked for.
+_NO_DATA = re.compile(r"\bdata\b", re.I)
+
 _SUFFIXES = {"W": "WT", "U": "UN", "R": "RT"}
 
 
@@ -115,17 +120,34 @@ def is_wide(url: str | None) -> bool:
     return bool(url) and ("range=1y" in url or "period1=" in url)
 
 
-def judge(answer: Answer) -> Literal["chart", "unknown", "other"]:
-    """What kind of answer it is, before anything is made of it: a chart, the source's word that it does not know the
-    symbol, or something else (a consent page, an error). Only the last says that the source may be refusing us."""
+def judge(answer: Answer) -> Literal["chart", "nothing", "refused", "other"]:
+    """What kind of answer it is, before anything is made of it: a chart; the source's word that it has nothing for this
+    symbol; its word that it does not want us; or something else (a consent page, an error we do not know), which may
+    mean either."""
     try:
-        chart = json.loads(answer.body)["chart"]
-        if answer.status == 200 and chart.get("result"):
-            return "chart"
-        return "unknown" if _not_found(chart.get("error")) else "other"
+        told = json.loads(answer.body)
+        if answer.status == 200 and not told.get("finance") and not (chart := told["chart"]).get("error"):
+            return "chart" if chart["result"] else "nothing"
+        error = (told.get("chart") or told.get("finance"))["error"]
+        code, description = str(error["code"]), str(error.get("description") or "")
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return "other"
 
+    if _REFUSAL.search(f"{code} {description}"):
+        return "refused"
+    if code == "Not Found" or (code in ("Bad Request", "Unprocessable Entity") and _NO_DATA.search(description)):
+        return "nothing"
+    return "other"
+
+
+def complaint(answer: Answer) -> str:
+    """Why an answer that is no chart is none, in a few words: the status, and the source's own if it is an error of
+    the known form."""
+    try:
+        error = next(iter(json.loads(answer.body).values()))["error"]
+        return storable(f"status {answer.status}: {error['code']}: {error['description']}")
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError, StopIteration):
+        return f"status {answer.status}"
 
 def _not_found(error: Any) -> bool:
     return isinstance(error, dict) and error.get("code") == "Not Found"

@@ -35,7 +35,8 @@ SOURCES = ("listings", "drivers", "bars")  # in the order they run: bars need th
 CLOSE = time(21)  # UTC: the US close in winter, an hour after it in summer
 PUBLISH_EVERY = 1000  # symbols archived before they are loaded: each load copies the whole market store
 UNREACHABLE = 3  # symbols in a row that could not be fetched (each tried several times) before the source is given up
-NO_CHART = 5  # answers in a row that are no chart, nor say that the symbol is unknown, before the source is given up
+NO_CHART = 5  # answers in a row that are no chart, nor about the symbol, before the source is asked for a known one
+EXCUSED = 10  # times in a row that the known one came, so that the failures were those symbols', before we stop anyway
 USABLE = 0.1  # a source of which less than this share could be used has failed
 FINISH_S = (1.0, 5.0, 30.0)  # waits before the end of an ingest is written again
 NAMED = 5  # failed symbols named in a message
@@ -84,6 +85,8 @@ class _Bars:
     rows: int = 0
     unreachable: int = 0
     no_chart: int = 0  # in a row
+    excused: int = 0  # in a row
+    good: str | None = None  # the last symbol (the source's) that gave a chart
     bad: int = 0  # symbols without an answer, or with one that is no chart
 
     def useless(self) -> str | None:
@@ -497,7 +500,14 @@ class IngestManager:
         if resumed:
             self._take_up(job, b)
         self._report(job, "bars", b.progress())
-        todo = [id for id in b.targets if id not in b.outcomes]
+        # Those that failed last time come last: if they end the source again, the others have had their turn.
+        before = {
+            id
+            for (id,) in self._catalog.cursor()
+            .execute("SELECT entity_id FROM fetch_state WHERE last_status = 'failed'")
+            .fetchall()
+        }
+        todo = sorted((id for id in b.targets if id not in b.outcomes), key=lambda id: id in before)
         problem: Exception | None = None
         while todo and not problem:
             if job.backfill:
@@ -509,8 +519,8 @@ class IngestManager:
                 problem = e
             if sum(len(i.meta["members"]) for i in b.unloaded) >= PUBLISH_EVERY:
                 self._settle(job, b)
-                if b.useless():
-                    break
+            if len(b.outcomes) >= PUBLISH_EVERY and b.useless():
+                break
         self._settle(job, b)
         if problem:
             raise problem
@@ -589,20 +599,25 @@ class IngestManager:
                     failed.append((id, symbol, str(e)))
                     b.unreachable += 1
                     b.bad += 1
-                    if b.unreachable >= UNREACHABLE:
+                    if b.unreachable >= UNREACHABLE and not self._excuse(b):
                         raise _SourceFailed(f"Gave up after {UNREACHABLE} symbols in a row: {e}") from e
                     continue
                 b.unreachable = 0
+                kind = yahoo.judge(answer)
                 if answer.status in (200, 404):  # an unknown symbol is a 404 with an answer that says so
                     answers.append((symbol, id, answer))
                 else:
-                    failed.append((id, symbol, f"status {answer.status}"))
-                if yahoo.judge(answer) != "other":
+                    failed.append((id, symbol, yahoo.complaint(answer)))
+                if kind == "refused":
+                    raise SourceRefused(f"the source answered {yahoo.complaint(answer)}")
+                if kind == "chart":
+                    b.good, b.excused = source_symbol, 0
+                if kind != "other":
                     b.no_chart = 0
                     continue
                 b.no_chart += 1
                 b.bad += 1
-                if b.no_chart >= NO_CHART:
+                if b.no_chart >= NO_CHART and not self._excuse(b):
                     raise _SourceFailed(
                         f"Gave up after {NO_CHART} symbols in a row without a chart answer (the last had status "
                         f"{answer.status}): the source may be refusing us, or have moved"
@@ -618,6 +633,34 @@ class IngestManager:
             now = self._clock()
             self._note(job, [(id, symbol, why, now, None, None) for id, symbol, why in failed])
             self._report(job, "bars", b.progress())
+
+    def _excuse(self, b: _Bars) -> bool:
+        """After failures in a row: whether the source still gives a symbol that it gave before, so that they were about
+        those symbols. One request, whose answer is not kept. Not for ever: a source can fail for all but a few."""
+        if b.excused >= EXCUSED:
+            return False
+        symbol = b.good
+        if symbol is None:
+            row = (
+                self._catalog.cursor()
+                .execute(
+                    "SELECT l.symbol FROM fetch_state f JOIN listing_state l ON l.entity_id = f.entity_id "
+                    "WHERE f.last_status = 'ok' AND NOT l.gone AND l.symbol <> '' "
+                    "ORDER BY f.last_ok_at DESC, l.symbol LIMIT 1"
+                )
+                .fetchone()
+            )
+            symbol = row and yahoo.yahoo_symbol(row[0])
+        if not symbol:
+            return False
+        try:
+            answer = self._fetcher.get(yahoo.chart_url(symbol, self._clock(), "1mo"))
+        except FetchFailed:
+            return False
+        if yahoo.judge(answer) != "chart":
+            return False
+        b.excused, b.unreachable, b.no_chart = b.excused + 1, 0, 0
+        return True
 
     def _plan(self, b: _Bars, pack: list[str]) -> list[tuple[str, str, yahoo.Window]]:
         """``(entity id, symbol, window)`` of the symbols to fetch; the others get their outcome here.
