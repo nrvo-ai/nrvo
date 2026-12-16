@@ -455,7 +455,7 @@ A pair is `proposed` when all of this holds:
 - the new one was first listed on the day the old one was first absent, and the old one stayed absent for 5 file days;
 - each exchange name begins with one of the SEC's names of the company, and what follows (without legal forms and the par value) says nothing
   but common stock, ordinary shares or American depositary shares, with the same class letter, or none, on both sides, and for ADSs the
-  same shares represented;
+  same shares represented; both sides must say the same of the three;
 - no other asset of the company came or left within 7 days, unless its name says that it is something else (a warrant, right, unit, preferred, note);
 - the last close of the old one and the first close of the new one, both within 10 days of the change, differ by at most a factor of 1.5 after the
   splits in between.
