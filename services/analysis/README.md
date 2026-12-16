@@ -35,7 +35,7 @@ host (in Docker: `docker exec market-analysis-1 /app/.venv/bin/python -m analysi
 `uv run python -m analysis.ingest ...` with the same environment as the service):
 
 ```
-python -m analysis.ingest start --symbols AAPL,WMT,BDRY --wait   # listings, GSCPI and these symbols' history
+python -m analysis.ingest start --symbols AAPL,WMT,BDRY --wait   # listings, GSCPI, these symbols' history and companies
 python -m analysis.ingest start --wait                           # update everything already tracked
 python -m analysis.ingest start --all                            # every listed symbol (read below first)
 python -m analysis.ingest status <ingest id>

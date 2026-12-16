@@ -65,7 +65,8 @@ then the end-to-end check. From the repo root:
    owned by the desk, `market.read run.orphans` empty and naming the run's `snapshotAt`, the label undone (its memberships, then its creation), and
    `runs.start authored`, built on that full run with a higher `snapshotSeq`. When the service has
    market data for WMT it also reads its bars (daily and monthly, as traded and adjusted), its
-   dividends, GSCPI and the coverage; otherwise it says that it skipped them. It prints one
+   dividends, GSCPI and the coverage; otherwise it says that it skipped them. So it does with the
+   industry code of a past day (`company.profile`), for a service that has read nothing of the SEC. It prints one
    `ok`/`FAIL` line per check and exits 1 on any failure. Each run leaves one account and desk
    behind.
 

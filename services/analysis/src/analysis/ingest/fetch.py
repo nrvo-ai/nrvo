@@ -131,6 +131,10 @@ class Fetcher:
                 answer, retry_after = self._request(url, first_bytes)
             except httpx.RequestError as e:
                 answer, problem = None, _redact(f"{type(e).__name__}: {e}", secret)
+            except (httpx.InvalidURL, httpx.StreamError, ValueError) as e:
+                # Asking again would not help. Their text can hold the URL or a header as we sent it, so neither it nor
+                # the error itself may get further than here.
+                raise FetchFailed(f"{url}: " + _redact(f"{type(e).__name__}: {e}", secret)) from None
             finally:
                 self._last[site] = self._clock()
             if answer is not None:

@@ -297,3 +297,14 @@ def test_sec_hosts_share_one_pace_and_one_count_of_429s():
     w.answers = [throttled()]
     with pytest.raises(SourceRefused, match="4 times"):
         w.fetcher.get(SEC_DATA)
+
+
+@pytest.mark.parametrize("error", [ValueError, httpx.InvalidURL])
+@pytest.mark.parametrize("url", ["https://www.sec.gov/x", "https://api.stlouisfed.org/fred/series"])
+def test_an_unexpected_error_does_not_tell_secrets_either(url, error):
+    def answer(request):
+        raise error(f"cannot send {request.url} with {request.headers['User-Agent']}")
+
+    with pytest.raises(FetchFailed, match="cannot send") as e:
+        Fetcher(httpx.MockTransport(answer), sec_contact=CONTACT, fred_api_key=KEY).get(url)
+    assert clean("".join(traceback.format_exception(e.value)))
