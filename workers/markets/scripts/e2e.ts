@@ -10,7 +10,7 @@
 // full → runs.get until the service run is done (owned by the desk) → market.read run.orphans is
 // empty and names the run's snapshotAt → undo the label
 // (its memberships, then its creation) → runs.start authored, built on the full run, with a higher
-// snapshotSeq. With market data for WMT on the service (README) it also checks the market reads as of a
+// snapshotSeq. With market data for WMT on the service (README) it also checks the market and company reads as of a
 // past day; without, it prints a skip line. Prints ok/FAIL lines; exits 0 when every check passes, else 1.
 
 const arg = (name: string, fallback: string) => {
@@ -257,6 +257,14 @@ check(
       (await rows('ingest.coverage', { by: 'year' }))[0]?.survivorsOnly,
     );
     check('ingest.status lists the ingests', (await rows('ingest.status', {})).length > 0);
+    const [walmart] = await rows('company.profile', { ids: [WMT] }, D);
+    if (walmart?.companyId) {
+      check(
+        'company.profile gives the industry of a past day, from the report of then',
+        walmart.majorGroup === '53' && walmart.sicBasis === 'published',
+        walmart,
+      );
+    } else console.log('skip company.profile: the service has read nothing of the SEC');
     const found = await rpc<{ id: string; ticker: string | null; name: string }[]>(
       'market.entities',
       { deskId, q: 'Supply Chain Pressure' },
