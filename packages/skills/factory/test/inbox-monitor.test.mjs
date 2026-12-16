@@ -31,15 +31,9 @@ const lineFor = (m) =>
 
 // A session folder with a state file, a data folder with credentials, a fake clock and a
 // recording sleep that advances the clock instead of waiting.
-async function setup(
-  role,
-  handlers = {},
-  { env = { AGENT_FACTORY_LEAD: '1' }, exec = noTmux } = {},
-) {
+async function setup(role, handlers = {}, { env = { AGENT_FACTORY_LEAD: '1' } } = {}) {
   const f = await startFakeFactory({
-    'orchestrator.heartbeat': () => ({ ok: true }),
     'leads.heartbeat': () => ({ ok: true }),
-    'cards.list': () => [],
     ...handlers,
   });
   const cwd = tempDir('af-mon-');
@@ -70,14 +64,8 @@ async function setup(
       },
       signal: ac.signal,
       env,
-      exec,
     });
   return { f, cwd, dataDir, clock, lines, sleeps, ac, run, hooks };
-}
-
-// No tmux sessions at all.
-async function noTmux() {
-  throw new Error('no server running');
 }
 
 // An inbox.wait handler that plays `steps` in order (each: advance the clock, then return
@@ -97,24 +85,20 @@ function script(env, steps) {
 
 const waits = (f) => f.calls.filter((c) => c.op === 'inbox.wait');
 
-test('stays silent without a lead or orchestrator file, and starts once one appears', async () => {
+test('stays silent without a lead file, and starts once one appears', async () => {
   const env = await setup(null);
   env.f.setHandler('inbox.wait', script(env, [{ messages: [msg('msg_1')] }]));
   env.hooks.onSleep = (n) => {
-    // A few quiet polls, then /agent-factory:orchestrate writes the state file.
+    // A few quiet polls, then the launcher writes the lead's state file.
     if (n === 3)
-      writeSettings(join(env.cwd, STATE_FILE), {
-        role: 'orchestrator',
-        orchestrator_id: 'orc_1',
-        key: 'fak_o',
-      });
+      writeSettings(join(env.cwd, STATE_FILE), { role: 'lead', lead_id: 'lead_1', key: 'fak_l' });
     if (n > 3 && env.f.calls.length === 0) env.ac.abort();
   };
   try {
     assert.equal(await env.run(), 'aborted');
     assert.deepEqual(env.sleeps.slice(0, 3), [10_000, 10_000, 10_000]);
     assert.deepEqual(env.lines, [lineFor(msg('msg_1'))]);
-    assert.equal(env.f.calls[0].op, 'orchestrator.heartbeat');
+    assert.equal(env.f.calls[0].op, 'leads.heartbeat');
   } finally {
     await env.f.close();
   }
@@ -152,29 +136,32 @@ test("a lead file acts only in the lead's own session (AGENT_FACTORY_LEAD=1)", a
       await mon.f.close();
     }
   }
-  // The orchestrator needs no marker.
-  const orc = await setup('orchestrator', {}, { env: {} });
-  orc.f.setHandler('inbox.wait', script(orc, [{}]));
+});
+
+test("the monitor ignores an orchestrator's state file (factory.mjs runs the orchestrator)", async () => {
+  // Even with AGENT_FACTORY_LEAD=1 set.
+  const orc = await setup('orchestrator');
+  orc.hooks.onSleep = (n) => {
+    if (n === 3) orc.ac.abort();
+  };
   try {
-    await orc.run();
-    assert.equal(orc.f.calls[0].op, 'orchestrator.heartbeat');
+    assert.equal(await orc.run(), 'aborted');
+    assert.deepEqual(orc.f.calls, []);
+    assert.deepEqual(orc.lines, []);
+    assert.deepEqual(orc.sleeps, [10_000, 10_000, 10_000]);
   } finally {
     await orc.f.close();
   }
 });
 
-test('re-reads its identity: a new registration is used from the next turn', async () => {
-  const env = await setup('orchestrator');
+test('re-reads its identity: a new lead key is used from the next turn', async () => {
+  const env = await setup('lead');
   let n = 0;
   env.f.setHandler('inbox.wait', () => {
     n += 1;
     env.clock.t += 55_000;
     if (n === 2)
-      writeSettings(join(env.cwd, STATE_FILE), {
-        role: 'orchestrator',
-        orchestrator_id: 'orc_2',
-        key: 'fak_new',
-      });
+      writeSettings(join(env.cwd, STATE_FILE), { role: 'lead', lead_id: 'lead_2', key: 'fak_new' });
     if (n === 4) env.ac.abort();
     return [];
   });
@@ -183,53 +170,17 @@ test('re-reads its identity: a new registration is used from the next turn', asy
     assert.deepEqual(
       waits(env.f).map((c) => c.input.agent),
       [
-        { orchestratorId: 'orc_1', key: 'fak_o' },
-        { orchestratorId: 'orc_1', key: 'fak_o' },
-        { orchestratorId: 'orc_2', key: 'fak_new' },
-        { orchestratorId: 'orc_2', key: 'fak_new' },
+        { leadId: 'lead_1', key: 'fak_l' },
+        { leadId: 'lead_1', key: 'fak_l' },
+        { leadId: 'lead_2', key: 'fak_new' },
+        { leadId: 'lead_2', key: 'fak_new' },
       ],
     );
     // A new identity heartbeats at once.
     const beats = env.f.calls
-      .filter((c) => c.op === 'orchestrator.heartbeat')
-      .map((c) => c.input.orchestratorId);
-    assert.deepEqual(beats, ['orc_1', 'orc_2']);
-  } finally {
-    await env.f.close();
-  }
-});
-
-test('a replaced or retired orchestrator says so once, then waits for a new registration', async () => {
-  const notice = 'factory: orchestrator replaced or retired; run /agent-factory:orchestrate';
-  const env = await setup('orchestrator', {
-    'orchestrator.heartbeat': ({ orchestratorId }) =>
-      orchestratorId === 'orc_1'
-        ? { error: { code: 'not_found', message: 'Orchestrator' } }
-        : { ok: true },
-  });
-  env.f.setHandler('inbox.wait', script(env, [{}]));
-  env.hooks.onSleep = (n) => {
-    if (n === 4)
-      writeSettings(join(env.cwd, STATE_FILE), {
-        role: 'orchestrator',
-        orchestrator_id: 'orc_2',
-        key: 'fak_new',
-      });
-  };
-  try {
-    assert.equal(await env.run(), 'aborted');
-    assert.deepEqual(env.lines, [notice]);
-    // The old key was tried once; no inbox call was made with it.
-    assert.equal(
-      env.f.calls.filter(
-        (c) => c.op === 'orchestrator.heartbeat' && c.input.orchestratorId === 'orc_1',
-      ).length,
-      1,
-    );
-    assert.deepEqual(
-      waits(env.f).map((c) => c.input.agent.orchestratorId),
-      ['orc_2', 'orc_2'],
-    );
+      .filter((c) => c.op === 'leads.heartbeat')
+      .map((c) => c.input.lead.leadId);
+    assert.deepEqual(beats, ['lead_1', 'lead_2']);
   } finally {
     await env.f.close();
   }
@@ -279,9 +230,9 @@ test('prints a message once, then nudges after 10 minutes', async () => {
 });
 
 test('sends a heartbeat every 60 seconds', async () => {
-  const env = await setup('orchestrator');
+  const env = await setup('lead');
   const beats = [];
-  env.f.setHandler('orchestrator.heartbeat', (input) => {
+  env.f.setHandler('leads.heartbeat', (input) => {
     beats.push({ t: env.clock.t, input });
     return { ok: true };
   });
@@ -298,19 +249,9 @@ test('sends a heartbeat every 60 seconds', async () => {
       beats.map((b) => b.t),
       [0, 60_000, 120_000],
     );
-    assert.deepEqual(beats[0].input, { orchestratorId: 'orc_1', key: 'fak_o' });
+    assert.deepEqual(beats[0].input, { lead: { leadId: 'lead_1', key: 'fak_l' } });
   } finally {
     await env.f.close();
-  }
-
-  const lead = await setup('lead');
-  try {
-    lead.f.setHandler('inbox.wait', script(lead, [{}]));
-    await lead.run();
-    const hb = lead.f.calls.filter((c) => c.op === 'leads.heartbeat');
-    assert.deepEqual(hb[0].input, { lead: { leadId: 'lead_1', key: 'fak_l' } });
-  } finally {
-    await lead.f.close();
   }
 });
 
@@ -366,55 +307,15 @@ test('recovers after the server comes back', async () => {
   }
 });
 
-test('the orchestrator prints a reconcile tick every 30 minutes only when one is needed; a lead never does', async () => {
-  const tick = 'factory: reconcile tick';
-  const steps = () => Array.from({ length: 7 }, () => ({ advance: 10 * MIN }));
-  // A request waits and no lead runs.
-  const orc = await setup('orchestrator', {
-    'cards.list': ({ lanes }) =>
-      lanes[0] === 'requested' ? [{ id: 'card_1', lane: 'requested', held: false }] : [],
-  });
-  writeSettings(join(orc.cwd, STATE_FILE), {
-    role: 'orchestrator',
-    orchestrator_id: 'orc_1',
-    key: 'fak_o',
-    team_id: 'team_1',
-  });
-  orc.f.setHandler('inbox.wait', script(orc, steps()));
-  try {
-    await orc.run();
-    // Loop tops at 0, 10, …, 70 min: checks at 30 and 60 min.
-    assert.deepEqual(orc.lines, [tick, tick]);
-    assert.deepEqual(
-      orc.f.calls.filter((c) => c.op === 'cards.list').map((c) => c.input),
-      [
-        { teamId: 'team_1', lanes: ['requested'] },
-        { teamId: 'team_1', lanes: ['requested'] },
-      ],
-    );
-  } finally {
-    await orc.f.close();
-  }
-
-  // Nothing to do: no line, so the idle session spends no turn.
-  const idle = await setup('orchestrator');
-  writeSettings(join(idle.cwd, STATE_FILE), {
-    role: 'orchestrator',
-    orchestrator_id: 'orc_1',
-    key: 'fak_o',
-    team_id: 'team_1',
-  });
-  idle.f.setHandler('inbox.wait', script(idle, steps()));
-  try {
-    await idle.run();
-    assert.deepEqual(idle.lines, []);
-    assert.equal(idle.f.calls.filter((c) => c.op === 'cards.list').length, 4);
-  } finally {
-    await idle.f.close();
-  }
-
+test('a quiet lead prints nothing', async () => {
   const lead = await setup('lead');
-  lead.f.setHandler('inbox.wait', script(lead, steps()));
+  lead.f.setHandler(
+    'inbox.wait',
+    script(
+      lead,
+      Array.from({ length: 7 }, () => ({ advance: 10 * MIN })),
+    ),
+  );
   try {
     await lead.run();
     assert.deepEqual(lead.lines, []);
@@ -481,7 +382,7 @@ test('skips malformed inbox elements and reports other exceptions as error', asy
       out: (l) => lines.push(l),
       now: () => 0,
       sleep: async () => {},
-      rpcImpl: async (creds, op) => {
+      rpcImpl: async (_creds, op) => {
         if (op !== 'inbox.wait') return { ok: true };
         if (++n > 3) ac.abort();
         throw new TypeError('boom');

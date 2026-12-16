@@ -493,7 +493,7 @@ export async function launchLead({
   const orc = readSettings(join(orchestratorDir, STATE_FILE))?.data;
   if (orc?.role !== 'orchestrator' || !orc.orchestrator_id || !orc.key) {
     throw fail(
-      `No orchestrator registration in ${join(orchestratorDir, STATE_FILE)}; run /agent-factory:orchestrate`,
+      `No orchestrator registration in ${join(orchestratorDir, STATE_FILE)}; start the factory there first (factory.mjs start)`,
     );
   }
   const creds = dataDir ? loadCredentials(dataDir) : null;

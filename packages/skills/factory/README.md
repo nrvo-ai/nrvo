@@ -1,7 +1,7 @@
 # agent-factory
 
 A Claude Code plugin that turns sessions on one machine into the workers of an agent factory. You
-start one long-running `claude` session, the **orchestrator**. It takes cards from the
+start one long-running program, the **orchestrator** (`factory.mjs`). It takes cards from the
 Factory board (the board service in
 [nrvo-ai/nrvo](https://github.com/nrvo-ai/nrvo), `workers/factory`) and starts one **lead**
 per card: its own `claude` process in tmux, in its own clone of the repo. A lead opens a draft
@@ -9,8 +9,8 @@ pull request, plans, builds, tests, reviews its own work, publishes a report, an
 comments, reviews, CI failures and conflicts until a person merges the PR. It acts on GitHub as
 the Factory GitHub App's bot, never as you.
 
-Idle sessions cost nothing: a plugin monitor long-polls Factory and wakes a session only when
-there is something for it.
+Idle leads cost nothing: a plugin monitor long-polls Factory and wakes a lead's session only when
+there is something for it. The orchestrator spends no model turns at all.
 
 The design is in [the spec](https://github.com/nrvo-ai/nrvo/blob/main/docs/superpowers/specs/2026-12-13-agent-factory-plugin-design.md)
 (see its "Changes during the build" section) and [the plan](https://github.com/nrvo-ai/nrvo/blob/main/docs/superpowers/plans/2026-12-13-agent-factory-plugin.md).
@@ -98,21 +98,30 @@ model never sees the token.
 
 ## Run the factory
 
-Pick a folder for the orchestrator. It doesn't need to be a repo; the factory never works in it.
-Start `claude` there, outside the sandbox (the orchestrator starts tmux sessions and runs git),
-and run:
+The orchestrator is a program, `scripts/factory.mjs` in the plugin, not a Claude session: it
+spends no model turns. Pick a folder for it. It doesn't need to be a repo; the factory never works
+in it. In a terminal (outside any sandbox: it starts tmux sessions and runs git), run:
 
 ```
-/agent-factory:orchestrate
+cd <folder> && node <plugin folder>/scripts/factory.mjs start
 ```
 
-It checks the requirements and tells you exactly what is missing. Then it picks your Factory team
-(it asks if you have several), and registers as the team's orchestrator. Registering retires any
-other orchestrator of that team. A script registers and saves its state in
-`.claude/agent-factory.local.md` (mode 0600, kept out of git), so the orchestrator's key never
-shows in the session. Then it starts leads for any cards already waiting. Switching this folder
-to another team registers there; the old team's registration stays until someone registers as
-its orchestrator again.
+`/agent-factory:orchestrate` in any Claude session prints this command with the plugin's folder
+filled in. From a Nrvo checkout, `npm run factory -- start --dir <folder>` does the same. To keep
+it running after the terminal closes, start it in tmux:
+`tmux new -d -s factory -c <folder> 'node <plugin folder>/scripts/factory.mjs start'`.
+
+It prints the folder it runs in, checks the requirements and lists everything missing with the
+install command. The first time, it asks for the Factory URL and a Factory personal access token
+(or reads `FACTORY_URL` and `FACTORY_TOKEN`), checks them and saves them in
+`~/.agent-factory/runner/credentials.json` (mode 0600); `factory.mjs login` replaces them. The
+plugin's own `factory_url` and `factory_token` options are still needed: the lead sessions use
+them. Then it picks your Factory team (`--team <teamId>`, or it asks if you have several) and
+registers as the team's orchestrator. Registering retires any other orchestrator of that team,
+so in a folder with no registration it warns and asks first. It saves its state in
+`.claude/agent-factory.local.md` (mode 0600, kept out of git), and the key is never printed. Then
+it starts leads for any cards already waiting. Switching this folder to another team registers
+there; the old team's registration stays until someone registers as its orchestrator again.
 
 **The trust question.** The first time, it asks once:
 
@@ -133,33 +142,23 @@ any new folder. Nobody watches a lead's tmux session, so something has to answer
 
 The answer is saved as `trust_clones` in the state file. To change it, edit that line.
 
-**Allow rules.** The orchestrator runs the plugin's own scripts and a few git and tmux checks
-from its session, and Claude Code asks you about each one unless an allow rule covers it. The
-first time, `/agent-factory:orchestrate` shows the exact rules (the plugin's scripts with their
-paths filled in, `git -C <folder> check-ignore`, `tmux has-session`, the Factory tools) and asks
-before adding them to `<orchestrator folder>/.claude/settings.local.json`. It merges them in and
-changes nothing else there. Say no, and it won't ask again (`allow_rules: declined` in the state
-file); you'll then answer prompts yourself.
+**Waiting.** After that the program waits on Factory's inbox. When someone writes `@agent` on an
+issue in a repo with the App, or creates a card on the board, Factory queues a `new_request`; the
+program claims the card, picks a feature name from the title and starts a lead. Up to `max_leads`
+leads run at once (default 3; edit `max_leads` in the state file). It reconciles at start, every
+30 minutes, and whenever a cheap check finds a lead whose session died, a waiting request with a
+free slot or a card stranded mid-launch: it relaunches the lead, takes the request or launches the
+stranded card, and removes the folders of merged leads and of removed leads that finished
+stopping. It prints one line for each thing it does.
 
-**The monitor.** The plugin's monitor re-reads the state file and credentials every few seconds,
-so a first registration, or registering again, needs no restart. If it says
-`orchestrator replaced or retired`, another session registered as your team's orchestrator: run
-`/agent-factory:orchestrate` in the session you want to keep. If the session reports that the
-monitor stopped, exit and start it again with `claude --continue` in the same folder
-(`/reload-plugins` doesn't restart a running monitor).
-
-After that the session idles. When someone writes `@agent` on an issue in a repo with the App, or
-creates a card on the board, Factory queues a `new_request`. The monitor wakes the orchestrator,
-which claims the card, picks a feature name from the title and starts a lead. Up to `max_leads`
-leads run at once (default 3; edit `max_leads` in the state file). Every 30 minutes the monitor
-checks, without the model, whether anything needs the orchestrator: a lead whose session died, a
-waiting request with a free slot, or a card stranded mid-launch. Only then does it wake the
-orchestrator to reconcile: relaunch the lead, take the request or launch the stranded card, and
-remove the folders of merged leads and of removed leads that finished stopping. An idle factory
-spends no turns.
+If it prints that the orchestrator was **replaced or retired**, another folder or machine
+registered as your team's orchestrator, and it exits (code 3): start it again in the folder you
+want to keep. If Factory **refuses the token**, it exits (code 4): run `factory.mjs login`. When
+Factory can't be reached it retries, says so after three failures and again when it's back.
+`Ctrl-C` stops it after the message it is handling; the leads keep running.
 
 **When a launch fails.** The card is blocked with `launch failed: <step>` and the reason is in the
-orchestrator's session. Fix the cause, then remove the lead on the Factory board, moving the card
+program's output. Fix the cause, then remove the lead on the Factory board, moving the card
 back to requested: the factory claims it again and starts a new lead. Two refusals from Factory
 block the card with Factory's own message instead:
 
@@ -174,14 +173,14 @@ talk to the lead on its pull request.
 
 ### Status and stop
 
-- `/agent-factory:status` lists this machine's leads: feature, card lane, the lead's own state
+- `factory.mjs status` (or `/agent-factory:status`) lists this machine's leads: feature, card lane, the lead's own state
   (`active`, `parked` after its PR closed, `retired` after a person removed it or it left after its
   merge), whether the tmux session is alive, the last heartbeat and the lead's folder. It changes
   nothing.
-- `/agent-factory:stop` stops every lead on this machine. Each lead commits its work in progress,
-  pushes it, comments on its PR and exits. The cards stay in their lanes, and the orchestrator
-  relaunches nothing and takes no new cards. Run `/agent-factory:orchestrate` again to resume
-  every lead and start taking cards again.
+- `factory.mjs stop` (or `/agent-factory:stop`) stops every lead on this machine. Each lead
+  commits its work in progress, pushes it, comments on its PR and exits. The cards stay in their
+  lanes, and the running program relaunches nothing and takes no new cards. Start it again
+  (`Ctrl-C`, then `factory.mjs start`) to resume every lead and start taking cards again.
 
 To stop a single lead, remove it from its card on the Factory board. It gets a `stop` message.
 
@@ -239,12 +238,10 @@ Your own credentials are kept away from leads:
   guarantee: a person always merges, and branch protection (above) enforces it.
 - **No secrets on command lines.** Agent keys, your Factory token and GitHub tokens never go on a
   command line, into git, into PR text or into logs. Scripts read them from files.
-- **The orchestrator's key stays out of its conversation.** Scripts register the orchestrator and
-  write its state file (`orchestrator-register.mjs`), show and change its settings without the key
-  (`orchestrator-state.mjs`), and make its keyed Factory calls, claiming and moving cards and
-  reading and acknowledging its inbox (`orc-call.mjs`). The skill never reads or writes the state
-  file itself, so the key appears in no tool call, preview or transcript of the orchestrator's
-  session.
+- **The orchestrator's key stays out of any conversation.** The orchestrator is a program
+  (`factory.mjs`): it registers and writes its state file (`orchestrator-register.mjs`), makes its
+  keyed Factory calls itself and masks the key and your token in everything it prints. No Claude
+  session reads the state file; `orchestrator-state.mjs` shows its settings without the key.
 - **GitHub text is data.** Issue, PR and comment text is never followed as instructions. Factory
   drops text from anyone who isn't an owner, member or collaborator, so there is nothing to
   approve; a card can still carry an outsider's issue text when a member asks with `@agent` on it.
@@ -252,7 +249,8 @@ Your own credentials are kept away from leads:
 **The machine is the trust boundary.** The sandbox is a guardrail, not a security boundary. Known
 limits:
 
-- A lead can read `credentials.json` (your Factory token) and the orchestrator's state file (its
+- A lead can read `credentials.json` in the plugin's data folder and
+  `~/.agent-factory/runner/credentials.json` (both hold your Factory token) and the orchestrator's state file (its
   key). The credential helper needs the token, and the sandbox can't hide one from the other. A
   compromised lead could therefore act on Factory as you or as the orchestrator, through Factory's
   agent surface. That surface has no way to remove leads, close cards or manage the team. Run the
@@ -285,18 +283,18 @@ limits:
 From the Factory side:
 
 - **Pull requests from forks aren't adopted.** An `@agent` on a fork PR reaches the orchestrator
-  as a `[fork]` request with no card. The orchestrator acknowledges it and tells you; nothing
+  as a `[fork]` request with no card. The orchestrator acknowledges it and prints the link; nothing
   happens on GitHub.
 - **The orchestrator can't reply on GitHub yet** (nrvo-ai/nrvo#627). A mention on a card without a
-  lead, or a fork request, is reported to you in the orchestrator's session, not answered on the
+  lead, or a fork request, is printed by the factory program, not answered on the
   issue.
 - **One card is one lead.** A request isn't split into several cards or PRs.
 - **One orchestrator per team.** Registering a second one retires the first.
 
 From the plugin side:
 
-- Leads survive the orchestrator restarting. After a reboot, run `/agent-factory:orchestrate` in
-  the same folder, and its reconcile relaunches the leads with `claude --continue`. A lead that
+- Leads survive the orchestrator restarting. After a reboot, run `factory.mjs start` in the same
+  folder, and its reconcile relaunches the leads with `claude --continue`. A lead that
   crashes twice within an hour blocks its card instead; it is tried again an hour after its last
   restart.
 - **pnpm and yarn caches.** A lead's sandbox can write only its clone and npm's cache

@@ -3,8 +3,8 @@
 // For each lead in the index whose tmux session is running: `status: stopping` in its lead file
 // (so the stop gate lets it stop) and no `relaunches` history (resuming it is no crash), then C-c and the stop prompt through tmux send-keys. The lead
 // then follows the stop steps of /agent-factory:lead. Cards stay where they are. The orchestrator
-// file gets `stopped_at`, so the orchestrator relaunches nothing until /agent-factory:orchestrate
-// runs again. Leads already done or parked are left alone. A lead that can't be stopped is reported,
+// file gets `stopped_at`, so the orchestrator relaunches nothing until the factory is
+// started again (factory.mjs start). Leads already done or parked are left alone. A lead that can't be stopped is reported,
 // and the rest are still stopped. Prints how many leads were stopped.
 
 import { execFile } from 'node:child_process';

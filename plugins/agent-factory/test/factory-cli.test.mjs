@@ -11,7 +11,6 @@ import { tempDir } from './tmp.mjs';
 
 const TOKEN = 'fpat_cli_token_123';
 const KEY = 'fak_cli_key_456';
-const TOOLS = ['tmux', 'git', 'gh', 'node', 'bwrap', 'socat'];
 
 // A world for one run: temp HOME with saved credentials, an ORC folder, a fake Factory and exec.
 function world({
@@ -248,4 +247,13 @@ test('no argv passed to exec contains the key or the token, and nothing printed 
   for (const argv of w.execs)
     for (const a of argv) assert.ok(!a.includes(KEY) && !a.includes(TOKEN), a);
   assert.ok(!text(w).includes(KEY) && !text(w).includes(TOKEN));
+});
+
+test('a relative --dir is taken from where npm was run', async () => {
+  const w = world();
+  const typedIn = tempDir('af-cli-typed-');
+  mkdirSync(join(typedIn, 'fac'));
+  w.deps.env.INIT_CWD = typedIn;
+  assert.equal(await w.run(['start', '--dir', 'fac', '--trust-clones', 'no']), 0);
+  assert.ok(existsSync(join(typedIn, 'fac', STATE_FILE)));
 });

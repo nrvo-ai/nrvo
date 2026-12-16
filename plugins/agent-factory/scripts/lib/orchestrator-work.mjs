@@ -134,7 +134,7 @@ export async function reconcile(ctx) {
 
   // Relaunch crashed leads: only those Factory says are still active.
   for (const s of lines.map(parseStatusLine)) {
-    if (!s || s.lead !== 'active' || s.tmux !== 'gone') continue;
+    if (s?.lead !== 'active' || s.tmux !== 'gone') continue;
     let out;
     try {
       out = await ctx.relaunch(s.dir);

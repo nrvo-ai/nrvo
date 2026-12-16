@@ -7,8 +7,8 @@ description: Lists the agent factory's leads on this machine - each lead's featu
 
 1. Find the orchestrator's folder `ORC`: this session's working folder (`pwd`) when
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator-state.mjs" <that folder>` prints
-   `"role":"orchestrator"`. Otherwise ask the person for the folder where they ran
-   `/agent-factory:orchestrate`. Never open `.claude/agent-factory.local.md` itself: it holds the
+   `"role":"orchestrator"`. Otherwise ask the person for the folder where they run the factory
+   (`factory.mjs start`). Never open `.claude/agent-factory.local.md` itself: it holds the
    orchestrator's key, and the script prints everything but the key.
 2. Run:
 
@@ -24,8 +24,8 @@ description: Lists the agent factory's leads on this machine - each lead's featu
 3. Show the lines as a short table, then at most three lines of what needs attention:
    - `blocked` cards wait for a person: the reason is on the board.
    - `lead:active` with `tmux:gone`: the lead crashed, was stopped or waits for trust; the
-     orchestrator relaunches it within 30 minutes, unless the factory was stopped (then
-     `/agent-factory:orchestrate` resumes it). `lead:parked` and `lead:retired` leads are never
+     factory program relaunches it within 30 minutes while it runs, unless the factory was stopped
+     (then starting it again resumes it; `/agent-factory:orchestrate` shows the command). `lead:parked` and `lead:retired` leads are never
      relaunched.
    - `seen:` older than a few minutes on a running lead: its monitor can't reach Factory.
    - To watch a lead: `tmux attach -t af-<feature>` (detach with `Ctrl-b d`).

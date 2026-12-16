@@ -16,7 +16,7 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -306,8 +306,9 @@ export async function main(argv, deps) {
     return 2;
   }
   const { flags } = args;
-  const base = flags.dir ?? deps.env.INIT_CWD ?? deps.cwd;
-  const orc = isAbsolute(base) ? base : resolve(deps.cwd, base);
+  // Where the command was typed: npm runs scripts from the package root, and says where in INIT_CWD.
+  const here = deps.env.INIT_CWD ?? deps.cwd;
+  const orc = resolve(here, flags.dir ?? '.');
   const dataDir = runnerDataDir(deps.home);
   let secrets = [];
   try {

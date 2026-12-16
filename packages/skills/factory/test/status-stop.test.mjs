@@ -257,7 +257,7 @@ test('stop marks each lead stopping and sends the stop keys', async () => {
     ['send-keys', '-t', '=af-dark-mode:', 'Enter'],
   ]);
 
-  // The orchestrator stops relaunching until /agent-factory:orchestrate runs again.
+  // The orchestrator stops relaunching until the factory is started again.
   assert.equal(
     readSettings(join(s.orchestratorDir, STATE_FILE)).data.stopped_at,
     new Date(NOW).toISOString(),

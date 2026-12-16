@@ -298,7 +298,9 @@ shared daemon is for deploys.
    `wiki.suggestions`.
 7. **Plan 5:** `@nrvo/skills` and its builder; today's plugins become generated output.
 8. **Plan 6:** `@nrvo/factory-runner` with the agent definitions; the Factory agents move in from
-   `nrvo-ai/agent-factory`.
+   `nrvo-ai/agent-factory`. (As built: the agents moved in with Plan 5, and Plan 6 made the
+   orchestrator a program inside the agent-factory plugin, `factory.mjs`, with no separate package
+   or agent registry; see `docs/superpowers/specs/2026-12-15-plan-6-factory-program-design.md`.)
 
 ## Left to the builder
 

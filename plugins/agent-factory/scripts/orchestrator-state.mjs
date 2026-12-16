@@ -49,7 +49,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   if (Object.keys(changes).length) {
     if (saved?.data?.role !== 'orchestrator')
-      fail(1, `${file} is not an orchestrator's state file; run /agent-factory:orchestrate first`);
+      fail(
+        1,
+        `${file} is not an orchestrator's state file; start the factory there first (factory.mjs start)`,
+      );
     saved = { data: { ...saved.data, ...changes }, body: saved.body };
     writeSettings(file, saved.data, saved.body);
   }
