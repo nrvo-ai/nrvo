@@ -47,6 +47,10 @@ ABSENT_DAYS = 5  # file days running without a symbol before it counts as delist
 _BAD = (BadAnswer, duckdb.DataError, duckdb.IntegrityError)
 
 
+class _Truncated(OSError):
+    """An archived file is shorter than recorded: it is being put back, or the disk lost some of it."""
+
+
 class ArchiveBehind(Exception):
     """The catalog holds items that the archive does not have."""
 
@@ -278,7 +282,7 @@ class Loader:
                 bodies = self._bodies(item)
             except BadAnswer as e:
                 problem = e.reason
-            except FileNotFoundError:
+            except (FileNotFoundError, _Truncated):
                 if not given_up:
                     raise
                 problem = "the archived bytes are gone"
@@ -307,6 +311,9 @@ class Loader:
     def _bodies(self, item: Item) -> list[tuple[bytes, dict]]:
         """The item's bodies with their member entries; one with an empty entry when it is not a pack."""
         if not self._archive.verify(item):
+            path = self._archive.path(item)
+            if (size := path.stat().st_size) < item.size:
+                raise _Truncated(f"{path} has {size} of {item.size} bytes")
             raise BadAnswer("the archived bytes are not the ones recorded")
         if "members" not in item.meta:
             return [(self._archive.read(item), {})]
@@ -708,7 +715,7 @@ def _bars_to_market(con: duckdb.DuckDBPyConnection, item: Item, pack: _Pack) -> 
         """,
         [item.seq],
     )
-    for table in ("new_series", "new_bars", "new_actions", "old_bars"):  # a failed load rolls them back
+    for table in ("new_series", "new_bars", "new_actions", "next_splits", "old_bars"):  # a failed load rolls them back
         con.execute(f"DROP TABLE temp.{table}")
     disagreed = [Rejected(s.symbol, s.entity_id, reasons[s.entity_id]) for s in pack.series if s.entity_id in reasons]
     return _pack_outcome(pack, [*pack.rejected, *disagreed], rows)
@@ -728,6 +735,8 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> dict[str, s
             volume BIGINT, slack DOUBLE);
         CREATE TEMP TABLE new_actions (entity_id VARCHAR, ex_date DATE, kind VARCHAR, ratio DOUBLE, amount DOUBLE,
             slack DOUBLE);
+        -- Splits the answer has applied but that are not taken yet: they are after the day of the listings.
+        CREATE TEMP TABLE next_splits (entity_id VARCHAR, ex_date DATE, ratio DOUBLE);
     """)
     for s in series:
         chart, bars = s.chart, s.chart.bars
@@ -759,6 +768,9 @@ def _stage(con: duckdb.DuckDBPyConnection, series: list[_Series]) -> dict[str, s
             )
         actions = [(x.ex_date, "split", x.ratio, None, 0.0) for x in chart.splits]
         actions += [(x.ex_date, "dividend", None, x.amount, 1e-6 * factor(x.ex_date)) for x in chart.dividends]
+        for x in chart.splits:
+            if x.ex_date > s.until:
+                con.execute("INSERT INTO next_splits VALUES (?, ?, ?)", [s.entity_id, x.ex_date, x.ratio])
         actions = [a for a in actions if a[0] <= s.until]
         if actions:
             days, kinds, ratios, amounts, slacks = map(list, zip(*actions, strict=True))
@@ -965,10 +977,12 @@ def _disagreements(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
     # On its first day the source may have put a split into the closes and not yet into the rest.
     halfway = con.execute(f"""
         WITH old AS ({_OLD_ACTIONS}), split AS (
-            SELECT n.entity_id, max(n.ex_date) AS ex_date, arg_max(n.ratio, n.ex_date) AS ratio FROM new_actions n
-            ANTI JOIN (SELECT * FROM old WHERE NOT voided) o
-                ON o.entity_id = n.entity_id AND o.ex_date = n.ex_date AND o.kind = n.kind
-            WHERE n.kind = 'split' GROUP BY n.entity_id
+            SELECT n.entity_id, max(n.ex_date) AS ex_date, arg_max(n.ratio, n.ex_date) AS ratio FROM (
+                SELECT entity_id, ex_date, ratio FROM new_actions WHERE kind = 'split' UNION ALL FROM next_splits
+            ) n
+            ANTI JOIN (SELECT * FROM old WHERE NOT voided AND kind = 'split') o
+                ON o.entity_id = n.entity_id AND o.ex_date = n.ex_date
+            GROUP BY n.entity_id
         ), off AS (
             SELECT s.entity_id, s.ex_date, 'volumes' AS what, -ln(s.ratio) AS late,
                 median(ln(n.volume / o.volume)) AS moved
@@ -991,6 +1005,21 @@ def _disagreements(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
 _MOVED = """(n.kind = 'split' AND n.ex_date <> o.ex_date AND abs(n.ratio - o.ratio) <= 1e-6 * o.ratio AND NOT EXISTS (
     SELECT 1 FROM old p WHERE p.entity_id = n.entity_id AND p.ex_date = n.ex_date AND p.kind = 'split'
         AND NOT p.voided))"""
+
+# Whether the dividend ``n`` of the answer is the stored ``o`` on another day: the same amount on a day that has none
+# stored, much nearer to ``o`` than dividends of this asset (``gaps``) are to each other. Most pay the same amount again
+# and again, so the next regular one must not pass for the one that an answer happened to leave out.
+_POSTPONED = """(n.kind = 'dividend' AND abs(n.amount - o.amount) <= greatest(1e-4 * o.amount, n.slack)
+    AND NOT EXISTS (SELECT 1 FROM gaps p WHERE p.entity_id = n.entity_id AND p.ex_date = n.ex_date)
+    AND abs(n.ex_date - o.ex_date) < (
+        SELECT p.days / 2 FROM gaps p WHERE p.entity_id = o.entity_id AND p.ex_date = o.ex_date))"""
+
+# The days from each valid dividend to the nearest other one; one week, the shortest interval in use, for a lone one.
+_GAPS = """
+    SELECT entity_id, ex_date,
+        least(90, coalesce(least(ex_date - lag(ex_date) OVER w, lead(ex_date) OVER w - ex_date), 7)) AS days
+    FROM old WHERE kind = 'dividend' AND NOT voided WINDOW w AS (PARTITION BY entity_id ORDER BY ex_date)
+"""
 
 # The stored actions that an answer over their day does not list. The first day is left out: the span may begin during
 # it. Over ``old`` too.
@@ -1048,9 +1077,9 @@ def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
     So is an action inside the days already stored: an earlier answer covered its ex-date and did not have it. And so
     is one equal to an action the same answer takes back: it has moved, and a day must not have both.
 
-    An action is void when an answer over its day does not list it, and either lists another dividend, or the same split
-    on another day, or an answer ``SETTLED`` days before did not list it either: the source sometimes sends no events
-    at all. Until then it is valid and in doubt (``_write_doubts``).
+    An action is void when an answer over its day does not list it, and either lists it on another day (``_MOVED``,
+    ``_POSTPONED``), or an answer ``SETTLED`` days before did not list it either: the source sometimes leaves events
+    out for a night. Until then it is valid and in doubt (``_write_doubts``).
     """
     return con.execute(
         f"""
@@ -1058,12 +1087,12 @@ def _write_actions(con: duckdb.DuckDBPyConnection, seq: int) -> int:
         WITH old AS ({_OLD_ACTIONS}), stored AS (
             SELECT entity_id, min(date) AS first, max(date) AS last FROM bars
             WHERE src_seq < $seq AND entity_id IN (SELECT entity_id FROM new_series) GROUP BY entity_id
-        ), gone AS (
+        ), gaps AS ({_GAPS}), gone AS (
             SELECT o.* FROM ({_ABSENT}) o
             LEFT JOIN ({_OLD_DOUBTS}) d ON d.entity_id = o.entity_id AND d.ex_date = o.ex_date AND d.kind = o.kind
             WHERE (d.missing AND d.known_on + {SETTLED} <= o.answered_on) OR EXISTS (
                 SELECT 1 FROM new_actions n WHERE n.entity_id = o.entity_id AND n.kind = o.kind
-                    AND (n.kind = 'dividend' OR {_MOVED}))
+                    AND ({_MOVED} OR {_POSTPONED}))
         )
         SELECT entity_id, ex_date, kind, ratio, amount, voided, known_on, $seq FROM (
             SELECT n.entity_id, n.ex_date, n.kind, n.ratio, n.amount, false AS voided,

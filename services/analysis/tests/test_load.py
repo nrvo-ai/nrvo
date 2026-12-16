@@ -7,7 +7,8 @@ import duckdb
 import pytest
 from market_items import FILLER, NASDAQ_ROWS, D, World, chart, noon
 
-from analysis.ingest import nasdaq
+from analysis.ingest import nasdaq, yahoo
+from analysis.ingest.fetch import Answer
 from analysis.ingest.load import GSCPI_ID, ArchiveBehind, adoptions, stable_id
 from analysis.store.archive import Member
 from analysis.store.catalog import handovers_sql, visible_attrs_sql
@@ -488,14 +489,13 @@ def test_actions_changed_gone_and_back(w):
     first = actions(w)
     put(w, "2026-01-12", WEEK, dividends=[("2026-01-06", 0.6)])
     # The answer begins on the 5th, so it may leave that day's dividend out.
-    assert actions(w)[3:] == [
-        ("2026-01-06", "dividend", 0.6, False, "2026-01-12"),
-        ("2026-01-07", "dividend", 0.2, True, "2026-01-12"),
-    ]
-    put(w, "2026-01-13", WEEK, dividends=[("2026-01-06", 0.6)])
+    assert actions(w)[3:] == [("2026-01-06", "dividend", 0.6, False, "2026-01-12")]
+    put(w, "2026-01-19", WEEK, dividends=[("2026-01-06", 0.6)])
+    assert actions(w)[4:] == [("2026-01-07", "dividend", 0.2, True, "2026-01-19")]
+    put(w, "2026-01-20", WEEK, dividends=[("2026-01-06", 0.6)])
     assert len(actions(w)) == 5
-    put(w, "2026-01-14", WEEK, dividends=[("2026-01-06", 0.6), ("2026-01-07", 0.2)])
-    assert actions(w)[5:] == [("2026-01-07", "dividend", 0.2, False, "2026-01-14")]
+    put(w, "2026-01-21", WEEK, dividends=[("2026-01-06", 0.6), ("2026-01-07", 0.2)])
+    assert actions(w)[5:] == [("2026-01-07", "dividend", 0.2, False, "2026-01-21")]
     assert actions(w)[:3] == first
 
 
@@ -554,6 +554,61 @@ def test_an_action_that_is_back_is_in_doubt_no_more(w, event):
     assert [d[1:] for d in doubts(w)] == [(True, "2026-01-12"), (False, "2026-01-19"), (True, "2026-01-20")]
 
 
+def every(days, n, last):
+    return [(str(D(last) - timedelta(days=days * i)), 0.5) for i in reversed(range(n))]
+
+
+def valid_dividends(w):
+    rows = w.mkt(
+        "SELECT ex_date, voided FROM corporate_actions WHERE kind = 'dividend' "
+        "QUALIFY row_number() OVER (PARTITION BY ex_date ORDER BY src_seq DESC) = 1 ORDER BY 1"
+    )
+    return [str(d) for d, voided in rows if not voided]
+
+
+YEAR = [(str(d), 100.0, 1000) for d in (D("2026-01-05") + timedelta(days=i) for i in range(361)) if d.weekday() < 5]
+
+
+UNTIL_14 = [b for b in YEAR if b[0] <= "2026-12-14"]
+
+
+@pytest.mark.parametrize("days", [7, 28, 91])
+def test_a_dividend_that_one_answer_leaves_out_stays(w, days):
+    """The answer lists the others, all of the same amount. It comes back, or it never does and is settled later."""
+    paid = every(days, 4, "2026-12-10")
+    for i, left_out in enumerate((None, paid[1], None, paid[-1], None, paid[0])):
+        put(w, f"2026-12-{15 + i}", UNTIL_14, dividends=[p for p in paid if p != left_out])
+        assert valid_dividends(w) == [d for d, _ in paid]
+    assert len(actions(w)) == 4
+    put(w, "2026-12-27", UNTIL_14, dividends=paid[1:])
+    assert valid_dividends(w) == [d for d, _ in paid[1:]]
+
+
+@pytest.mark.parametrize("known", [1, 4])  # the first one of an asset has no others to compare with
+@pytest.mark.parametrize("days", [7, 28, 91])
+def test_the_next_regular_dividend_is_not_the_last_one_postponed(w, days, known):
+    paid = every(days, known + 1, "2026-12-10")
+    put(w, "2026-12-09", [b for b in YEAR if b[0] < "2026-12-09"], dividends=paid[:-1])
+    put(w, "2026-12-11", [b for b in YEAR if b[0] < "2026-12-11"], dividends=[*paid[:-2], paid[-1]])
+    assert valid_dividends(w) == [d for d, _ in paid]
+    assert actions(w)[-1][-1] == "2026-12-10"
+
+
+@pytest.mark.parametrize("known", [1, 4])
+def test_a_dividend_on_a_day_nearby_has_moved(w, known):
+    paid = every(91, known, "2026-12-08")
+    put(w, "2026-12-09", [b for b in YEAR if b[0] < "2026-12-09"], dividends=paid)
+    put(w, "2026-12-11", [b for b in YEAR if b[0] < "2026-12-11"], dividends=[*paid[:-1], ("2026-12-10", 0.5)])
+    assert valid_dividends(w) == [*(d for d, _ in paid[:-1]), "2026-12-10"]
+    assert [a[-1] for a in actions(w)[-2:]] == ["2026-12-11"] * 2
+
+
+def test_another_amount_nearby_is_another_dividend(w):
+    put(w, "2026-12-09", [b for b in YEAR if b[0] < "2026-12-09"], dividends=[("2026-12-08", 0.5)])
+    put(w, "2026-12-11", [b for b in YEAR if b[0] < "2026-12-11"], dividends=[("2026-12-10", 0.7)])
+    assert valid_dividends(w) == ["2026-12-08", "2026-12-10"]
+
+
 def test_an_answer_that_does_not_cover_the_day_settles_nothing(w):
     put(w, "2026-01-09", WEEK, dividends=[("2026-01-06", 0.5)])
     put(w, "2026-01-12", WEEK)
@@ -587,6 +642,20 @@ def test_a_split_that_is_only_applied_to_the_closes_waits(w, late):
     assert refused.status == "failed" and "split of 2026-01-08" in refused.error and late in refused.error
     assert put(w, "2026-01-12", bars, **split).status == "loaded"
     assert w.mkt("SELECT * FROM bar_revisions") == [] and len(actions(w)) == 2
+
+
+def test_a_split_of_the_day_after_the_listings_is_checked_too(w):
+    """It is not taken yet, but the source has put it into the closes of the days before and not into the volumes."""
+    days = [(d, 400.0, 1000 + i) for i, (d, _, _) in enumerate(YEAR[:20])]
+    put(w, days[-1][0], days)
+    ex, after = YEAR[20][0], YEAR[21][0]
+    answer = json.loads(chart("AAA", [*days, (ex, 100.0, 1000)], splits=[(ex, 4, 1)]))
+    answer["chart"]["result"][0]["indicators"]["quote"][0]["volume"] = [*(v for _, _, v in days), 1000]
+    item = [("AAA", E1, Answer(200, json.dumps(answer).encode(), "y", noon(after)))]
+    yahoo.archive_bars(w.archive, item, {"handovers": {}, "listedOn": days[-1][0]})
+    (result,) = w.load()
+    assert result.status == "failed" and f"volumes do not carry the split of {ex}" in result.error
+    assert w.mkt("SELECT count(*) FROM bar_revisions") == [(0,)]
 
 
 def sessions(n, start="2026-03-02"):
@@ -968,7 +1037,8 @@ def test_rebuild_from_raw_alone(w, tmp_path_factory):
 def test_a_damaged_item_fails_and_the_rest_goes_on(w):
     item = w.put_gscpi("2026-01-09", MONTHS)
     w.put_gscpi("2026-01-10", MONTHS)
-    w.archive.path(item).write_bytes(b"other")
+    path = w.archive.path(item)
+    path.write_bytes(bytes(len(path.read_bytes())))
     first, second = w.load()
     assert first.status == "failed" and "not the ones recorded" in first.error
     assert (second.status, second.rows) == ("loaded", 3)
@@ -1051,6 +1121,43 @@ def test_an_unreadable_item_waits_for_the_next_load(w):
     before = w.dump()
     w.loader.rebuild()
     assert w.dump() == before
+
+
+def test_a_truncated_item_waits_for_the_next_load(w):
+    """A restore that is under way. A rebuild gives it up, as it does one that is gone."""
+    item = w.put_bars("2026-01-09", ("AAA", E1, chart("AAA", WEEK)))
+    path = w.archive.path(item)
+    whole = path.read_bytes()
+    path.chmod(0o644)
+    path.write_bytes(whole[:100])
+    with pytest.raises(OSError, match="has 100 of"):
+        w.load()
+    assert w.market.current() is None
+    path.write_bytes(whole)
+    assert [r.status for r in w.load()] == ["loaded"]
+    path.write_bytes(whole[:100])
+    (result,) = w.loader.rebuild()
+    assert result.status == "failed" and "are gone" in result.error
+
+
+@pytest.mark.parametrize("name", ["g0000000002.duckdb", "g0000000002-v0.duckdb"])
+def test_a_store_of_another_version_is_built_again(w, name):
+    """One of an earlier commit has no version, and lacks a table."""
+    put(w, "2026-01-09", WEEK, dividends=[("2026-01-07", 0.5)])
+    put(w, "2026-01-12", [*WEEK, ("2026-01-09", 104.0, 5)], dividends=[("2026-01-07", 0.5)])
+    before = w.dump()
+    current = w.market.current().path
+    for old in w.market.directory.glob("g*"):
+        if old != current:
+            old.unlink()
+    current.chmod(0o644)
+    with duckdb.connect(str(current)) as con:
+        con.execute("DROP TABLE action_doubts")
+    current.rename(w.market.directory / name)
+    assert w.market.current() is None
+    assert [r.status for r in w.load()] == ["loaded", "loaded"]
+    assert w.dump() == before and not (w.market.directory / name).exists()
+    assert put(w, "2026-01-13", WEEK).status == "loaded"
 
 
 def test_a_rebuild_gives_up_an_item_that_is_gone(w):
