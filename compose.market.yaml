@@ -11,6 +11,9 @@ services:
       ANALYSIS_SECRET: ${ANALYSIS_SECRET:?set ANALYSIS_SECRET in .env.market}
       ANALYSIS_MASK_KEY: ${ANALYSIS_MASK_KEY:?set ANALYSIS_MASK_KEY in .env.market}
       RUN_RETENTION: ${RUN_RETENTION:-30}
+      # Optional: who asks the SEC (sent to sec.gov only), and the key for FRED (no source uses it yet).
+      SEC_CONTACT: ${SEC_CONTACT:-}
+      FRED_API_KEY: ${FRED_API_KEY:-}
       PORT: 8791 # inside the container; PORT in .env.market is the host's
     env_file: [.env.market]
     ports: ["127.0.0.1:${PORT:-8791}:8791"]
