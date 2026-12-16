@@ -78,11 +78,20 @@ def create_tables(con: duckdb.DuckDBPyConnection, specs: Sequence[TableSpec]) ->
 
 
 # The run file's own tables, besides the computed ones (shared by the executor and GET /schema).
+# market_seq: the last archive item in the market store when the run executed (an authored run: when its base did).
+# Reads keep to rows up to it; null when there was no market data, or the base is from before the column.
 RUN_INFO_DDL = (
     "CREATE TABLE run_info (run_id VARCHAR, scope VARCHAR, base_run_id VARCHAR, "
-    "snapshot_seq BIGINT, snapshot_at TIMESTAMP)"
+    "snapshot_seq BIGINT, snapshot_at TIMESTAMP, market_seq BIGINT)"
 )
 SNAPSHOT_DDL = "CREATE TABLE snapshot (snapshot JSON)"
+
+
+def market_seq_of(con: duckdb.DuckDBPyConnection, run_info: str = "run_info") -> int | None:
+    """``market_seq`` of a run file's ``run_info``; None also when the run is from before the column."""
+    info = con.execute(f"SELECT * FROM {run_info}")
+    columns = [c[0] for c in info.description]
+    return dict(zip(columns, info.fetchone(), strict=True)).get("market_seq")
 
 
 def run_file(data_dir: str | Path, run_id: str) -> Path:

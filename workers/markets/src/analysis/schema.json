@@ -24,6 +24,10 @@
         {
           "name": "snapshot_at",
           "type": "TIMESTAMP"
+        },
+        {
+          "name": "market_seq",
+          "type": "BIGINT"
         }
       ]
     },
@@ -104,6 +108,209 @@
         {
           "name": "known_at",
           "type": "TIMESTAMP"
+        },
+        {
+          "name": "known_basis",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "recorded_at",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "src_seq",
+          "type": "BIGINT"
+        }
+      ]
+    },
+    {
+      "name": "mkt.bars",
+      "schema": "mkt",
+      "kind": "market",
+      "columns": [
+        {
+          "name": "entity_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "date",
+          "type": "DATE"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "volume",
+          "type": "BIGINT"
+        },
+        {
+          "name": "known_on",
+          "type": "DATE"
+        },
+        {
+          "name": "src_seq",
+          "type": "BIGINT"
+        }
+      ]
+    },
+    {
+      "name": "mkt.bar_revisions",
+      "schema": "mkt",
+      "kind": "market",
+      "columns": [
+        {
+          "name": "entity_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "date",
+          "type": "DATE"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "volume",
+          "type": "BIGINT"
+        },
+        {
+          "name": "known_on",
+          "type": "DATE"
+        },
+        {
+          "name": "src_seq",
+          "type": "BIGINT"
+        }
+      ]
+    },
+    {
+      "name": "mkt.corporate_actions",
+      "schema": "mkt",
+      "kind": "market",
+      "columns": [
+        {
+          "name": "entity_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "ex_date",
+          "type": "DATE"
+        },
+        {
+          "name": "kind",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "ratio",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "voided",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "known_on",
+          "type": "DATE"
+        },
+        {
+          "name": "src_seq",
+          "type": "BIGINT"
+        }
+      ]
+    },
+    {
+      "name": "mkt.driver_values",
+      "schema": "mkt",
+      "kind": "market",
+      "columns": [
+        {
+          "name": "entity_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "date",
+          "type": "DATE"
+        },
+        {
+          "name": "value",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "known_on",
+          "type": "DATE"
+        },
+        {
+          "name": "known_basis",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "src_seq",
+          "type": "BIGINT"
+        }
+      ]
+    },
+    {
+      "name": "mkt.series",
+      "schema": "mkt",
+      "kind": "market",
+      "columns": [
+        {
+          "name": "entity_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "symbol",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "source_symbol",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "currency",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "first_trade_date",
+          "type": "DATE"
+        },
+        {
+          "name": "known_on",
+          "type": "DATE"
+        },
+        {
+          "name": "src_seq",
+          "type": "BIGINT"
         }
       ]
     }

@@ -377,6 +377,10 @@ can't be improved by rewriting history.
    bars, corporate actions, SIC history, Fama–French mapping, N-PORT holdings, driver vintages;
    rollups; the point-in-time analysis (factor-adjusted co-movement and communities, event-study
    reactions and propagation, patterns, seasonality, baskets, flags) and month-end snapshots.
+   Built as four features, one after the other: (1) ingest core: the archive in use, known time, listings,
+   bars with corporate actions, rollups, GSCPI, coverage; (2) reference data: SEC, FRED/ALFRED, SIC,
+   Fama–French, N-PORT; (3) returns analysis; (4) event analysis. Shipping rates come as free proxies (GSCPI
+   and the BDRY ETF), not container spot rates. The nightly starts from each desk's alarm, not a cron trigger.
 3. **5a — the backtest harness:** strategy versions as code, the decision clock, fills and costs,
    windows and their train/validation/holdout split, the clean pool, scores and baselines, the
    registry and promotion rule, and **live baseline windows started as soon as this ships**, so
@@ -405,8 +409,10 @@ can't be improved by rewriting history.
 - Schedules, caps, timeouts, retention.
 - How the desk's bounded graph reads are shaped.
 - Project 2's exact estimators (within the methods named above).
-- Whether catalog attributes filter by `known_at` (backfilled history needs a source publication
-  date) is decided in project 2's ingest design. Until then, catalog `asOf` is valid time only.
+- Decided in project 2's ingest work: catalog attributes filter by `known_at`. A fact says when it
+  was public and how we know (`published`, `observed`), or that nobody knows (`backfilled`): plain
+  reads return those labelled, masked (scored) reads never. The rules are under "Known time" in
+  `docs/developers/market-analysis-v1.md`.
 
 ## Calls made during design (not asked of the user)
 

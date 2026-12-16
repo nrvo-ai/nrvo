@@ -34,8 +34,7 @@ then the end-to-end check. From the repo root:
 2. Seed the catalog with `services/analysis/contract-fixtures/entities.json` (ZIM, WMT, Freight
    PPI, Meta, BBBY), then start the service on `127.0.0.1:8791`. Seed while the service is
    stopped (DuckDB lets one process open the catalog), and only once per volume (the fixture ids
-   are fixed). A catalog made before runs had owners (desks) is refused at start: take the volume
-   down (`down -v`) and seed again:
+   are fixed). The service upgrades an older catalog when it starts and keeps its data:
 
    ```
    docker compose -f compose.market.yaml --env-file .env.market run --rm \
@@ -64,7 +63,9 @@ then the end-to-end check. From the repo root:
    (`/api/rpc/<op>`): `desks.list`, two exposures and a label with two members on the fixture
    entities, `runs.start full`, `runs.get` until the service's run is `done` (60 s at most) and
    owned by the desk, `market.read run.orphans` empty and naming the run's `snapshotAt`, the label undone (its memberships, then its creation), and
-   `runs.start authored`, built on that full run with a higher `snapshotSeq`. It prints one
+   `runs.start authored`, built on that full run with a higher `snapshotSeq`. When the service has
+   market data for WMT it also reads its bars (daily and monthly, as traded and adjusted), its
+   dividends, GSCPI and the coverage; otherwise it says that it skipped them. It prints one
    `ok`/`FAIL` line per check and exits 1 on any failure. Each run leaves one account and desk
    behind.
 
@@ -91,9 +92,25 @@ queued, until it is set).
 
 ## Nightly runs
 
-A cron trigger (`cloudflare.config.ts`: `30 22 * * 1-5`, 22:30 UTC on weekdays, after the US
-close) starts a full analysis run on every desk that has had an op, as the system
-(`system:nightly` in runs_list). A desk whose nightly run is still queued does not get another.
+Each desk object sets its own alarm for 22:30 UTC on weekdays, after the US close. The alarm queues a
+full analysis run of that desk, as the system (`system:nightly` in runs_list). Sending it to the
+service takes two calls, retried together while the service is down: start the night's ingest (the
+service downloads the day's market data; key `nightly_<yyyymmdd>`, the same from every desk, so it
+happens once), then start the run, which waits on the service until that ingest has finished,
+whatever its result. Runs that people and agents start never start an ingest.
+
+- **A desk nobody has used since this was deployed gets its first nightly only after its next op.**
+  An alarm is set by the object it belongs to, and the object only wakes when something calls it:
+  any call that names the desk (runs_list, say) is enough, once. From then on it needs no use.
+- A night missed while the object could not run is made up once when it wakes, for the latest night
+  due, not once per night missed. A nightly that fails to start is tried again after 10 minutes.
+- A desk whose nightly run is still queued does not get another.
+- Deploy the service before the Worker when both change: a service without `/ingests` refuses the
+  nightly, and that run is `failed`.
+
+There is no cron trigger. On open-compute a Worker with one gets a second deployment on every deploy
+(`workers/study/README.md`), and nobody has confirmed that cron triggers fire there.
+
 Each run is sent with its desk as `owner`: on the service a desk reads, builds on and keeps only
 its own runs.
 

@@ -3,7 +3,9 @@
 // the desk object delivers it (deliverRunStart): it rebuilds the authored snapshot as of the
 // row's sequence and starts the run on the service, idempotently by the row's key. The service
 // down: the delivery throws and the outbox retries (the row stays queued, its error says why). The
-// service refusing: the row is failed and the outbox moves on. Run rows are bookkeeping, not
+// service refusing: the row is failed and the outbox moves on. A nightly run (runs.nightly,
+// from the desk object's alarm) also carries the key of the night's ingest: its delivery starts
+// that ingest, then the run, which waits for it on the service. Run rows are bookkeeping, not
 // authored data: no change log, no undo.
 
 import { enqueue, outbox } from '@nrvo/host';
@@ -18,11 +20,12 @@ import {
   notFound,
   scopeTopic,
 } from '@nrvo/kernel';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, or, sql } from 'drizzle-orm';
 import { AnalysisServiceError, analysisService, OPERATOR_FIXES } from '../analysis/client.ts';
 import type { Run } from '../analysis/contract.ts';
 import type { Env } from '../env.ts';
 import type { RunOut } from '../kernel.ts';
+import { nightlyIngestKey, nightStart } from '../nightly.ts';
 import { currentObject } from '../objects/current.ts';
 import { type RunRow, runs } from '../schema/desk.ts';
 import { deskRef, preparing, requireDesk } from '../scopes.ts';
@@ -30,6 +33,15 @@ import { authoredStateAt, currentSeq } from '../snapshot.ts';
 
 /** The outbox message that sends a run to the service. */
 export const RUN_START = 'run.start';
+
+/**
+ * Its payload. `ingestKey` (nightly runs only): the ingest to start first, and the run waits for.
+ * Messages queued before ingests existed have none, nightly or not.
+ */
+export interface RunStart {
+  runRowId: string;
+  ingestKey?: string;
+}
 
 /**
  * The run's key on the wire: its row id with every `.` as `_` (the service's keys are
@@ -64,6 +76,7 @@ async function queueRun(
   deskId: string,
   scope: RunRow['scope'],
   requestedBy: string,
+  ingestKey?: string,
 ): Promise<RunOut> {
   const [row] = await ctx.db
     .insert(runs)
@@ -74,7 +87,8 @@ async function queueRun(
       requestedBy,
     })
     .returning();
-  await enqueue(ctx.db, { kind: RUN_START, payload: { runRowId: row!.id } });
+  const payload: RunStart = { runRowId: row!.id, ...(ingestKey ? { ingestKey } : {}) };
+  await enqueue(ctx.db, { kind: RUN_START, payload });
   runChanged(ctx, deskId, row!.id);
   return runOut(deskId, row!);
 }
@@ -82,7 +96,7 @@ async function queueRun(
 defineOp({
   name: 'runs.start',
   description:
-    'Start an analysis run of a desk on the analysis service. scope "full" recomputes everything from market data (the desk also gets one every weekday at 22:30 UTC, after the US close); scope "authored" reuses the market data of this desk\'s latest finished full run and recomputes only what depends on your authored data (it fails if no full run of this desk has finished yet). The run is computed from the desk\'s authored data (exposures, labels, memberships) as of now: snapshotSeq is the change sequence it captures, and later writes are not in it. Runs are asynchronous: this returns the run at once with status queued; the desk then sends it to the service, retrying while the service is unreachable, and it becomes started (serviceRunId set) or failed (error says why). Poll runs_get(id) to follow it. In this version a run computes no analysis yet: it reports only orphans (entity ids in your exposures and memberships the service cannot resolve) and provenance (runId, snapshotSeq). Not in the change log: a run request cannot be undone.',
+    'Start an analysis run of a desk on the analysis service. scope "full" recomputes everything from the market data the service already has: it never starts a download of new data (a desk in use also gets a full run by itself every weekday at 22:30 UTC, after the US close, and that one first has the service download the day\'s data); scope "authored" reuses the market data of this desk\'s latest finished full run and recomputes only what depends on your authored data (it fails if no full run of this desk has finished yet). The run is computed from the desk\'s authored data (exposures, labels, memberships) as of now: snapshotSeq is the change sequence it captures, and later writes are not in it. Runs are asynchronous: this returns the run at once with status queued; the desk then sends it to the service, retrying while the service is unreachable, and it becomes started (serviceRunId set) or failed (error says why). Poll runs_get(id) to follow it. In this version a run computes no analysis yet: it reports only orphans (entity ids in your exposures and memberships the service cannot resolve) and provenance (runId, snapshotSeq). Not in the change log: a run request cannot be undone.',
   kind: 'write',
   surfaces: ['web', 'mcp'],
   home: ({ deskId }) => deskRef(deskId),
@@ -92,11 +106,11 @@ defineOp({
   },
 });
 
-// The kernel keeps internal ops apart from client ones, so the cron's start is its own op.
+// The kernel keeps internal ops apart from client ones, so the alarm's start is its own op.
 defineOp({
   name: 'runs.nightly',
   description:
-    'Server only (the weekday 22:30 UTC cron, as the system): runs_start with scope full on desk deskId, requested by system:nightly. While a full run the system requested is still queued (the service down), returns that run instead of queuing another.',
+    "Server only (the desk object's own alarm, 22:30 UTC on weekdays, as the system): a full run of desk deskId for the night of UTC date night (YYYY-MM-DD), requested by system:nightly. Its delivery first starts the service's ingest nightly_<yyyymmdd> (a download of market data; every desk names the same one, so it happens once) and the run waits on the service until that ingest has finished, whatever its result. Calling it again for the same night returns that night's run; while an earlier nightly run is still queued (the service down), returns that run instead of queuing another.",
   kind: 'write',
   surfaces: ['internal'],
   home: ({ deskId }) => deskRef(deskId),
@@ -104,21 +118,23 @@ defineOp({
     // The system has no role: it acts on the desk object it runs in, and only there.
     if (ctx.actor.via !== 'system' || currentObject().self?.id !== input.deskId)
       throw notFound('Desk');
-    // After an outage (or a cron fired twice) one waiting full run is enough.
-    const [waiting] = await ctx.db
+    const requestedBy = `system:${ctx.actor.clientName}`;
+    // After an outage one waiting full run is enough, and a night asked for twice (the object died
+    // before noting it was done) has its run already.
+    const [existing] = await ctx.db
       .select()
       .from(runs)
       .where(
         and(
-          eq(runs.status, 'queued'),
+          or(eq(runs.status, 'queued'), gte(runs.createdAt, nightStart(input.night))),
           eq(runs.scope, 'full'),
-          sql`${runs.requestedBy} like 'system:%'`,
+          eq(runs.requestedBy, requestedBy),
         ),
       )
       .orderBy(desc(runs.createdAt), desc(sql`rowid`))
       .limit(1);
-    if (waiting) return runOut(input.deskId, waiting);
-    return queueRun(ctx, input.deskId, 'full', `system:${ctx.actor.clientName}`);
+    if (existing) return runOut(input.deskId, existing);
+    return queueRun(ctx, input.deskId, 'full', requestedBy, nightlyIngestKey(input.night));
   },
 });
 
@@ -196,24 +212,31 @@ defineOp({
 
 /**
  * The desk object's delivery of `run.start` (after commit, from the outbox): send the authored
- * snapshot as of the row's sequence to the service. A transient failure, a refused signature, a
- * missing secret or any other error is noted on the row and thrown (the outbox retries); any other
- * refusal fails the row and returns (the outbox moves on).
- * Idempotent: a row no longer queued is not sent again, and the service starts one run per key.
+ * snapshot as of the row's sequence to the service; for a nightly run, start its night's ingest
+ * first (both calls are retried together). A transient failure, a refused signature, a missing
+ * secret or any other error is noted on the row and thrown (the outbox retries); any other refusal
+ * fails the row and returns (the outbox moves on).
+ * Idempotent: a row no longer queued is not sent again, and the service starts one ingest and
+ * one run per key.
  */
 export async function deliverRunStart(
   o: { env: Env; db: Db; bus: Bus },
-  payload: { runRowId: string },
+  payload: RunStart,
 ): Promise<void> {
   const row = await runRow(o.db, payload.runRowId);
   const desk = homeOfId(payload.runRowId);
   if (row?.status !== 'queued' || desk?.kind !== 'desk') return;
   const queued = and(eq(runs.id, row.id), eq(runs.status, 'queued'));
   try {
-    const started = await analysisService(o.env).startRun({
+    const service = analysisService(o.env);
+    const ingestKey = payload.ingestKey ?? null;
+    // First: the service refuses a run that waits for an ingest it does not know.
+    if (ingestKey) await service.startIngest({ key: ingestKey });
+    const started = await service.startRun({
       key: runKey(row.id),
       owner: desk.id,
       scope: row.scope,
+      afterIngest: ingestKey,
       snapshot: await authoredStateAt(o.db, row.snapshotSeq),
     });
     await o.db

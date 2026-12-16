@@ -69,7 +69,8 @@ this codebase clean:
   for Study's documents on Workers (its own `CLAUDE.md`). Workers call it only through signed
   HTTP and the contract in `packages/documents/src/service/`.
 - `services/analysis` is the Python market analysis service (DuckDB; its own `CLAUDE.md`, pyproject and CI
-  job; not an npm workspace). Only `workers/markets` calls it, through signed HTTP and the contract in
+  job; not an npm workspace): it downloads market data itself and archives every download. `workers/markets` and
+  its operator's CLI call it, through signed HTTP and the contract in
   `docs/developers/market-analysis-v1.md`; a contract change updates both sides in one commit.
 - Docs live with what they describe: platform and contributor docs in `docs/developers/`, an
   app's docs in `apps/<app>/docs/` (AutoLogger's are served at `/docs`). Keep README,

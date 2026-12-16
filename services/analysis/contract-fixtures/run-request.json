@@ -3,6 +3,7 @@
   "owner": "team_7k2m9q4x1c0zab",
   "scope": "full",
   "baseRunId": null,
+  "afterIngest": null,
   "snapshot": {
     "seq": 7,
     "at": "2026-12-15T22:00:00.000Z",

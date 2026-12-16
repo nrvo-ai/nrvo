@@ -151,7 +151,10 @@ export const marketOpInputs = {
   'changes.revert': z.object({ changeId: itemId }),
   'changes.revertGroup': z.object({ groupId: itemId }),
   'runs.start': z.object({ deskId, scope: z.enum(RUN_SCOPES) }),
-  'runs.nightly': z.object({ deskId }),
+  'runs.nightly': z.object({
+    deskId,
+    night: Day.describe("The night's UTC date, YYYY-MM-DD."),
+  }),
   'runs.list': z.object({
     deskId,
     limit: z.number().int().min(1).max(100).default(20),

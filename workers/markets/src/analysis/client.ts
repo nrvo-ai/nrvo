@@ -12,6 +12,8 @@ import {
   type EntitiesRequest,
   EntityHit,
   Id,
+  Ingest,
+  IngestRequest,
   MAX_ENTITY_IDS,
   QueryRequest,
   QueryResult,
@@ -26,6 +28,8 @@ import {
 export interface AnalysisService {
   /** Search entities by ticker or name (`q`), or look them up by id (`ids`, aliases followed). */
   entities(req: EntitiesRequest): Promise<EntityHit[]>;
+  /** Start a download of market data (idempotent by `key`); answers before it is done. */
+  startIngest(req: IngestRequest): Promise<Ingest>;
   /** Start a run (idempotent by `key`). */
   startRun(req: RunRequest): Promise<Run>;
   getRun(runId: string): Promise<Run>;
@@ -147,6 +151,8 @@ export function analysisService(
       if (req.asOf) query.set('asOf', req.asOf);
       return call('GET', '/entities', EntityHit.array(), { query });
     },
+    startIngest: async (req) =>
+      call('POST', '/ingests', Ingest, { body: wire(IngestRequest, req) }),
     startRun: async (req) => call('POST', '/runs', Run, { body: wire(RunRequest, req) }),
     async getRun(runId) {
       if (!isWireId(runId))
